@@ -1,0 +1,34 @@
+Список созданных файлов проекта
+Конфигурация и окружение
+package.json — зависимости Node.js, скрипты сборки (dev, build, build:wasm, tauri).
+vite.config.ts — конфигурация Vite, порт 1420, таргет esnext.
+index.html — разметка UI, экраны Хаба (Герои, Зоны, Крафт, Магазин, Настройки), HUD, модалки драфта, сундука, катсцены и победы.
+src/style.css — стилизация тёмного готического интерфейса, позиционирование HUD и оверлеев.
+src/vite-env.d.ts — декларации типов TypeScript для Wasm-модуля и ?url импортов.
+Игровая логика и рендеринг (src/)
+src/main.ts — точка входа, игровой цикл, FSM (HUB 
+↔
+↔
+ RUN 
+↔
+↔
+ CUTSCENE), спавн волн, таймлайн боссов, интеграция систем.
+src/core/Stats.ts — структура характеристик игрока, формулы расчёта плоской брони, критов и Super-Crit.
+src/entities/Player.ts — сущность игрока, ограничение радиусом арены, визуал классов (меч/щит, крест, гримуар).
+src/systems/InputManager.ts — контроллер ввода (мышь/клавиатура + DualSense Twin-Stick, горячая смена глифов).
+src/systems/DropManager.ts — менеджер опыта (кристаллы/конфеты, InstancedMesh, левитация, магнит, отключение фрустум-куллинга).
+src/systems/UpgradeSystem.ts — реестр 8 дополнительных орудий, 11 пассивок, правила прокачки уровней (Count до 3 ур., остальные до 5 ур.).
+src/systems/WeaponManager.ts — класс оружия, 3 классовых оружия героев, 8 дополнительных орудий, проверка пар для эволюции.
+src/systems/DamageNumbers.ts — 2D-оверлей всплывающих цифр урона (белые, оранжевые, красные).
+src/systems/DualSenseAudioHaptics.ts — акустический движок тактильности Web Audio API (генерация низкочастотных волн на каналы 3 и 4).
+src/systems/Localization.ts — система горячей смены языка (ru / en), внешние словари.
+src/systems/CraftingSystem.ts — система ремесленных материалов, чертежей и прокачки защитной экипировки для открытия локаций.
+src/systems/ZoneManager.ts — конфигурация Зон 1–5, множители 5 уровней сложности, детектор ивента «Хэллоуин».
+Вычислительное ядро Wasm (wasm-physics/)
+wasm-physics/Cargo.toml — манифест Rust-крэйта Wasm, зависимости wasm-bindgen, js-sys.
+wasm-physics/src/lib.rs — Spatial Hash Grid, симуляция до 4000 пуль и 1500 врагов, аннигиляция снарядов (Bullet Cancellation), физика щита Чумного рыцаря, рикошеты от стен, расчёт 3 аур командиров, поведение Мини-боссов и Сахура.
+Нативная оболочка Tauri (src-tauri/)
+src-tauri/Cargo.toml — зависимости нативного приложения Tauri v2.
+src-tauri/tauri.conf.json — конфигурация десктопного окна, разрешения WebView2, сборка .exe.
+src-tauri/src/main.rs — точка входа Windows-процесса.
+src-tauri/src/lib.rs — нативный мост команд Tauri IPC (trigger_dualsense_haptic).

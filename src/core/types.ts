@@ -1,0 +1,174 @@
+export type Language = 'ru' | 'en';
+export type HeroId = 'paladin' | 'saint' | 'astrologer';
+export type SkinMode = 'default' | 'halloween';
+export type InputDevice = 'kbm' | 'gamepad';
+export type GamePhase = 'HUB' | 'PLAYING' | 'PAUSED' | 'LEVEL_UP' | 'CHEST' | 'CUTSCENE' | 'GAMEOVER' | 'VICTORY';
+
+export type SecondaryWeaponId =
+  | 'shurikens'
+  | 'aegis'
+  | 'holy_flask'
+  | 'death_scythe'
+  | 'storm_orb'
+  | 'toxic_needles'
+  | 'caltrops'
+  | 'orbital_tome';
+
+export type PassiveId =
+  | 'cooldown'
+  | 'projectile_speed'
+  | 'damage'
+  | 'duration'
+  | 'max_hp'
+  | 'regen'
+  | 'false_life'
+  | 'extra_count'
+  | 'move_speed'
+  | 'crit_chance'
+  | 'magnet';
+
+export type EnemyType =
+  | 'rat'
+  | 'skeleton'
+  | 'fanatic'
+  | 'plague_knight'
+  | 'mini_boss_1'
+  | 'mini_boss_2'
+  | 'plague_doctor'
+  | 'sahur';
+
+export type ObstacleKind = 'pillar' | 'obelisk' | 'brazier' | 'crate' | 'pumpkin';
+
+export interface ArenaObstacle {
+  id: number;
+  kind: ObstacleKind;
+  x: number;
+  z: number;
+  radius: number;
+  height: number;
+  blocksProjectiles: boolean;
+}
+
+export interface HeroDefinition {
+  id: HeroId;
+  accentHex: number;
+  weaponId: string;
+  evolvedWeaponId: string;
+  relicId: string;
+  baseStats: {
+    maxHp: number;
+    moveSpeed: number;
+    armor: number;
+    damageMult: number;
+    critChance: number;
+    critMult: number;
+    pickupRadius: number;
+  };
+}
+
+export interface ZoneDefinition {
+  id: number;
+  key: string;
+  groundColor: number;
+  fogColor: number;
+  accentColor: number;
+  arenaRadius: number;
+  requiredRelicLevel: number;
+  debuffType: 'none' | 'miasma' | 'curse' | 'corrosion' | 'void_one_hit';
+  debuffStrength: number;
+}
+
+export interface DifficultyDefinition {
+  level: number;
+  key: string;
+  enemyHpMult: number;
+  enemyDmgMult: number;
+  enemySpeedMult: number;
+  spawnRateMult: number;
+  bulletHellIntensity: number;
+  goldMult: number;
+}
+
+export interface UpgradeChoice {
+  kind: 'primary' | 'secondary' | 'passive';
+  id: string;
+  nextLevel: number;
+  maxLevel: number;
+  canEvolve?: boolean;
+  evolved?: boolean;
+}
+
+export interface SaveData {
+  gold: number;
+  language: Language;
+  selectedHero: HeroId;
+  selectedSkin: SkinMode;
+  selectedZone: number;
+  selectedDifficulty: number;
+  invulnerable: boolean;
+  ultCutsceneEnabled: boolean;
+  halloweenOverride: 'auto' | 'on' | 'off';
+  soundVolume: number;
+  metaUpgrades: Record<'hp' | 'speed' | 'damage' | 'crit' | 'magnet' | 'armor', number>;
+  zoneRelics: Record<number, number>; // zoneId (2..5) -> level 0..5
+  heroRelics: Record<HeroId, number>; // hero relic level 0..5
+  materials: Record<'plague_bone' | 'void_shard' | 'cursed_iron' | 'astral_dust', number>;
+  craftedGear: string[];
+  equippedGear: string[];
+  clearedZonesBulletHell: number[];
+  unlockedZones: number[];
+}
+
+export interface HudSnapshot {
+  phase: GamePhase;
+  runTime: number; // 0..600+ seconds
+  runLevel: number;
+  xp: number;
+  xpToNext: number;
+  hp: number;
+  maxHp: number;
+  aegisCharges: number;
+  aegisMaxCharges: number;
+  falseLivesRemaining: number;
+  undeadState: boolean;
+  ultCharge: number; // 0..100
+  kills: number;
+  runGold: number;
+  activeInput: InputDevice;
+  invulnerable: boolean;
+  isHalloween: boolean;
+  zoneId: number;
+  difficulty: number;
+  heroId: HeroId;
+  primaryWeaponLevel: number;
+  primaryEvolved: boolean;
+  secondaryWeapons: Array<{
+    id: SecondaryWeaponId;
+    level: number;
+    evolved: boolean;
+    cooldownRatio: number;
+  }>;
+  passives: Array<{
+    id: PassiveId;
+    level: number;
+  }>;
+  bossInfo: {
+    active: boolean;
+    nameKey: string;
+    hp: number;
+    maxHp: number;
+    phase: number;
+    maxPhases: number;
+    isSahur: boolean;
+  } | null;
+  draftChoices: UpgradeChoice[];
+  chestReward: {
+    gold: number;
+    materials: Array<{ id: string; amount: number }>;
+    blueprint: string | null;
+    evolvedWeapons: string[];
+  } | null;
+  cutsceneTextKey: string | null;
+  activeDebuffWarning: string | null;
+  fps: number;
+}
