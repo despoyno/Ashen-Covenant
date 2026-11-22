@@ -1,26 +1,34 @@
-import * as THREE from 'three';
+import * as THREE from 'three/webgpu';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import type {
   ArenaObstacle,
   EnemyType,
   GamePhase,
-  HeroId,
   HoveredEntityInfo,
   HudSnapshot,
   PassiveId,
+  PauseEmoteKind,
+  PauseStatsSummary,
   SaveData,
   SecondaryWeaponId,
   UpgradeChoice,
 } from '../core/types';
-import { applyFlatArmor, computePlayerStats, HERO_DEFINITIONS, type ComputedPlayerStats } from '../core/Stats';
+import { applyFlatArmor, computePlayerStats, type ComputedPlayerStats } from '../core/Stats';
 import { persistSave } from '../core/SaveManager';
 import { createProceduralTextures, type ProceduralTexturePack } from '../models/Materials';
-import { animateHeroRig, attachPaladinKatana, buildHeroRig, type HeroRig } from '../models/HeroModels';
+import {
+  animateHeroRig,
+  attachGlbToHeroRig,
+  attachPaladinKatana,
+  buildHeroRig,
+  type HeroRig,
+} from '../models/HeroModels';
+import { assetModelLoader } from '../models/AssetModelLoader';
 import { animateEnemyRig, buildEnemyModel, type EnemyRig } from '../models/EnemyModels';
 import {
   buildObstacleMesh,
   buildStoryAltarModel,
-  generateArenaObstacles,
+  generateChunkObstacles,
   type AnimatedProp,
 } from '../models/PropModels';
 import { resolveActorCollisions, checkProjectileObstacleHit, reflectOffCircle } from '../physics/CollisionSystem';
@@ -65,12 +73,26 @@ interface ShockwaveRing {
   maxScale: number;
 }
 
+interface ChunkData {
+  key: string;
+  cx: number;
+  cz: number;
+  group: THREE.Group;
+  obstacles: ArenaObstacle[];
+  animProps: AnimatedProp[];
+}
+
+const CHUNK_SIZE = 32;
+const CHUNK_RADIUS = 2; // 5x5 chunks = 160m x 160m live streamed ground around player
+const PAUSE_EMOTES: PauseEmoteKind[] = ['check_boot', 'inspect_weapon', 'pray', 'cast_runes', 'idle'];
 const _tmpQuery: ActiveEnemy[] = [];
 
 export class GameEngine {
   private mountEl: HTMLDivElement;
   private damageContainer: HTMLDivElement;
-  private renderer: THREE.WebGLRenderer;
+  private renderer: THREE.WebGPURenderer;
+  private rendererReady = false;
+  private graphicsBackend = 'WebGPU (Init...)';
   private isSoftwareGl: boolean;
   private scene: THREE.Scene;
   private camera: THREE.PerspectiveCamera;
@@ -89,22 +111,30 @@ export class GameEngine {
   private frameId = 0;
   private disposed = false;
   private lastTime = performance.now();
+  private lastRenderTime = performance.now();
   private elapsedTotal = 0;
   private fps = 60;
+  private fpsFrames = 0;
+  private fpsAccum = 0;
   private snapshotTimer = 0;
 
-  // Lighting & Arena
+  // Lighting & Infinite Streaming Arena Chunks
   private hemiLight: THREE.HemisphereLight;
   private keyLight: THREE.DirectionalLight;
   private rimLight: THREE.DirectionalLight;
   private arenaGroup = new THREE.Group();
-  private floorMesh!: THREE.Mesh;
-  private perimeterGroup = new THREE.Group();
+  private chunkGeo = new THREE.PlaneGeometry(CHUNK_SIZE, CHUNK_SIZE);
+  private chunkFloorMat!: THREE.MeshStandardMaterial;
+  private chunkSeamMat!: THREE.MeshBasicMaterial;
+  private chunkAccentColor = 0xc9953b;
+  private loadedChunks = new Map<string, ChunkData>();
+  private chunkObstacleState = new Map<number, { hp?: number; destroyed?: boolean; cooldown?: number }>();
+  private lastChunkX = Number.NaN;
+  private lastChunkZ = Number.NaN;
   private obstacles: ArenaObstacle[] = [];
   private animProps: AnimatedProp[] = [];
-  private arenaRadius = 42;
 
-  // Interactive 3D Hover & Aim indicators
+  // Interactive 3D Hover, Aim & Camera Controls
   private aimReticleGroup = new THREE.Group();
   private aimReticleRing!: THREE.Mesh;
   private targetHoverRing!: THREE.Mesh;
@@ -112,6 +142,13 @@ export class GameEngine {
   private hoveredObstacleId: number | null = null;
   private raycaster = new THREE.Raycaster();
   private heroFlourishTimer = 0;
+  private cameraZoom = 1.0;
+
+  // Interactive 3D Pause Showcase
+  private pauseEmote: PauseEmoteKind = 'idle';
+  private pauseEmoteTimer = 4.2;
+  private pauseOrbitAngle = 0.25;
+  private pauseToggleGuard = 0;
 
   // Player state
   private heroRig!: HeroRig;
@@ -186,6 +223,7 @@ export class GameEngine {
     // Software WebGL guard
     this.isSoftwareGl = (() => {
       try {
+        if ('gpu' in navigator && navigator.gpu) return false;
         const gl = document.createElement('canvas').getContext('webgl2');
         if (!gl) return true;
         const ext = gl.getExtension('WEBGL_debug_renderer_info');
@@ -198,13 +236,15 @@ export class GameEngine {
       }
     })();
 
+    this.chunkGeo.rotateX(-Math.PI / 2);
+
     try {
-      this.renderer = new THREE.WebGLRenderer({
+      this.renderer = new THREE.WebGPURenderer({
         antialias: !this.isSoftwareGl,
         powerPreference: 'high-performance',
       });
     } catch {
-      this.renderer = new THREE.WebGLRenderer({ antialias: false });
+      this.renderer = new THREE.WebGPURenderer({ antialias: false, forceWebGL: true });
     }
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -222,22 +262,13 @@ export class GameEngine {
       48,
       (mountEl.clientWidth || window.innerWidth) / (mountEl.clientHeight || window.innerHeight),
       0.1,
-      180
+      200
     );
     this.camera.position.set(0, 14, 15);
     this.camera.lookAt(0, 1, 0);
 
-    // Mandatory studio environment map (safe fallback if float textures unavailable)
-    try {
-      const pmrem = new THREE.PMREMGenerator(this.renderer);
-      this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-      pmrem.dispose();
-    } catch {
-      // ignore if environment map generation fails on restricted driver
-    }
-
     // 3-point warm/cool lighting
-    this.hemiLight = new THREE.HemisphereLight(0x8aa8d8, 0x261c18, 0.75);
+    this.hemiLight = new THREE.HemisphereLight(0x8aa8d8, 0x261c18, 0.78);
     this.keyLight = new THREE.DirectionalLight(0xffe6c4, 1.85);
     this.keyLight.position.set(18, 28, 16);
     this.keyLight.castShadow = !this.isSoftwareGl;
@@ -250,14 +281,13 @@ export class GameEngine {
     this.keyLight.shadow.bias = -0.0005;
     this.keyLight.shadow.normalBias = 0.02;
 
-    this.rimLight = new THREE.DirectionalLight(0x7098ff, 0.65);
+    this.rimLight = new THREE.DirectionalLight(0x7098ff, 0.68);
     this.rimLight.position.set(-16, 12, -18);
 
     this.scene.add(this.hemiLight, this.keyLight, this.keyLight.target, this.rimLight);
     this.scene.add(this.arenaGroup);
 
-    const maxAniso = this.renderer.capabilities.getMaxAnisotropy();
-    this.textures = createProceduralTextures(maxAniso);
+    this.textures = createProceduralTextures(this.isSoftwareGl ? 1 : 4);
     this.damageNumbers = new DamageNumbers(damageContainer);
     this.dropManager = new DropManager(
       this.scene,
@@ -272,13 +302,50 @@ export class GameEngine {
     this.recomputeStats(true);
     void physicsBridge.tryLoadWasm().then(() => this.emitSnapshot());
 
-    if (!this.isSoftwareGl) {
-      this.renderer.compile(this.scene, this.camera);
-    }
-
     window.addEventListener('resize', this.handleResize);
     this.emitSnapshot();
-    this.scheduleNextFrame();
+    void this.initGraphics();
+  }
+
+  private async initGraphics(): Promise<void> {
+    try {
+      await this.renderer.init();
+      if (this.disposed) return;
+
+      const isGpu = Boolean((this.renderer.backend as { isWebGPUBackend?: boolean })?.isWebGPUBackend);
+      this.graphicsBackend = isGpu ? 'WebGPU' : 'WebGL2 Fallback';
+
+      try {
+        const pmrem = new THREE.PMREMGenerator(this.renderer);
+        const rt = await pmrem.fromSceneAsync(new RoomEnvironment() as unknown as THREE.Scene, 0.04);
+        if (!this.disposed) {
+          this.scene.environment = rt.texture;
+        }
+        pmrem.dispose();
+      } catch {
+        // Fallback smoothly without environment reflections if unsupported on headless driver
+      }
+
+      if (!this.isSoftwareGl && !this.disposed) {
+        try {
+          await this.renderer.compileAsync(this.scene, this.camera);
+        } catch {
+          // Non-fatal if driver compiles lazily
+        }
+      }
+
+      if (this.disposed) return;
+      this.rendererReady = true;
+      this.lastTime = performance.now();
+      this.lastRenderTime = this.lastTime;
+      this.emitSnapshot();
+      this.scheduleNextFrame();
+    } catch (err) {
+      console.warn('[Void Breach] WebGPU init fallback notice:', err);
+      this.graphicsBackend = 'WebGL2 Fallback';
+      this.rendererReady = true;
+      this.scheduleNextFrame();
+    }
   }
 
   private initHoverIndicators(): void {
@@ -356,88 +423,139 @@ export class GameEngine {
     if (this.heroRig) {
       this.scene.remove(this.heroRig.root);
     }
+    const heroSnap = this.save.selectedHero;
     const isHw = isHalloweenActive(this.save.halloweenOverride);
     const skin = isHw ? 'halloween' : this.save.selectedSkin;
-    this.heroRig = buildHeroRig(this.save.selectedHero, skin, this.textures);
+    this.heroRig = buildHeroRig(heroSnap, skin, this.textures);
     this.heroRig.root.position.set(this.playerX, 0, this.playerZ);
     this.scene.add(this.heroRig.root);
-    if (this.primaryEvolved && this.save.selectedHero === 'paladin') {
+    if (this.primaryEvolved && heroSnap === 'paladin') {
       attachPaladinKatana(this.heroRig);
     }
+
+    // Attempt non-blocking hybrid .glb override from /public/models/manifest.json
+    void assetModelLoader.tryLoadHeroGlb(heroSnap).then((glb) => {
+      if (!this.disposed && glb && this.save.selectedHero === heroSnap && this.heroRig) {
+        attachGlbToHeroRig(this.heroRig, glb);
+      }
+    });
   }
 
   private rebuildArenaEnvironment(): void {
-    while (this.arenaGroup.children.length > 0) {
-      this.arenaGroup.remove(this.arenaGroup.children[0]);
+    for (const chunk of this.loadedChunks.values()) {
+      this.arenaGroup.remove(chunk.group);
     }
+    this.loadedChunks.clear();
+    this.chunkObstacleState.clear();
+    this.obstacles.length = 0;
     this.animProps.length = 0;
+    this.lastChunkX = Number.NaN;
+    this.lastChunkZ = Number.NaN;
 
     const zone = getZoneDefinition(this.save.selectedZone);
     const isHw = isHalloweenActive(this.save.halloweenOverride);
-    this.arenaRadius = zone.arenaRadius;
 
     const fogColor = isHw ? 0x24130b : zone.fogColor;
     const groundColor = isHw ? 0x211917 : zone.groundColor;
-    const accentColor = isHw ? 0xff7b29 : zone.accentColor;
+    this.chunkAccentColor = isHw ? 0xff7b29 : zone.accentColor;
 
     this.scene.background = new THREE.Color(fogColor);
-    this.scene.fog = new THREE.FogExp2(fogColor, isHw ? 0.015 : 0.012);
+    this.scene.fog = new THREE.FogExp2(fogColor, isHw ? 0.013 : 0.011);
 
-    // Extended outer terrain floor (no floating box in void)
-    const floorMat = new THREE.MeshStandardMaterial({
+    this.chunkFloorMat?.dispose();
+    this.chunkSeamMat?.dispose();
+    this.chunkFloorMat = new THREE.MeshStandardMaterial({
       color: groundColor,
       map: this.textures.stoneFloor,
       roughness: 0.88,
       metalness: 0.08,
     });
-    this.floorMesh = new THREE.Mesh(new THREE.CircleGeometry(this.arenaRadius + 55, 48), floorMat);
-    this.floorMesh.rotation.x = -Math.PI / 2;
-    this.floorMesh.receiveShadow = true;
-    this.arenaGroup.add(this.floorMesh);
-
-    // Glowing arena boundary ritual ring
-    const ring = new THREE.Mesh(
-      new THREE.RingGeometry(this.arenaRadius - 0.35, this.arenaRadius + 0.15, 72),
-      new THREE.MeshBasicMaterial({
-        color: accentColor,
-        transparent: true,
-        opacity: 0.55,
-        side: THREE.DoubleSide,
-        depthWrite: false,
-      })
-    );
-    ring.rotation.x = -Math.PI / 2;
-    ring.position.y = 0.03;
-    this.arenaGroup.add(ring);
-
-    // Outer perimeter gothic ruined arches & rocks outside playable radius
-    this.perimeterGroup = new THREE.Group();
-    const wallMat = new THREE.MeshStandardMaterial({
-      color: 0x30323c,
-      map: this.textures.carvedStone,
-      roughness: 0.9,
-      metalness: 0.05,
+    this.chunkSeamMat = new THREE.MeshBasicMaterial({
+      color: this.chunkAccentColor,
+      transparent: true,
+      opacity: 0.14,
+      side: THREE.DoubleSide,
+      depthWrite: false,
     });
-    const wallSegments = 28;
-    for (let i = 0; i < wallSegments; i++) {
-      const ang = (i * Math.PI * 2) / wallSegments;
-      const dist = this.arenaRadius + 2.2;
-      const h = 3.2 + (i % 3) * 1.4;
-      const block = new THREE.Mesh(new THREE.BoxGeometry(3.8, h, 2.2), wallMat);
-      block.position.set(Math.cos(ang) * dist, h / 2, Math.sin(ang) * dist);
-      block.rotation.y = -ang + Math.PI / 2;
-      block.castShadow = true;
-      block.receiveShadow = true;
-      this.perimeterGroup.add(block);
-    }
-    this.arenaGroup.add(this.perimeterGroup);
 
-    // Physical interactive obstacles inside the arena!
-    this.obstacles = generateArenaObstacles(this.arenaRadius, isHw);
-    for (const obs of this.obstacles) {
-      const built = buildObstacleMesh(obs, this.textures, accentColor);
-      this.arenaGroup.add(built.group);
-      if (built.animProp) this.animProps.push(built.animProp);
+    this.updateStreamingChunks(true);
+  }
+
+  private updateStreamingChunks(force = false): void {
+    const pcx = Math.round(this.playerX / CHUNK_SIZE);
+    const pcz = Math.round(this.playerZ / CHUNK_SIZE);
+    if (!force && pcx === this.lastChunkX && pcz === this.lastChunkZ) return;
+    this.lastChunkX = pcx;
+    this.lastChunkZ = pcz;
+
+    const isHw = isHalloweenActive(this.save.halloweenOverride);
+    const needed = new Set<string>();
+
+    for (let dx = -CHUNK_RADIUS; dx <= CHUNK_RADIUS; dx++) {
+      for (let dz = -CHUNK_RADIUS; dz <= CHUNK_RADIUS; dz++) {
+        const cx = pcx + dx;
+        const cz = pcz + dz;
+        const key = `${cx},${cz}`;
+        needed.add(key);
+        if (!this.loadedChunks.has(key)) {
+          const chunkGroup = new THREE.Group();
+          const tile = new THREE.Mesh(this.chunkGeo, this.chunkFloorMat);
+          tile.position.set(cx * CHUNK_SIZE, 0, cz * CHUNK_SIZE);
+          tile.receiveShadow = true;
+          chunkGroup.add(tile);
+
+          // Subtle architectural rune grid border per chunk
+          const border = new THREE.Mesh(
+            new THREE.RingGeometry(CHUNK_SIZE * 0.48, CHUNK_SIZE * 0.49, 4),
+            this.chunkSeamMat
+          );
+          border.rotation.x = -Math.PI / 2;
+          border.rotation.z = Math.PI / 4;
+          border.position.set(cx * CHUNK_SIZE, 0.015, cz * CHUNK_SIZE);
+          chunkGroup.add(border);
+
+          const obstacles = generateChunkObstacles(cx, cz, CHUNK_SIZE, isHw);
+          const animProps: AnimatedProp[] = [];
+          for (const obs of obstacles) {
+            const savedState = this.chunkObstacleState.get(obs.id);
+            if (savedState) {
+              if (savedState.destroyed !== undefined) obs.destroyed = savedState.destroyed;
+              if (savedState.hp !== undefined) obs.hp = savedState.hp;
+              if (savedState.cooldown !== undefined) obs.cooldown = savedState.cooldown;
+            }
+            if (obs.destroyed) continue;
+            const built = buildObstacleMesh(obs, this.textures, this.chunkAccentColor);
+            chunkGroup.add(built.group);
+            if (built.animProp) animProps.push(built.animProp);
+          }
+
+          this.arenaGroup.add(chunkGroup);
+          this.loadedChunks.set(key, { key, cx, cz, group: chunkGroup, obstacles, animProps });
+        }
+      }
+    }
+
+    // Evict distant chunks while persisting destroyed/cooldown states
+    for (const [key, chunk] of this.loadedChunks.entries()) {
+      if (!needed.has(key)) {
+        for (const obs of chunk.obstacles) {
+          this.chunkObstacleState.set(obs.id, {
+            hp: obs.hp,
+            destroyed: obs.destroyed,
+            cooldown: obs.cooldown,
+          });
+        }
+        this.arenaGroup.remove(chunk.group);
+        this.loadedChunks.delete(key);
+      }
+    }
+
+    // Flatten active obstacles & animated props across visible chunks
+    this.obstacles = [];
+    this.animProps = [];
+    for (const chunk of this.loadedChunks.values()) {
+      for (const obs of chunk.obstacles) this.obstacles.push(obs);
+      for (const prop of chunk.animProps) this.animProps.push(prop);
     }
   }
 
@@ -454,10 +572,11 @@ export class GameEngine {
 
   startRun(): void {
     this.clearRunEntities();
-    this.rebuildArenaEnvironment();
     this.playerX = 0;
     this.playerZ = 0;
     this.playerFacingAngle = 0;
+    this.cameraZoom = 1.0;
+    this.rebuildArenaEnvironment();
     this.dashTimer = 0;
     this.dashCooldown = 0;
     this.arcaneSurgeTimer = 0;
@@ -465,7 +584,7 @@ export class GameEngine {
     this.runLevel = 1;
     this.xp = 0;
     this.xpToNext = 24;
-    this.ultCharge = 35; // Start partially charged so player can test quickly
+    this.ultCharge = 35;
     this.ultTimer = 0;
     this.ultCutsceneTimer = 0;
     this.kills = 0;
@@ -504,6 +623,9 @@ export class GameEngine {
     this.clearRunEntities();
     this.playerX = 0;
     this.playerZ = 0;
+    this.cameraZoom = 1.0;
+    this.pauseEmote = 'idle';
+    this.rebuildArenaEnvironment();
     this.aimReticleGroup.visible = false;
     this.targetHoverRing.visible = false;
     this.hoveredEntity = null;
@@ -515,6 +637,26 @@ export class GameEngine {
   triggerHeroFlourish(): void {
     this.heroFlourishTimer = 0.65;
     this.audio.playClick();
+  }
+
+  adjustCameraZoom(delta: number): void {
+    this.cameraZoom = THREE.MathUtils.clamp(this.cameraZoom + delta, 0.14, 1.45);
+    this.emitSnapshot();
+  }
+
+  triggerNextPauseEmote(): void {
+    const others = PAUSE_EMOTES.filter((e) => e !== this.pauseEmote);
+    this.pauseEmote = others[Math.floor(Math.random() * others.length)] ?? 'pray';
+    this.pauseEmoteTimer = 4.6;
+    this.audio.playHover();
+    if (this.heroRig?.glbHero) {
+      assetModelLoader.playGlbState(this.heroRig.glbHero, this.pauseEmote);
+    }
+    this.emitSnapshot();
+  }
+
+  rotatePauseCamera(deltaRad: number): void {
+    this.pauseOrbitAngle += deltaRad;
   }
 
   claimStoryRelic(): void {
@@ -533,17 +675,35 @@ export class GameEngine {
   }
 
   togglePause(): void {
+    if (this.pauseToggleGuard > 0) return;
+    this.pauseToggleGuard = 0.18;
     if (this.phase === 'PLAYING') {
       this.phase = 'PAUSED';
-    } else if (this.phase === 'PAUSED') {
+      this.pauseOrbitAngle = 0.25;
+      const nonIdle = PAUSE_EMOTES.filter((e) => e !== 'idle');
+      this.pauseEmote = nonIdle[Math.floor(Math.random() * nonIdle.length)] ?? 'pray';
+      this.pauseEmoteTimer = 4.5;
+      this.aimReticleGroup.visible = false;
+      this.targetHoverRing.visible = false;
+      if (this.heroRig?.glbHero) {
+        assetModelLoader.playGlbState(this.heroRig.glbHero, this.pauseEmote);
+      }
+    } else if (this.phase === 'PAUSED' && !this.storyLoreKey) {
       this.phase = 'PLAYING';
+      this.pauseEmote = 'idle';
+      this.aimReticleGroup.visible = true;
+      if (this.heroRig?.glbHero) {
+        assetModelLoader.playGlbState(this.heroRig.glbHero, 'idle');
+      }
     }
+    this.input.clearTransient();
     this.emitSnapshot();
   }
 
   jumpToWaveTime(seconds: number): void {
     if (this.phase !== 'PLAYING' && this.phase !== 'PAUSED') return;
     this.phase = 'PLAYING';
+    this.pauseEmote = 'idle';
     this.runTime = seconds;
     if (seconds >= 180 && !this.miniBoss1Spawned && seconds < 360) {
       this.miniBoss1Spawned = true;
@@ -619,7 +779,7 @@ export class GameEngine {
   }
 
   private afterDraw(cb: () => void): void {
-    const gl = this.renderer.getContext() as WebGL2RenderingContext | null;
+    const gl = (this.renderer.backend as { gl?: WebGL2RenderingContext })?.gl ?? null;
     if (!gl || typeof gl.fenceSync !== 'function') {
       this.frameId = window.setTimeout(cb, 80);
       return;
@@ -640,14 +800,38 @@ export class GameEngine {
   }
 
   private tick = () => {
-    if (this.disposed) return;
+    if (this.disposed || !this.rendererReady) return;
     const now = performance.now();
-    const rawDt = Math.min(0.05, Math.max(0.001, (now - this.lastTime) / 1000));
+
+    // Respect optional FPS limit (60 or 120); 240 or 0 run at full native display refresh up to 240+ Hz
+    const limit = this.save.fpsLimit;
+    if (!this.isSoftwareGl && limit > 0 && limit < 240) {
+      const minIntervalMs = 1000 / limit;
+      if (now - this.lastRenderTime < minIntervalMs * 0.92) {
+        this.scheduleNextFrame();
+        return;
+      }
+    }
+    this.lastRenderTime = now;
+
+    const rawDt = Math.min(0.05, Math.max(0.0004, (now - this.lastTime) / 1000));
     this.lastTime = now;
     this.elapsedTotal += rawDt;
-    this.fps = Math.round(1 / rawDt);
 
-    // Animate interactive arena props (braziers, pumpkins, obelisks, hover rings, hit shake)
+    if (this.pauseToggleGuard > 0) {
+      this.pauseToggleGuard = Math.max(0, this.pauseToggleGuard - rawDt);
+    }
+
+    // Smooth rolling FPS measurement (accurate up to 240+ FPS)
+    this.fpsFrames++;
+    this.fpsAccum += rawDt;
+    if (this.fpsAccum >= 0.25) {
+      this.fps = Math.round(this.fpsFrames / this.fpsAccum);
+      this.fpsFrames = 0;
+      this.fpsAccum = 0;
+    }
+
+    // Animate interactive arena props in loaded chunks
     for (let i = 0; i < this.animProps.length; i++) {
       const p = this.animProps[i];
       const obs = p.obsId ? this.obstacles.find((o) => o.id === p.obsId) : undefined;
@@ -692,6 +876,8 @@ export class GameEngine {
       this.updateHubCameraAndPreview(rawDt);
     } else if (this.phase === 'PLAYING') {
       this.updateGameplay(rawDt);
+    } else if (this.phase === 'PAUSED' && !this.storyLoreKey) {
+      this.updatePauseShowcase(rawDt);
     } else if (this.phase === 'CUTSCENE') {
       this.updateSahurIntroCutscene(rawDt);
     }
@@ -725,11 +911,10 @@ export class GameEngine {
       this.heroFlourishTimer = Math.max(0, this.heroFlourishTimer - dt);
     }
 
-    // Subtle interactive cursor parallax in Hub
     const baseAngle = this.elapsedTotal * 0.24 + inp.mouseNdcX * 0.45;
-    const camX = Math.sin(baseAngle) * 7.2;
-    const camZ = Math.cos(baseAngle) * 7.2;
-    const camY = 3.5 + inp.mouseNdcY * 0.55;
+    const camX = Math.sin(baseAngle) * 6.8;
+    const camZ = Math.cos(baseAngle) * 6.8;
+    const camY = 3.2 + inp.mouseNdcY * 0.5;
     this.camera.position.x = THREE.MathUtils.damp(this.camera.position.x, camX, 4, dt);
     this.camera.position.y = THREE.MathUtils.damp(this.camera.position.y, camY, 4, dt);
     this.camera.position.z = THREE.MathUtils.damp(this.camera.position.z, camZ, 4, dt);
@@ -738,7 +923,6 @@ export class GameEngine {
     this.heroRig.root.position.set(0, 0, 0);
     this.heroRig.root.rotation.y = Math.sin(this.elapsedTotal * 0.4) * 0.25 + inp.mouseNdcX * 0.35;
 
-    // Raycast click on 3D hero in Hub to trigger weapon flourish!
     if (inp.clickWorldPressed) {
       this.raycaster.setFromCamera(new THREE.Vector2(inp.mouseNdcX, inp.mouseNdcY), this.camera);
       const hits = this.raycaster.intersectObject(this.heroRig.root, true);
@@ -749,10 +933,58 @@ export class GameEngine {
 
     animateHeroRig(this.heroRig, {
       time: this.elapsedTotal,
+      dt,
       speedRatio: 0,
       attackPulse: 0,
       ultTimer: 0,
       flourishTimer: this.heroFlourishTimer,
+      heroId: this.save.selectedHero,
+    });
+  }
+
+  private updatePauseShowcase(dt: number): void {
+    const inp = this.input.poll(this.camera, this.playerX, this.playerZ);
+    if (inp.pausePressed) {
+      this.togglePause();
+      return;
+    }
+
+    // Orbit around hero with wheel or clicking hero cycles random Pause animation!
+    if (Math.abs(inp.zoomDelta) > 0.001) {
+      this.pauseOrbitAngle += inp.zoomDelta * 1.4;
+    }
+    if (inp.clickWorldPressed) {
+      this.raycaster.setFromCamera(new THREE.Vector2(inp.mouseNdcX, inp.mouseNdcY), this.camera);
+      const hits = this.raycaster.intersectObject(this.heroRig.root, true);
+      if (hits.length > 0) {
+        this.triggerNextPauseEmote();
+      }
+    }
+
+    this.pauseEmoteTimer -= dt;
+    if (this.pauseEmoteTimer <= 0) {
+      this.triggerNextPauseEmote();
+    }
+
+    const orbitAngle = this.playerFacingAngle + this.pauseOrbitAngle + Math.sin(this.elapsedTotal * 0.35) * 0.16;
+    const dist = 3.25;
+    const targetCamX = this.playerX + Math.sin(orbitAngle) * dist;
+    const targetCamZ = this.playerZ + Math.cos(orbitAngle) * dist;
+    this.camera.position.x = THREE.MathUtils.damp(this.camera.position.x, targetCamX, 8, dt);
+    this.camera.position.y = THREE.MathUtils.damp(this.camera.position.y, 1.65, 8, dt);
+    this.camera.position.z = THREE.MathUtils.damp(this.camera.position.z, targetCamZ, 8, dt);
+    this.camera.lookAt(this.playerX, 1.04, this.playerZ);
+
+    this.keyLight.position.set(this.playerX + 10, 16, this.playerZ + 12);
+    this.keyLight.target.position.set(this.playerX, 0.8, this.playerZ);
+
+    animateHeroRig(this.heroRig, {
+      time: this.elapsedTotal,
+      dt,
+      speedRatio: 0,
+      attackPulse: 0,
+      ultTimer: 0,
+      pauseEmote: this.pauseEmote,
       heroId: this.save.selectedHero,
     });
   }
@@ -764,12 +996,15 @@ export class GameEngine {
       return;
     }
 
-    // Genshin-style Ultimate Burst activation
+    // Smooth Mouse-Wheel Camera Zoom down to close-up!
+    if (Math.abs(inp.zoomDelta) > 0.001) {
+      this.cameraZoom = THREE.MathUtils.clamp(this.cameraZoom + inp.zoomDelta, 0.14, 1.45);
+    }
+
     if (inp.ultPressed && this.ultCharge >= 100 && this.ultTimer <= 0) {
       this.triggerUltimate();
     }
 
-    // Active Dash (Space / Cross)
     if (this.dashCooldown > 0) this.dashCooldown = Math.max(0, this.dashCooldown - rawDt);
     if (this.dashTimer > 0) this.dashTimer = Math.max(0, this.dashTimer - rawDt);
     if (this.arcaneSurgeTimer > 0) this.arcaneSurgeTimer = Math.max(0, this.arcaneSurgeTimer - rawDt);
@@ -782,15 +1017,14 @@ export class GameEngine {
         this.dashDirX = inp.moveX / moveLen;
         this.dashDirZ = inp.moveZ / moveLen;
       } else {
-        this.dashDirX = this.aimX;
-        this.dashDirZ = this.aimZ;
+        this.dashDirX = Math.sin(this.playerFacingAngle);
+        this.dashDirZ = Math.cos(this.playerFacingAngle);
       }
       this.audio.playDash();
       tauriBridge.triggerHaptic('dash');
       this.spawnShockwave(this.playerX, this.playerZ, 2.2, 0x66ccff);
     }
 
-    // World time slowdown during Ult Cut-in
     const worldScale = this.ultCutsceneTimer > 0 ? 0.05 : 1.0;
     const dt = rawDt * worldScale;
 
@@ -804,7 +1038,6 @@ export class GameEngine {
       this.ultTimer -= rawDt;
     }
 
-    // Run timeline progression (stops at 10:00 for final boss)
     if (!this.finalBossTriggered) {
       this.runTime += dt;
       if (this.save.selectedZone === 4 && this.runTime >= 300 && !this.storyAltarSpawned) {
@@ -825,7 +1058,6 @@ export class GameEngine {
       }
     }
 
-    // Zone debuffs (Miasma DoT / Curse / Corrosion)
     const debuffFactor = getZoneDebuffFactor(this.save.selectedZone, this.save);
     const zone = getZoneDefinition(this.save.selectedZone);
     if (debuffFactor > 0 && zone.debuffType === 'miasma') {
@@ -838,12 +1070,11 @@ export class GameEngine {
       }
     }
 
-    // Passive HP Regen
     if (this.stats.regenPerSec > 0 && this.hp < this.stats.maxHp) {
       this.hp = Math.min(this.stats.maxHp, this.hp + this.stats.regenPerSec * dt);
     }
 
-    // Player movement & solid obstacle collision!
+    // Player infinite world movement & solid obstacle collisions
     const moveMag = Math.hypot(inp.moveX, inp.moveZ);
     const moveSpeed = this.stats.moveSpeed * (this.ultTimer > 0 && this.save.selectedHero === 'paladin' ? 1.85 : 1.0);
     if (this.dashTimer > 0) {
@@ -854,12 +1085,16 @@ export class GameEngine {
       this.playerZ += inp.moveZ * moveSpeed * rawDt;
     }
 
-    // Resolve player vs Pillars, Obelisks, Braziers, Crates, Pumpkins, and Arena Perimeter!
+    // Stream infinite ground & interactive chunks around player!
+    this.updateStreamingChunks(false);
+
     const pBody = { x: this.playerX, z: this.playerZ, radius: 0.68 };
-    resolveActorCollisions(pBody, this.obstacles, this.arenaRadius);
+    resolveActorCollisions(pBody, this.obstacles, Infinity);
     this.playerX = pBody.x;
     this.playerZ = pBody.z;
 
+    // Decoupled aim vs character walk direction:
+    // Weapons use aimX/Z (cursor or right stick), while Hero model faces walking/dash direction!
     if (inp.hasAim) {
       this.aimX = inp.aimX;
       this.aimZ = inp.aimZ;
@@ -868,11 +1103,17 @@ export class GameEngine {
       this.aimZ = inp.moveZ / moveMag;
     }
 
-    const targetAngle = Math.atan2(this.aimX, this.aimZ);
-    let diff = targetAngle - this.playerFacingAngle;
+    let walkFacingTarget = this.playerFacingAngle;
+    if (this.dashTimer > 0) {
+      walkFacingTarget = Math.atan2(this.dashDirX, this.dashDirZ);
+    } else if (moveMag > 0.05) {
+      walkFacingTarget = Math.atan2(inp.moveX, inp.moveZ);
+    }
+
+    let diff = walkFacingTarget - this.playerFacingAngle;
     while (diff > Math.PI) diff -= Math.PI * 2;
     while (diff < -Math.PI) diff += Math.PI * 2;
-    this.playerFacingAngle += diff * Math.min(1, rawDt * 14);
+    this.playerFacingAngle += diff * Math.min(1, rawDt * 16);
 
     if (this.attackPulse > 0) {
       this.attackPulse = Math.max(0, this.attackPulse - rawDt * 4.5);
@@ -880,8 +1121,15 @@ export class GameEngine {
 
     this.heroRig.root.position.set(this.playerX, 0, this.playerZ);
     this.heroRig.root.rotation.y = this.playerFacingAngle;
+    if (this.heroRig.glbHero) {
+      assetModelLoader.playGlbState(
+        this.heroRig.glbHero,
+        this.attackPulse > 0.35 ? 'attack' : moveMag > 0.08 ? 'walk' : 'idle'
+      );
+    }
     animateHeroRig(this.heroRig, {
       time: this.elapsedTotal,
+      dt: rawDt,
       speedRatio: Math.min(1, moveMag),
       attackPulse: this.attackPulse,
       ultTimer: this.ultTimer,
@@ -889,10 +1137,8 @@ export class GameEngine {
       heroId: this.save.selectedHero,
     });
 
-    // Update 3D Aim Reticle & Interactive Raycast Hover Inspection!
     this.updateWorldHoverAndInteraction(inp);
 
-    // Story Altar pickup check (Zone 4)
     if (this.storyAltarObj && !this.storyRelicClaimed) {
       const ad = Math.hypot(this.playerX - this.storyAltarObj.x, this.playerZ - this.storyAltarObj.z);
       if (ad < 2.0 || (ad < 4.5 && (inp.interactPressed || inp.clickWorldPressed))) {
@@ -907,7 +1153,7 @@ export class GameEngine {
       }
     }
 
-    // Camera follow (or dramatic Genshin Ult close-up!)
+    // Camera follow with smooth mouse-wheel close-up zoom OR Ult cut-in!
     if (this.ultCutsceneTimer > 0 && this.save.ultCutsceneEnabled) {
       const zoomX = this.playerX + Math.sin(this.playerFacingAngle + 0.5) * 4.2;
       const zoomZ = this.playerZ + Math.cos(this.playerFacingAngle + 0.5) * 4.2;
@@ -920,25 +1166,26 @@ export class GameEngine {
       const shakeZ = this.screenShake > 0 ? (Math.random() - 0.5) * this.screenShake : 0;
       this.screenShake = Math.max(0, this.screenShake - rawDt * 2.8);
 
-      this.camera.position.x = THREE.MathUtils.damp(this.camera.position.x, this.playerX + shakeX, 8, rawDt);
-      this.camera.position.y = THREE.MathUtils.damp(this.camera.position.y, 18.5, 8, rawDt);
-      this.camera.position.z = THREE.MathUtils.damp(this.camera.position.z, this.playerZ + 14.5 + shakeZ, 8, rawDt);
-      this.camera.lookAt(this.playerX, 0.7, this.playerZ);
+      const camH = Math.max(1.85, 18.5 * this.cameraZoom);
+      const camZOff = Math.max(2.35, 14.5 * this.cameraZoom);
+      const lookY = THREE.MathUtils.lerp(1.12, 0.7, Math.min(1, this.cameraZoom));
+
+      this.camera.position.x = THREE.MathUtils.damp(this.camera.position.x, this.playerX + shakeX, 10, rawDt);
+      this.camera.position.y = THREE.MathUtils.damp(this.camera.position.y, camH, 10, rawDt);
+      this.camera.position.z = THREE.MathUtils.damp(this.camera.position.z, this.playerZ + camZOff + shakeZ, 10, rawDt);
+      this.camera.lookAt(this.playerX, lookY, this.playerZ);
     }
 
     this.keyLight.position.set(this.playerX + 18, 28, this.playerZ + 16);
     this.keyLight.target.position.set(this.playerX, 0, this.playerZ);
 
-    // Spawn enemy waves
     this.updateEnemySpawner(dt);
 
-    // Build spatial hash for fast neighbor separation
     this.enemyGrid.clear();
     for (let i = 0; i < this.enemies.length; i++) {
       this.enemyGrid.insert(this.enemies[i]);
     }
 
-    // Apply Arcane Surge temporary buff if Obelisk activated
     const effectiveStats: ComputedPlayerStats =
       this.arcaneSurgeTimer > 0
         ? {
@@ -948,7 +1195,6 @@ export class GameEngine {
           }
         : this.stats;
 
-    // Weapons update (with obstacle interaction!)
     this.weaponManager.update(
       dt,
       this.elapsedTotal,
@@ -966,7 +1212,7 @@ export class GameEngine {
       this.enemies,
       this.enemyBullets,
       this.obstacles,
-      this.arenaRadius,
+      Infinity,
       (enemy, rawDmg, kx, kz) => this.applyDamageToEnemy(enemy as ActiveEnemy, rawDmg, kx, kz, false),
       () => {
         this.attackPulse = 1.0;
@@ -974,13 +1220,9 @@ export class GameEngine {
       (obs) => this.handleObstacleHit(obs)
     );
 
-    // Enemies AI, animations, obstacle collisions, and boss patterns
     this.updateEnemies(dt);
-
-    // Enemy bullets update (with obstacle collisions & Sahur rolling log ricochet!)
     this.updateEnemyBullets(dt);
 
-    // Drops, XP crystals / Halloween candies, Gold & Chests
     this.dropManager.update(
       dt,
       this.elapsedTotal,
@@ -1002,8 +1244,8 @@ export class GameEngine {
   private spawnStoryAltar(): void {
     this.storyAltarSpawned = true;
     const built = buildStoryAltarModel(this.textures);
-    const x = 0;
-    const z = -9;
+    const x = this.playerX;
+    const z = this.playerZ - 10;
     built.group.position.set(x, 0, z);
     this.scene.add(built.group);
     this.storyAltarObj = { ...built, x, z };
@@ -1019,7 +1261,6 @@ export class GameEngine {
     let hoverRingPos: { x: number; z: number; scale: number; color: number } | null = null;
     this.hoveredObstacleId = null;
 
-    // 1. Check Enemies & Bosses under cursor
     let bestEnemyDist = 1.85;
     let hoveredEnemy: ActiveEnemy | null = null;
     for (let i = 0; i < this.enemies.length; i++) {
@@ -1054,7 +1295,6 @@ export class GameEngine {
       };
     }
 
-    // 2. Check Chests & Story Altar under cursor
     if (!bestHover && this.storyAltarObj) {
       const d = Math.hypot(this.storyAltarObj.x - inp.aimWorldX, this.storyAltarObj.z - inp.aimWorldZ);
       if (d < 2.2) {
@@ -1075,7 +1315,6 @@ export class GameEngine {
       }
     }
 
-    // 3. Check Interactive Arena Props (Obelisk, Brazier, Crate, Pumpkin)
     if (!bestHover) {
       for (const obs of this.obstacles) {
         if (obs.destroyed || obs.kind === 'pillar') continue;
@@ -1112,7 +1351,6 @@ export class GameEngine {
       this.targetHoverRing.visible = false;
     }
 
-    // Activate nearest interactive prop on [E / Square] or clicking nearby hovered prop
     if (inp.interactPressed || (inp.clickWorldPressed && this.hoveredObstacleId !== null)) {
       let targetObs: ArenaObstacle | null = null;
       if (this.hoveredObstacleId !== null) {
@@ -1183,6 +1421,7 @@ export class GameEngine {
 
     if (obs.hp <= 0) {
       obs.destroyed = true;
+      this.chunkObstacleState.set(obs.id, { hp: 0, destroyed: true });
       this.audio.playBreak();
       tauriBridge.triggerHaptic('interact');
       this.spawnShockwave(obs.x, obs.z, 2.8, obs.kind === 'pumpkin' ? 0xff7b29 : 0xd4a448);
@@ -1232,9 +1471,8 @@ export class GameEngine {
     this.sahurIntroTimer = 3.2;
     this.sahurSkyDropY = 26;
 
-    // Spawn Plague Doctor directly in front of player, then Sahur crushes him!
-    const pdx = THREE.MathUtils.clamp(this.playerX + 7, -this.arenaRadius + 6, this.arenaRadius - 6);
-    const pdz = THREE.MathUtils.clamp(this.playerZ - 5, -this.arenaRadius + 6, this.arenaRadius - 6);
+    const pdx = this.playerX + 7;
+    const pdz = this.playerZ - 5;
     this.plagueDoctorRef = this.spawnEnemyAt('plague_doctor', pdx, pdz, true, true);
     this.activeBoss = this.spawnEnemyAt('sahur', pdx, pdz, true, true);
     this.activeBoss.group.position.y = this.sahurSkyDropY;
@@ -1243,7 +1481,6 @@ export class GameEngine {
 
   private updateSahurIntroCutscene(dt: number): void {
     this.sahurIntroTimer -= dt;
-    // Focus camera on Plague Doctor & falling Sahur
     if (this.plagueDoctorRef && this.activeBoss) {
       const tx = this.plagueDoctorRef.x;
       const tz = this.plagueDoctorRef.z;
@@ -1264,7 +1501,6 @@ export class GameEngine {
           tauriBridge.triggerHaptic('boss_slam');
           this.screenShake = 1.6;
           this.spawnShockwave(tx, tz, 9, 0xd98032);
-          // Flatten Plague Doctor!
           this.plagueDoctorRef.group.scale.set(1.8, 0.08, 1.8);
           this.damageNumbers.spawn(tx, 2.2, tz, 'SMASHED!', 'super');
         }
@@ -1313,9 +1549,9 @@ export class GameEngine {
 
   private spawnEnemy(type: EnemyType, isElite: boolean, isBoss: boolean): ActiveEnemy {
     const ang = Math.random() * Math.PI * 2;
-    const dist = 19 + Math.random() * 6;
-    const x = THREE.MathUtils.clamp(this.playerX + Math.cos(ang) * dist, -this.arenaRadius + 3, this.arenaRadius - 3);
-    const z = THREE.MathUtils.clamp(this.playerZ + Math.sin(ang) * dist, -this.arenaRadius + 3, this.arenaRadius - 3);
+    const dist = 19 + Math.random() * 7;
+    const x = this.playerX + Math.cos(ang) * dist;
+    const z = this.playerZ + Math.sin(ang) * dist;
     return this.spawnEnemyAt(type, x, z, isElite, isBoss);
   }
 
@@ -1411,7 +1647,6 @@ export class GameEngine {
       const e = this.enemies[i];
       if (e.type === 'plague_doctor') continue;
 
-      // Bleed & Slow timers
       if (e.bleedTimer > 0) {
         e.bleedTimer -= dt;
         e.hp -= e.bleedDps * dt;
@@ -1426,21 +1661,26 @@ export class GameEngine {
       const dx = this.playerX - e.x;
       const dz = this.playerZ - e.z;
       const dist = Math.hypot(dx, dz) || 0.001;
+
+      // Despawn non-boss stragglers far outside streamed world and respawn ahead
+      if (!e.isBoss && dist > 62) {
+        this.scene.remove(e.group);
+        this.enemies.splice(i, 1);
+        continue;
+      }
+
       const dirX = dx / dist;
       const dirZ = dz / dist;
 
-      // Face player smoothly
       e.shieldDirX = dirX;
       e.shieldDirZ = dirZ;
       e.group.rotation.y = Math.atan2(dirX, dirZ);
 
-      // Boss AI patterns (Sahur & Mini-Bosses)
       if (e.type === 'sahur') {
         this.updateSahurBoss(e, dt, dirX, dirZ, dist);
       } else if (e.type === 'mini_boss_1' || e.type === 'mini_boss_2') {
-        this.updateMiniBoss(e, dt, dirX, dirZ, dist);
+        this.updateMiniBoss(e, dt, dirX, dirZ);
       } else if (e.type === 'fanatic') {
-        // Fanatic pauses at range to shoot dark orb
         e.attackTimer -= dt;
         if (dist > 8.5) {
           const spd = e.speed * (e.slowTimer > 0 ? 0.55 : 1);
@@ -1456,7 +1696,6 @@ export class GameEngine {
         e.z += dirZ * spd * dt;
       }
 
-      // Neighbor soft separation via SpatialGrid
       this.enemyGrid.queryRadius(e.x, e.z, e.radius * 2.2, _tmpQuery);
       for (let j = 0; j < _tmpQuery.length; j++) {
         const o = _tmpQuery[j];
@@ -1473,19 +1712,16 @@ export class GameEngine {
         }
       }
 
-      // Solid obstacle collision for every enemy & boss!
       const eBody = { x: e.x, z: e.z, radius: e.radius };
-      resolveActorCollisions(eBody, this.obstacles, this.arenaRadius);
+      resolveActorCollisions(eBody, this.obstacles, Infinity);
       e.x = eBody.x;
       e.z = eBody.z;
 
       e.group.position.x = e.x;
       e.group.position.z = e.z;
 
-      // Animate every enemy rig continuously!
       animateEnemyRig(e.rig, e.type, this.elapsedTotal + e.id * 0.37, e.speed, e.actionState);
 
-      // Visual hit flash feedback on enemy meshes
       if (e.hitFlash > 0 || (e.rig.hitMeshes[0]?.material as THREE.MeshStandardMaterial | undefined)?.userData.__flashed) {
         const flash = e.hitFlash;
         for (let m = 0; m < e.rig.hitMeshes.length; m++) {
@@ -1508,7 +1744,6 @@ export class GameEngine {
         }
       }
 
-      // Melee contact damage with player
       if (dist < e.radius + 0.72) {
         this.damagePlayer(e.damage * dt * 1.5);
       }
@@ -1519,8 +1754,7 @@ export class GameEngine {
     e: ActiveEnemy,
     dt: number,
     dirX: number,
-    dirZ: number,
-    dist: number
+    dirZ: number
   ): void {
     const spd = e.speed * (e.slowTimer > 0 ? 0.6 : 1);
     e.x += dirX * spd * dt;
@@ -1551,13 +1785,11 @@ export class GameEngine {
     dirZ: number,
     dist: number
   ): void {
-    // Phase 2 transition at 50% HP
     if (e.phase === 1 && e.hp <= e.maxHp * 0.5) {
       e.phase = 2;
       e.speed *= 1.25;
       this.audio.playSahurThud();
       this.spawnShockwave(e.x, e.z, 10, 0xff385c);
-      // Summon reinforced minions
       for (let m = 0; m < 6; m++) {
         this.spawnEnemy('plague_knight', true, false);
       }
@@ -1566,7 +1798,6 @@ export class GameEngine {
     if (e.actionTimer > 0) {
       e.actionTimer -= dt;
       if (e.actionState === 'spin') {
-        // Spin cleave moves toward player and splashes both player & nearby mobs (no drop!)
         e.x += dirX * e.speed * 1.15 * dt;
         e.z += dirZ * e.speed * 1.15 * dt;
         if (dist < 4.2) this.damagePlayer(e.damage * dt * 2.4);
@@ -1578,9 +1809,7 @@ export class GameEngine {
           e.actionTimer = 0.25;
           this.audio.playSahurThud();
           this.screenShake = 0.65;
-          // Execute chosen pattern
           if (e.patternIndex === 0) {
-            // Melee lunge thrust
             e.x += dirX * 4.2;
             e.z += dirZ * 4.2;
             this.spawnShockwave(e.x, e.z, 3.8, 0xd98032);
@@ -1589,7 +1818,6 @@ export class GameEngine {
             }
             this.applySahurSplashToMobs(e.x, e.z, 4.0, e.damage * 2.5);
           } else if (e.patternIndex === 1) {
-            // Overhead slam
             const slamX = e.x + dirX * 2;
             const slamZ = e.z + dirZ * 2;
             this.spawnShockwave(slamX, slamZ, 4.8, 0xff7b29);
@@ -1606,17 +1834,13 @@ export class GameEngine {
               }
             }
           } else if (e.patternIndex === 2) {
-            // Spin cleave burst
             e.actionState = 'spin';
             e.actionTimer = 1.1;
           } else if (e.patternIndex === 3) {
-            // Ranged stick throw (piercing straight shot hurting mobs too!)
             this.spawnEnemyBullet(e.x, e.z, dirX * 15, dirZ * 15, 0.52, e.damage, 0xc27c42);
           } else if (e.patternIndex === 4) {
-            // Rolling Log bouncing 3-7 times off arena & obstacles!
             this.spawnEnemyBullet(e.x, e.z, dirX * 13, dirZ * 13, 0.95, e.damage * 1.2, 0x8f5326, true, 5);
           } else {
-            // Stick Rain while pointing at player
             e.actionState = 'point';
             e.actionTimer = 0.9;
             for (let k = 0; k < 10; k++) {
@@ -1646,20 +1870,18 @@ export class GameEngine {
       return;
     }
 
-    // Chase between patterns
     e.x += dirX * e.speed * dt;
     e.z += dirZ * e.speed * dt;
     e.attackTimer -= dt;
     if (e.attackTimer <= 0) {
       e.patternIndex = Math.floor(Math.random() * 6);
-      e.comboLeft = e.patternIndex === 0 ? 2 : 2 + Math.floor(Math.random() * 4); // 3-6 hits
+      e.comboLeft = e.patternIndex === 0 ? 2 : 2 + Math.floor(Math.random() * 4);
       e.actionState = 'windup';
       e.actionTimer = 0.48;
     }
   }
 
   private applySahurSplashToMobs(sx: number, sz: number, radius: number, dmg: number): void {
-    // Anti-exploit: Sahur's splash kills surrounding mobs with ZERO XP/Gold drop!
     for (let i = this.enemies.length - 1; i >= 0; i--) {
       const m = this.enemies[i];
       if (m.isBoss) continue;
@@ -1719,11 +1941,9 @@ export class GameEngine {
       if (b.isRollingLog) {
         b.mesh.rotation.x += dt * 10;
         b.mesh.rotation.y = Math.atan2(b.vx, b.vz);
-        // Rolling log hurts surrounding mobs with no drops!
         this.applySahurSplashToMobs(b.x, b.z, b.radius + 0.6, b.damage * dt * 8);
       }
 
-      // Check solid obstacle collision
       const obsHit = checkProjectileObstacleHit(b.x, b.z, b.radius, this.obstacles);
       if (obsHit) {
         if (b.isRollingLog && (b.bouncesLeft ?? 0) > 0) {
@@ -1739,15 +1959,13 @@ export class GameEngine {
         }
       }
 
-      // Arena perimeter bounce or expire
-      const distFromCenter = Math.hypot(b.x, b.z);
-      if (distFromCenter >= this.arenaRadius - b.radius) {
+      const distToPlayer = Math.hypot(b.x - this.playerX, b.z - this.playerZ);
+      if (distToPlayer > 56) {
         if (b.isRollingLog && (b.bouncesLeft ?? 0) > 0) {
-          const [nvx, nvz] = reflectOffCircle(b.x, b.z, 0, 0, b.vx, b.vz, true);
+          const [nvx, nvz] = reflectOffCircle(b.x, b.z, this.playerX, this.playerZ, b.vx, b.vz, true);
           b.vx = nvx;
           b.vz = nvz;
           b.bouncesLeft = (b.bouncesLeft ?? 1) - 1;
-          this.audio.playHeavyImpact();
         } else {
           this.scene.remove(b.mesh);
           this.enemyBullets.splice(i, 1);
@@ -1761,8 +1979,7 @@ export class GameEngine {
         continue;
       }
 
-      // Hit player check
-      if (Math.hypot(b.x - this.playerX, b.z - this.playerZ) <= b.radius + 0.65) {
+      if (distToPlayer <= b.radius + 0.65) {
         this.damagePlayer(b.damage);
         if (!b.isRollingLog) {
           this.scene.remove(b.mesh);
@@ -1779,7 +1996,6 @@ export class GameEngine {
     knockZ: number,
     killedByBoss: boolean
   ): void {
-    // Plague Knight frontal shield deflection!
     if (enemy.type === 'plague_knight' && !killedByBoss && (knockX !== 0 || knockZ !== 0)) {
       const toPlayerX = this.playerX - enemy.x;
       const toPlayerZ = this.playerZ - enemy.z;
@@ -1821,22 +2037,17 @@ export class GameEngine {
     this.scene.remove(e.group);
     this.enemies.splice(idx, 1);
 
-    if (killedByBoss) {
-      // Anti-exploit: zero XP and zero gold when killed by Sahur!
-      return;
-    }
+    if (killedByBoss) return;
 
     this.kills++;
     this.ultCharge = Math.min(100, this.ultCharge + 2.5);
 
     if (e.type === 'sahur') {
-      // Victory!
       this.activeBoss = null;
       const diff = getDifficultyDefinition(this.save.selectedDifficulty);
       const bonusGold = Math.round(180 * diff.goldMult);
       this.runGold += bonusGold;
 
-      // Zone 5 False Life Undead ending rule
       if (this.save.selectedZone === 5 && this.undeadState) {
         this.finishRun('GAMEOVER');
       } else {
@@ -1861,7 +2072,6 @@ export class GameEngine {
   }
 
   private damagePlayer(rawDmg: number): void {
-    // Invulnerability toggle ("Пока оставь неуязвимость") + Ult invulnerability
     if (this.save.invulnerable || this.ultTimer > 0) return;
 
     if (this.weaponManager.consumeAegisCharge()) {
@@ -1931,7 +2141,6 @@ export class GameEngine {
     const goldGain = Math.round((35 + Math.random() * 35) * diff.goldMult);
     this.runGold += goldGain;
 
-    // Materials & Blueprints
     const matKeys: Array<keyof SaveData['materials']> = [
       'plague_bone',
       'void_shard',
@@ -1942,7 +2151,6 @@ export class GameEngine {
     const matAmt = 1 + Math.floor(Math.random() * 3);
     this.save.materials[matPicked] = (this.save.materials[matPicked] ?? 0) + matAmt;
 
-    // Check evolutions (Weapon Lv 8 + Paired Passive Lv 1+)
     const evolvedWeapons: string[] = [];
     if (this.primaryLevel >= 8 && !this.primaryEvolved && (this.save.heroRelics[this.save.selectedHero] ?? 0) >= 1) {
       this.primaryEvolved = true;
@@ -2005,6 +2213,24 @@ export class GameEngine {
     }
   }
 
+  private buildPauseStatsSummary(): PauseStatsSummary {
+    return {
+      maxHp: this.stats.maxHp,
+      moveSpeed: Number(this.stats.moveSpeed.toFixed(2)),
+      armor: this.stats.armor,
+      damageMult: this.stats.damageMult,
+      cooldownMult: this.stats.cooldownMult,
+      projectileSpeedMult: this.stats.projectileSpeedMult,
+      durationMult: this.stats.durationMult,
+      critChance: this.stats.critChance,
+      critMult: this.stats.critMult,
+      pickupRadius: Number(this.stats.pickupRadius.toFixed(1)),
+      regenPerSec: Number(this.stats.regenPerSec.toFixed(1)),
+      extraCount: this.stats.extraCount,
+      falseLives: this.falseLivesRemaining,
+    };
+  }
+
   private emitSnapshot(): void {
     const aegis = this.weaponManager.getAegisState();
     const inp = this.input.poll(this.camera, this.playerX, this.playerZ);
@@ -2039,6 +2265,9 @@ export class GameEngine {
       dashCooldownRatio: Math.min(1, this.dashCooldown / 2.0),
       arcaneSurgeTimer: this.arcaneSurgeTimer,
       storyRelicClaimed: this.storyRelicClaimed,
+      cameraZoom: Number(this.cameraZoom.toFixed(2)),
+      pauseEmote: this.pauseEmote,
+      pauseStats: this.buildPauseStatsSummary(),
       kills: this.kills,
       runGold: this.runGold,
       activeInput: inp.activeInput,
@@ -2077,6 +2306,7 @@ export class GameEngine {
           ? `${zone.debuffType} (${Math.round(debuffFactor * 100)}%)`
           : null,
       physicsBackend: physicsBridge.backend,
+      graphicsBackend: this.graphicsBackend,
       fps: this.fps,
     });
   }
@@ -2086,6 +2316,9 @@ export class GameEngine {
     cancelAnimationFrame(this.frameId);
     clearTimeout(this.frameId);
     window.removeEventListener('resize', this.handleResize);
+    this.chunkGeo.dispose();
+    this.chunkFloorMat?.dispose();
+    this.chunkSeamMat?.dispose();
     this.input.dispose();
     this.dropManager.dispose();
     this.weaponManager.dispose();

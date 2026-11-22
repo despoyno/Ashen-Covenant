@@ -1,4 +1,4 @@
-import * as THREE from 'three';
+import * as THREE from 'three/webgpu';
 import type { ArenaObstacle, EnemyType, HeroId, SecondaryWeaponId } from '../core/types';
 import type { ComputedPlayerStats } from '../core/Stats';
 import { rollDamage } from '../core/Stats';
@@ -664,9 +664,11 @@ export class WeaponManager {
           continue;
         }
       }
+      const pdx = p.x - playerX;
+      const pdz = p.z - playerZ;
       if (
         p.age >= p.maxAge ||
-        p.x * p.x + p.z * p.z > arenaRadius * arenaRadius
+        pdx * pdx + pdz * pdz > 52 * 52
       ) {
         this.scene.remove(p.mesh);
         this.projectiles.splice(i, 1);

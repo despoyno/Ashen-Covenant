@@ -1,5 +1,5 @@
 import React from 'react';
-import { Crosshair, Pause, Shield, Sparkles, Wind } from 'lucide-react';
+import { Crosshair, Pause, Shield, Sparkles, Wind, ZoomIn, ZoomOut } from 'lucide-react';
 import type { HudSnapshot, Language } from '../core/types';
 import { t } from '../i18n/translations';
 
@@ -9,6 +9,7 @@ interface HudViewProps {
   onPause: () => void;
   onToggleInvuln: () => void;
   onJumpWave: (sec: number) => void;
+  onAdjustZoom: (delta: number) => void;
 }
 
 function formatTime(seconds: number): string {
@@ -24,6 +25,7 @@ export const HudView: React.FC<HudViewProps> = ({
   onPause,
   onToggleInvuln,
   onJumpWave,
+  onAdjustZoom,
 }) => {
   const xpPct = Math.min(100, Math.round((snap.xp / Math.max(1, snap.xpToNext)) * 100));
   const hpPct = Math.min(100, Math.round((snap.hp / Math.max(1, snap.maxHp)) * 100));
@@ -98,6 +100,26 @@ export const HudView: React.FC<HudViewProps> = ({
               <Shield className="h-3 w-3" />
               <span>{snap.invulnerable ? 'GOD ON' : 'GOD OFF'}</span>
             </button>
+
+            <div className="hidden md:flex items-center gap-1 rounded border border-white/10 bg-white/[0.04] px-1.5 py-0.5 text-[11px] font-mono-num text-[#cfc7ba]">
+              <button
+                onClick={() => onAdjustZoom(-0.18)}
+                className="p-0.5 hover:text-[#f3c978] transition-colors"
+                title={`${t(lang, 'zoomLabel')} +`}
+                aria-label="Zoom In"
+              >
+                <ZoomIn className="h-3.5 w-3.5" />
+              </button>
+              <span className="px-1">{Math.round((1 / Math.max(0.14, snap.cameraZoom)) * 100)}%</span>
+              <button
+                onClick={() => onAdjustZoom(0.18)}
+                className="p-0.5 hover:text-[#f3c978] transition-colors"
+                title={`${t(lang, 'zoomLabel')} -`}
+                aria-label="Zoom Out"
+              >
+                <ZoomOut className="h-3.5 w-3.5" />
+              </button>
+            </div>
 
             <button
               onClick={onPause}
@@ -294,7 +316,7 @@ export const HudView: React.FC<HudViewProps> = ({
             {snap.activeInput === 'gamepad' ? t(lang, 'controlsHintPad') : t(lang, 'controlsHintKbm')}
           </span>
           <span className="font-mono-num">
-            {snap.activeInput === 'gamepad' ? 'DualSense' : 'PC'} ·{' '}
+            {snap.activeInput === 'gamepad' ? 'DualSense' : 'PC'} · {snap.graphicsBackend} ·{' '}
             {snap.physicsBackend === 'wasm' ? 'Rust Wasm' : 'TS Sim'} · {snap.fps} FPS
           </span>
         </div>

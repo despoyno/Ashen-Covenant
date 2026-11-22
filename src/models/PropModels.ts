@@ -1,4 +1,4 @@
-import * as THREE from 'three';
+import * as THREE from 'three/webgpu';
 import type { ArenaObstacle, ObstacleKind } from '../core/types';
 import type { ProceduralTexturePack } from './Materials';
 
@@ -336,6 +336,69 @@ export function generateArenaObstacles(
       blocksProjectiles: kind === 'pillar',
       hp: isDestructible ? 3 : undefined,
       maxHp: isDestructible ? 3 : undefined,
+      destroyed: false,
+    });
+  }
+
+  return obstacles;
+}
+
+function hashChunk(cx: number, cz: number, salt: number): number {
+  let h = (cx * 374761393 + cz * 668265263 + salt * 1442695041) | 0;
+  h = ((h ^ (h >>> 13)) * 1274126177) | 0;
+  return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+}
+
+export function generateChunkObstacles(
+  cx: number,
+  cz: number,
+  chunkSize: number,
+  isHalloween: boolean
+): ArenaObstacle[] {
+  const obstacles: ArenaObstacle[] = [];
+  const baseX = cx * chunkSize;
+  const baseZ = cz * chunkSize;
+  const idBase = ((cx + 500) * 1000 + (cz + 500)) * 20;
+
+  // Keep player spawn origin (chunk 0,0 center) safe & clear within 5.5m
+  const count = cx === 0 && cz === 0 ? 5 : 4 + Math.floor(hashChunk(cx, cz, 1) * 3);
+
+  for (let i = 0; i < count; i++) {
+    const rx = (hashChunk(cx, cz, i * 7 + 2) - 0.5) * (chunkSize - 5);
+    const rz = (hashChunk(cx, cz, i * 7 + 3) - 0.5) * (chunkSize - 5);
+    const x = baseX + rx;
+    const z = baseZ + rz;
+    if (Math.hypot(x, z) < 6.0) continue;
+
+    // Avoid clustering too closely inside the chunk
+    let overlaps = false;
+    for (const prev of obstacles) {
+      if (Math.hypot(prev.x - x, prev.z - z) < 4.5) {
+        overlaps = true;
+        break;
+      }
+    }
+    if (overlaps) continue;
+
+    const roll = hashChunk(cx, cz, i * 7 + 5);
+    let kind: ObstacleKind;
+    if (roll < 0.34) kind = 'pillar';
+    else if (roll < 0.52) kind = 'obelisk';
+    else if (roll < 0.72) kind = 'brazier';
+    else kind = isHalloween && roll > 0.84 ? 'pumpkin' : 'crate';
+
+    const isDestructible = kind === 'crate' || kind === 'pumpkin';
+    obstacles.push({
+      id: idBase + i,
+      kind,
+      x,
+      z,
+      radius: kind === 'pillar' || kind === 'obelisk' ? 1.15 : kind === 'brazier' ? 0.95 : 1.05,
+      height: kind === 'pillar' ? 4.4 : kind === 'obelisk' ? 3.8 : kind === 'brazier' ? 1.8 : 1.35,
+      blocksProjectiles: kind === 'pillar' || kind === 'obelisk',
+      hp: isDestructible ? 3 : undefined,
+      maxHp: isDestructible ? 3 : undefined,
+      cooldown: 0,
       destroyed: false,
     });
   }

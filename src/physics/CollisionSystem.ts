@@ -38,14 +38,16 @@ export function resolveActorCollisions(
     }
   }
 
-  // Clamp inside circular gothic arena boundary
-  const maxR = Math.max(2, arenaRadius - body.radius);
-  const rSq = body.x * body.x + body.z * body.z;
-  if (rSq > maxR * maxR) {
-    const r = Math.sqrt(rSq);
-    body.x = (body.x / r) * maxR;
-    body.z = (body.z / r) * maxR;
-    collided = true;
+  // Clamp inside circular arena only if finite arenaRadius is specified
+  if (Number.isFinite(arenaRadius)) {
+    const maxR = Math.max(2, arenaRadius - body.radius);
+    const rSq = body.x * body.x + body.z * body.z;
+    if (rSq > maxR * maxR) {
+      const r = Math.sqrt(rSq);
+      body.x = (body.x / r) * maxR;
+      body.z = (body.z / r) * maxR;
+      collided = true;
+    }
   }
 
   return collided;

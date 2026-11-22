@@ -1,4 +1,4 @@
-import * as THREE from 'three';
+import * as THREE from 'three/webgpu';
 import type { InputDevice } from '../core/types';
 
 export interface InputState {
@@ -17,6 +17,7 @@ export interface InputState {
   clickWorldPressed: boolean;
   ultPressed: boolean;
   pausePressed: boolean;
+  zoomDelta: number;
   activeInput: InputDevice;
 }
 
@@ -30,6 +31,7 @@ export class InputManager {
   private clickWorldQueued = false;
   private ultQueued = false;
   private pauseQueued = false;
+  private zoomQueued = 0;
   private prevGamepadUlt = false;
   private prevGamepadDash = false;
   private prevGamepadInteract = false;
@@ -97,6 +99,11 @@ export class InputManager {
     e.preventDefault();
   };
 
+  private onWheel = (e: WheelEvent) => {
+    if (e.target instanceof HTMLElement && e.target.closest('[data-ui-scroll]')) return;
+    this.zoomQueued += Math.sign(e.deltaY);
+  };
+
   constructor() {
     window.addEventListener('keydown', this.onKeyDown);
     window.addEventListener('keyup', this.onKeyUp);
@@ -104,6 +111,7 @@ export class InputManager {
     window.addEventListener('mousedown', this.onMouseDown);
     window.addEventListener('mouseup', this.onMouseUp);
     window.addEventListener('contextmenu', this.onContextMenu);
+    window.addEventListener('wheel', this.onWheel, { passive: true });
   }
 
   poll(camera: THREE.Camera, playerX: number, playerZ: number): InputState {
@@ -195,11 +203,13 @@ export class InputManager {
     const clickWorldPressed = this.clickWorldQueued;
     const ultPressed = this.ultQueued;
     const pausePressed = this.pauseQueued;
+    const zoomDelta = this.zoomQueued;
     this.dashQueued = false;
     this.interactQueued = false;
     this.clickWorldQueued = false;
     this.ultQueued = false;
     this.pauseQueued = false;
+    this.zoomQueued = 0;
 
     return {
       moveX,
@@ -217,6 +227,7 @@ export class InputManager {
       clickWorldPressed,
       ultPressed,
       pausePressed,
+      zoomDelta,
       activeInput: this.activeInput,
     };
   }
@@ -229,6 +240,7 @@ export class InputManager {
     this.clickWorldQueued = false;
     this.ultQueued = false;
     this.pauseQueued = false;
+    this.zoomQueued = 0;
   }
 
   dispose(): void {
@@ -238,5 +250,6 @@ export class InputManager {
     window.removeEventListener('mousedown', this.onMouseDown);
     window.removeEventListener('mouseup', this.onMouseUp);
     window.removeEventListener('contextmenu', this.onContextMenu);
+    window.removeEventListener('wheel', this.onWheel);
   }
 }

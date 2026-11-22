@@ -389,7 +389,7 @@ export const HubView: React.FC<HubViewProps> = ({ save, onUpdateSave, onStartRun
 
             {tab === 'settings' && (
               <div className="space-y-3">
-                <div className="grid grid-cols-1 md:grid-cols-4 gap-3 text-xs">
+                <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-5 gap-3 text-xs">
                   <button
                     onClick={() =>
                       onUpdateSave((p) => ({ ...p, language: p.language === 'ru' ? 'en' : 'ru' }))
@@ -449,6 +449,22 @@ export const HubView: React.FC<HubViewProps> = ({ save, onUpdateSave, onStartRun
                         : save.halloweenOverride === 'on'
                         ? t(lang, 'halloweenOn')
                         : t(lang, 'halloweenOff')}
+                    </div>
+                  </button>
+
+                  <button
+                    onClick={() =>
+                      onUpdateSave((p) => ({
+                        ...p,
+                        fpsLimit:
+                          p.fpsLimit === 240 ? 0 : p.fpsLimit === 0 ? 60 : p.fpsLimit === 60 ? 120 : 240,
+                      }))
+                    }
+                    className="rounded-lg border border-white/10 bg-white/[0.03] px-3 py-2.5 text-left hover:border-white/25 transition-colors"
+                  >
+                    <div className="text-[#9c9488]">{t(lang, 'fpsLimitSetting')}</div>
+                    <div className="mt-0.5 font-mono-num font-semibold text-[#8be8ff]">
+                      {save.fpsLimit === 0 ? t(lang, 'fpsUncapped') : `${save.fpsLimit} FPS`}
                     </div>
                   </button>
                 </div>

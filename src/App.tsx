@@ -96,11 +96,11 @@ function GameShell() {
       {/* Dedicated isolated WebGL canvas container */}
       <div ref={canvasMountRef} className="absolute inset-0 h-full w-full" />
 
-      {/* Fallback message if WebGL is disabled in browser */}
+      {/* Fallback message if WebGPU/WebGL is disabled in browser */}
       {webglError && (
         <div className="pointer-events-none absolute inset-0 z-[2] flex items-center justify-center p-6">
           <div className="max-w-md rounded-xl border border-[#c9953b]/40 bg-[#12131c]/95 p-5 text-center">
-            <div className="font-display text-lg font-bold text-[#f3c978]">WebGL недоступен</div>
+            <div className="font-display text-lg font-bold text-[#f3c978]">WebGPU / WebGL недоступен</div>
             <p className="mt-2 text-xs text-[#b5ada0]">{webglError}</p>
           </div>
         </div>
@@ -126,6 +126,7 @@ function GameShell() {
             onPause={() => engineRef.current?.togglePause()}
             onToggleInvuln={handleToggleInvuln}
             onJumpWave={(sec) => engineRef.current?.jumpToWaveTime(sec)}
+            onAdjustZoom={(delta) => engineRef.current?.adjustCameraZoom(delta)}
           />
           <Modals
             snap={snap}
@@ -137,6 +138,8 @@ function GameShell() {
             onAbandon={() => engineRef.current?.returnToHub()}
             onRestart={handleStartRun}
             onJumpWave={(sec) => engineRef.current?.jumpToWaveTime(sec)}
+            onNextEmote={() => engineRef.current?.triggerNextPauseEmote()}
+            onRotatePauseCamera={(deltaRad) => engineRef.current?.rotatePauseCamera(deltaRad)}
           />
         </>
       )}

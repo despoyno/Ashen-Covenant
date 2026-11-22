@@ -1,4 +1,4 @@
-import * as THREE from 'three';
+import * as THREE from 'three/webgpu';
 import { buildChestModel } from '../models/PropModels';
 import type { ProceduralTexturePack } from '../models/Materials';
 

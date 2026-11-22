@@ -14,6 +14,7 @@ export function createDefaultSave(): SaveData {
     ultCutsceneEnabled: true,
     halloweenOverride: 'auto',
     soundVolume: 0.55,
+    fpsLimit: 240,
     metaUpgrades: {
       hp: 0,
       speed: 0,

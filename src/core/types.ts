@@ -113,6 +113,8 @@ export interface UpgradeChoice {
   evolved?: boolean;
 }
 
+export type PauseEmoteKind = 'idle' | 'check_boot' | 'inspect_weapon' | 'pray' | 'cast_runes';
+
 export interface SaveData {
   gold: number;
   language: Language;
@@ -124,6 +126,7 @@ export interface SaveData {
   ultCutsceneEnabled: boolean;
   halloweenOverride: 'auto' | 'on' | 'off';
   soundVolume: number;
+  fpsLimit: 60 | 120 | 240 | 0; // 0 = uncapped native Hz
   metaUpgrades: Record<'hp' | 'speed' | 'damage' | 'crit' | 'magnet' | 'armor', number>;
   zoneRelics: Record<number, number>; // zoneId (2..5) -> level 0..5
   heroRelics: Record<HeroId, number>; // hero relic level 0..5
@@ -132,6 +135,22 @@ export interface SaveData {
   equippedGear: string[];
   clearedZonesBulletHell: number[];
   unlockedZones: number[];
+}
+
+export interface PauseStatsSummary {
+  maxHp: number;
+  moveSpeed: number;
+  armor: number;
+  damageMult: number;
+  cooldownMult: number;
+  projectileSpeedMult: number;
+  durationMult: number;
+  critChance: number;
+  critMult: number;
+  pickupRadius: number;
+  regenPerSec: number;
+  extraCount: number;
+  falseLives: number;
 }
 
 export interface HudSnapshot {
@@ -150,6 +169,9 @@ export interface HudSnapshot {
   dashCooldownRatio: number; // 0 = ready, 1 = cooling down
   arcaneSurgeTimer: number; // >0 when Obelisk buff active
   storyRelicClaimed: boolean;
+  cameraZoom: number; // 0.14 (close-up) .. 1.45 (wide)
+  pauseEmote: PauseEmoteKind;
+  pauseStats: PauseStatsSummary;
   kills: number;
   runGold: number;
   activeInput: InputDevice;
@@ -191,5 +213,6 @@ export interface HudSnapshot {
   cutsceneTextKey: string | null;
   activeDebuffWarning: string | null;
   physicsBackend: string;
+  graphicsBackend: string;
   fps: number;
 }
