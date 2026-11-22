@@ -1,9 +1,10 @@
 import React, { useState } from 'react';
-import { ChevronDown, ChevronUp, Shield, Sparkles, Swords, Wrench, Sliders, Play } from 'lucide-react';
+import { ChevronDown, ChevronUp, Gamepad2, Shield, Sparkles, Swords, Wrench, Sliders, Play } from 'lucide-react';
 import type { HeroId, Language, SaveData } from '../core/types';
 import { HERO_DEFINITIONS } from '../core/Stats';
 import { t } from '../i18n/translations';
 import { DIFFICULTIES, ZONES } from '../systems/ZoneManager';
+import { tauriBridge } from '../systems/TauriBridge';
 import {
   GEAR_RECIPES,
   canUpgradeHeroRelic,
@@ -23,6 +24,7 @@ interface HubViewProps {
 export const HubView: React.FC<HubViewProps> = ({ save, onUpdateSave, onStartRun }) => {
   const [tab, setTab] = useState<HubTab>('heroes');
   const [collapsed, setCollapsed] = useState(false);
+  const [hapticStatus, setHapticStatus] = useState<string | null>(null);
   const lang: Language = save.language;
 
   const heroIds: HeroId[] = ['paladin', 'saint', 'astrologer'];
@@ -169,12 +171,15 @@ export const HubView: React.FC<HubViewProps> = ({ save, onUpdateSave, onStartRun
 
       {/* Bottom Collapsible Control Dock */}
       <div className="pointer-events-auto mx-auto flex w-full max-w-[1060px] flex-col items-center">
+        <div className="pointer-events-none mb-1.5 text-[11px] text-[#c7bfb2]/75">
+          {t(lang, 'hubHeroClickHint')}
+        </div>
         <button
           onClick={() => setCollapsed((v) => !v)}
-          className="mb-1.5 flex items-center gap-1.5 rounded-t-lg border border-b-0 border-white/10 bg-[#0d0e14]/90 px-4 py-1 text-xs font-medium text-[#b5ada0] hover:text-[#f0e6d2]"
+          className="mb-1.5 flex items-center gap-1.5 rounded-t-lg border border-b-0 border-white/10 bg-[#0d0e14]/90 px-4 py-1 text-xs font-medium text-[#b5ada0] hover:text-[#f0e6d2] transition-colors"
         >
           {collapsed ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
-          <span>{collapsed ? t(lang, `tab${tab.charAt(0).toUpperCase() + tab.slice(1)}`) : 'Скрыть панель'}</span>
+          <span>{collapsed ? t(lang, `tab${tab.charAt(0).toUpperCase() + tab.slice(1)}`) : (lang === 'ru' ? 'Скрыть панель' : 'Collapse Dock')}</span>
         </button>
 
         {!collapsed && (
@@ -293,8 +298,10 @@ export const HubView: React.FC<HubViewProps> = ({ save, onUpdateSave, onStartRun
                   <div className="text-xs font-semibold text-[#f3c978] mb-2">
                     {t(lang, 'craftZoneProt')} · {t(lang, 'materialsTitle')}:{' '}
                     <span className="font-mono-num text-[#d8d0c3]">
-                      Bone {save.materials.plague_bone} / Iron {save.materials.cursed_iron} / Dust{' '}
-                      {save.materials.astral_dust} / Void {save.materials.void_shard}
+                      {t(lang, 'mat_plague_bone')} {save.materials.plague_bone} ·{' '}
+                      {t(lang, 'mat_cursed_iron')} {save.materials.cursed_iron} ·{' '}
+                      {t(lang, 'mat_astral_dust')} {save.materials.astral_dust} ·{' '}
+                      {t(lang, 'mat_void_shard')} {save.materials.void_shard}
                     </span>
                   </div>
                   <div className="grid grid-cols-2 gap-2">
@@ -381,68 +388,86 @@ export const HubView: React.FC<HubViewProps> = ({ save, onUpdateSave, onStartRun
             )}
 
             {tab === 'settings' && (
-              <div className="grid grid-cols-1 md:grid-cols-4 gap-3 text-xs">
-                <button
-                  onClick={() =>
-                    onUpdateSave((p) => ({ ...p, language: p.language === 'ru' ? 'en' : 'ru' }))
-                  }
-                  className="rounded-lg border border-white/10 bg-white/[0.03] px-3 py-2.5 text-left"
-                >
-                  <div className="text-[#9c9488]">{t(lang, 'settingLanguage')}</div>
-                  <div className="mt-0.5 font-semibold text-[#f0e6d2]">
-                    {save.language === 'ru' ? 'Русский (RU)' : 'English (EN)'}
-                  </div>
-                </button>
+              <div className="space-y-3">
+                <div className="grid grid-cols-1 md:grid-cols-4 gap-3 text-xs">
+                  <button
+                    onClick={() =>
+                      onUpdateSave((p) => ({ ...p, language: p.language === 'ru' ? 'en' : 'ru' }))
+                    }
+                    className="rounded-lg border border-white/10 bg-white/[0.03] px-3 py-2.5 text-left hover:border-white/25 transition-colors"
+                  >
+                    <div className="text-[#9c9488]">{t(lang, 'settingLanguage')}</div>
+                    <div className="mt-0.5 font-semibold text-[#f0e6d2]">
+                      {save.language === 'ru' ? 'Русский (RU)' : 'English (EN)'}
+                    </div>
+                  </button>
 
-                <button
-                  onClick={() => onUpdateSave((p) => ({ ...p, invulnerable: !p.invulnerable }))}
-                  className={`rounded-lg border px-3 py-2.5 text-left ${
-                    save.invulnerable
-                      ? 'border-[#52e38c]/50 bg-[#52e38c]/10'
-                      : 'border-white/10 bg-white/[0.03]'
-                  }`}
-                >
-                  <div className="text-[#9c9488]">{t(lang, 'settingInvuln')}</div>
-                  <div className="mt-0.5 font-semibold text-[#f0e6d2]">
-                    {save.invulnerable ? t(lang, 'invulnOn') : t(lang, 'invulnOff')}
-                  </div>
-                </button>
+                  <button
+                    onClick={() => onUpdateSave((p) => ({ ...p, invulnerable: !p.invulnerable }))}
+                    className={`rounded-lg border px-3 py-2.5 text-left transition-colors ${
+                      save.invulnerable
+                        ? 'border-[#52e38c]/50 bg-[#52e38c]/10'
+                        : 'border-white/10 bg-white/[0.03] hover:border-white/25'
+                    }`}
+                  >
+                    <div className="text-[#9c9488]">{t(lang, 'settingInvuln')}</div>
+                    <div className="mt-0.5 font-semibold text-[#f0e6d2]">
+                      {save.invulnerable ? t(lang, 'invulnOn') : t(lang, 'invulnOff')}
+                    </div>
+                  </button>
 
-                <button
-                  onClick={() =>
-                    onUpdateSave((p) => ({ ...p, ultCutsceneEnabled: !p.ultCutsceneEnabled }))
-                  }
-                  className="rounded-lg border border-white/10 bg-white/[0.03] px-3 py-2.5 text-left"
-                >
-                  <div className="text-[#9c9488]">{t(lang, 'settingCutscene')}</div>
-                  <div className="mt-0.5 font-semibold text-[#f0e6d2]">
-                    {save.ultCutsceneEnabled ? 'ON' : 'OFF'}
-                  </div>
-                </button>
+                  <button
+                    onClick={() =>
+                      onUpdateSave((p) => ({ ...p, ultCutsceneEnabled: !p.ultCutsceneEnabled }))
+                    }
+                    className="rounded-lg border border-white/10 bg-white/[0.03] px-3 py-2.5 text-left hover:border-white/25 transition-colors"
+                  >
+                    <div className="text-[#9c9488]">{t(lang, 'settingCutscene')}</div>
+                    <div className="mt-0.5 font-semibold text-[#f0e6d2]">
+                      {save.ultCutsceneEnabled ? 'ON' : 'OFF'}
+                    </div>
+                  </button>
 
-                <button
-                  onClick={() =>
-                    onUpdateSave((p) => ({
-                      ...p,
-                      halloweenOverride:
-                        p.halloweenOverride === 'auto'
-                          ? 'on'
-                          : p.halloweenOverride === 'on'
-                          ? 'off'
-                          : 'auto',
-                    }))
-                  }
-                  className="rounded-lg border border-white/10 bg-white/[0.03] px-3 py-2.5 text-left"
-                >
-                  <div className="text-[#9c9488]">{t(lang, 'settingHalloween')}</div>
-                  <div className="mt-0.5 font-semibold text-[#f0e6d2]">
-                    {save.halloweenOverride === 'auto'
-                      ? t(lang, 'halloweenAuto')
-                      : save.halloweenOverride === 'on'
-                      ? t(lang, 'halloweenOn')
-                      : t(lang, 'halloweenOff')}
-                  </div>
-                </button>
+                  <button
+                    onClick={() =>
+                      onUpdateSave((p) => ({
+                        ...p,
+                        halloweenOverride:
+                          p.halloweenOverride === 'auto'
+                            ? 'on'
+                            : p.halloweenOverride === 'on'
+                            ? 'off'
+                            : 'auto',
+                      }))
+                    }
+                    className="rounded-lg border border-white/10 bg-white/[0.03] px-3 py-2.5 text-left hover:border-white/25 transition-colors"
+                  >
+                    <div className="text-[#9c9488]">{t(lang, 'settingHalloween')}</div>
+                    <div className="mt-0.5 font-semibold text-[#f0e6d2]">
+                      {save.halloweenOverride === 'auto'
+                        ? t(lang, 'halloweenAuto')
+                        : save.halloweenOverride === 'on'
+                        ? t(lang, 'halloweenOn')
+                        : t(lang, 'halloweenOff')}
+                    </div>
+                  </button>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-3 pt-1 text-xs">
+                  <button
+                    onClick={async () => {
+                      const res = await tauriBridge.testHapticsDiagnostic();
+                      setHapticStatus(res);
+                    }}
+                    className="flex items-center gap-2 rounded-lg border border-[#c9953b]/40 bg-[#c9953b]/15 px-3 py-2 font-medium text-[#f3c978] hover:bg-[#c9953b]/25 transition-colors"
+                  >
+                    <Gamepad2 className="h-3.5 w-3.5" />
+                    <span>{t(lang, 'testHapticsBtn')}</span>
+                  </button>
+                  {hapticStatus && (
+                    <span className="font-mono-num text-[11px] text-[#8be8ff]">{hapticStatus}</span>
+                  )}
+                </div>
               </div>
             )}
           </div>

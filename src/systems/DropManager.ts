@@ -12,7 +12,7 @@ interface DropItem {
   phase: number;
 }
 
-interface ArenaChest {
+export interface ArenaChest {
   x: number;
   z: number;
   radius: number;
@@ -88,6 +88,10 @@ export class DropManager {
 
   setHalloween(val: boolean): void {
     this.isHalloween = val;
+  }
+
+  getChests(): ArenaChest[] {
+    return this.chests;
   }
 
   spawnXp(x: number, z: number, value: number): void {

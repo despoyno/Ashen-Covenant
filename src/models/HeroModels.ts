@@ -381,34 +381,54 @@ export interface HeroAnimParams {
   speedRatio: number; // 0..1
   attackPulse: number; // 0..1 decaying swing
   ultTimer: number; // >0 during ult
+  dashTimer?: number; // >0 during dash burst
+  flourishTimer?: number; // >0 when clicked in Hub or leveling up
   heroId: HeroId;
 }
 
 export function animateHeroRig(rig: HeroRig, p: HeroAnimParams): void {
   const walkCycle = p.time * 11.5;
   const stride = Math.sin(walkCycle) * 0.65 * p.speedRatio;
+  const flourish = p.flourishTimer && p.flourishTimer > 0 ? Math.sin(p.flourishTimer * Math.PI * 2) : 0;
+  const dashing = (p.dashTimer ?? 0) > 0;
 
   // Articulated legs
-  rig.leftLeg.rotation.x = stride;
-  rig.rightLeg.rotation.x = -stride;
+  rig.leftLeg.rotation.x = dashing ? -0.55 : stride;
+  rig.rightLeg.rotation.x = dashing ? 0.65 : -stride;
 
-  // Opposite arms + weapon swing
-  rig.leftArm.rotation.x = -stride * 0.6;
+  // Opposite arms + weapon swing / flourish
+  rig.leftArm.rotation.x = dashing ? 0.5 : -stride * 0.6;
   const baseRightArm = stride * 0.55;
   const slashAngle = p.attackPulse > 0 ? -Math.sin(p.attackPulse * Math.PI) * 1.45 : 0;
-  rig.rightArm.rotation.x = baseRightArm + slashAngle - (p.heroId === 'astrologer' ? 0.35 : 0.15);
-  rig.rightArm.rotation.z = p.attackPulse > 0 ? Math.sin(p.attackPulse * Math.PI) * 0.5 : 0;
+  const flourishArm = flourish !== 0 ? -Math.abs(flourish) * 1.55 : 0;
+  rig.rightArm.rotation.x =
+    baseRightArm + slashAngle + flourishArm - (p.heroId === 'astrologer' ? 0.35 : 0.15);
+  rig.rightArm.rotation.z =
+    (p.attackPulse > 0 ? Math.sin(p.attackPulse * Math.PI) * 0.5 : 0) + flourish * 0.35;
 
   // Idle breathing + walk bob + forward lean
-  const bob = p.speedRatio > 0.05 ? Math.abs(Math.sin(walkCycle)) * 0.08 : Math.sin(p.time * 2.6) * 0.025;
+  const bob =
+    p.speedRatio > 0.05
+      ? Math.abs(Math.sin(walkCycle)) * 0.08
+      : Math.sin(p.time * 2.6) * 0.03 + Math.abs(flourish) * 0.12;
   rig.body.position.y = 0.72 + bob;
-  rig.body.rotation.x = p.speedRatio * 0.16 + (p.ultTimer > 0 ? 0.25 : 0);
+  rig.body.rotation.x = p.speedRatio * 0.16 + (p.ultTimer > 0 ? 0.25 : 0) + (dashing ? 0.42 : 0);
 
   // Cape flutter
-  rig.cape.rotation.x = 0.16 + p.speedRatio * 0.45 + Math.sin(p.time * 7.5) * (0.06 + p.speedRatio * 0.12);
+  rig.cape.rotation.x =
+    0.16 + p.speedRatio * 0.45 + (dashing ? 0.55 : 0) + Math.sin(p.time * 7.5) * (0.06 + p.speedRatio * 0.12);
 
-  // Subtle head stabilization
-  rig.head.rotation.y = Math.sin(p.time * 1.6) * 0.06;
+  // Subtle head stabilization + idle look
+  rig.head.rotation.y = Math.sin(p.time * 1.6) * 0.08;
+  rig.head.rotation.x = Math.sin(p.time * 2.1) * 0.04;
+
+  // Weapon pivot hover for Saint & Astrologer
+  if (p.heroId === 'astrologer') {
+    rig.weaponPivot.position.y = -0.38 + Math.sin(p.time * 3.8) * 0.06;
+    rig.weaponPivot.rotation.y = Math.sin(p.time * 2.0) * 0.18;
+  } else if (p.heroId === 'saint') {
+    rig.weaponPivot.rotation.z = Math.sin(p.time * 2.4) * 0.08;
+  }
 
   // Aura ring & evolved katana spin
   rig.auraRing.rotation.y = p.time * (p.heroId === 'saint' ? 0.8 : 1.4);

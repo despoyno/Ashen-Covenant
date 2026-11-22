@@ -282,7 +282,8 @@ export class WeaponManager {
     obstacles: ArenaObstacle[],
     arenaRadius: number,
     onDamageEnemy: (enemy: CombatEnemy, rawDmg: number, knockX: number, knockZ: number) => void,
-    onHeroAttackPulse: () => void
+    onHeroAttackPulse: () => void,
+    onHitObstacle?: (obs: ArenaObstacle) => void
   ): void {
     // 1. Primary Hero Weapon
     this.primaryCd -= dt * (manualFire ? 1.22 : 1.0);
@@ -330,6 +331,21 @@ export class WeaponManager {
               const dot = (dx / (d || 1)) * aimX + (dz / (d || 1)) * aimZ;
               if (dot > -0.15 || primaryEvolved) {
                 onDamageEnemy(e, dmg, (dx / (d || 1)) * 2.4, (dz / (d || 1)) * 2.4);
+              }
+            }
+          }
+          if (onHitObstacle) {
+            for (let i = 0; i < obstacles.length; i++) {
+              const obs = obstacles[i];
+              if (obs.destroyed) continue;
+              const dx = obs.x - playerX;
+              const dz = obs.z - playerZ;
+              const d = Math.hypot(dx, dz);
+              if (d <= slashRadius + obs.radius) {
+                const dot = (dx / (d || 1)) * aimX + (dz / (d || 1)) * aimZ;
+                if (dot > -0.1 || primaryEvolved) {
+                  onHitObstacle(obs);
+                }
               }
             }
           }
@@ -619,10 +635,36 @@ export class WeaponManager {
         p.mesh.rotation.y = Math.atan2(p.vx, p.vz);
       }
 
-      // Solid obstacle collision check
+      // Solid or interactive obstacle collision check
       const hitObs = checkProjectileObstacleHit(p.x, p.z, p.radius, obstacles);
+      if (hitObs) {
+        onHitObstacle?.(hitObs);
+        this.scene.remove(p.mesh);
+        this.projectiles.splice(i, 1);
+        continue;
+      }
+      if (onHitObstacle) {
+        let hitDestructible = false;
+        for (let oi = 0; oi < obstacles.length; oi++) {
+          const obs = obstacles[oi];
+          if (obs.destroyed || obs.blocksProjectiles) continue;
+          if (obs.kind !== 'crate' && obs.kind !== 'pumpkin' && obs.kind !== 'brazier') continue;
+          const odx = p.x - obs.x;
+          const odz = p.z - obs.z;
+          const minR = p.radius + obs.radius;
+          if (odx * odx + odz * odz <= minR * minR) {
+            onHitObstacle(obs);
+            hitDestructible = true;
+            break;
+          }
+        }
+        if (hitDestructible) {
+          this.scene.remove(p.mesh);
+          this.projectiles.splice(i, 1);
+          continue;
+        }
+      }
       if (
-        hitObs ||
         p.age >= p.maxAge ||
         p.x * p.x + p.z * p.z > arenaRadius * arenaRadius
       ) {

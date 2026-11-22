@@ -1,5 +1,5 @@
 import React from 'react';
-import { Pause, Shield } from 'lucide-react';
+import { Crosshair, Pause, Shield, Sparkles, Wind } from 'lucide-react';
 import type { HudSnapshot, Language } from '../core/types';
 import { t } from '../i18n/translations';
 
@@ -27,6 +27,8 @@ export const HudView: React.FC<HudViewProps> = ({
 }) => {
   const xpPct = Math.min(100, Math.round((snap.xp / Math.max(1, snap.xpToNext)) * 100));
   const hpPct = Math.min(100, Math.round((snap.hp / Math.max(1, snap.maxHp)) * 100));
+  const dashPct = Math.round((1 - snap.dashCooldownRatio) * 100);
+  const hovered = snap.hoveredEntity;
 
   return (
     <div className="pointer-events-none fixed inset-0 z-10 flex flex-col justify-between p-3 md:p-5">
@@ -46,6 +48,17 @@ export const HudView: React.FC<HudViewProps> = ({
             <span className="text-[#9c9488]">
               {t(lang, 'gold')}: <strong className="font-mono-num text-[#f3c978]">{snap.runGold}</strong>
             </span>
+            {snap.arcaneSurgeTimer > 0 && (
+              <span className="flex items-center gap-1 rounded border border-[#56d8ff]/40 bg-[#56d8ff]/15 px-2 py-0.5 text-[11px] font-mono-num text-[#8be8ff]">
+                <Sparkles className="h-3 w-3" />
+                {t(lang, 'surgeActive')} {snap.arcaneSurgeTimer.toFixed(1)}s
+              </span>
+            )}
+            {snap.storyRelicClaimed && (
+              <span className="hidden lg:flex items-center gap-1 rounded border border-[#c278ff]/40 bg-[#c278ff]/15 px-2 py-0.5 text-[11px] text-[#e2b8ff]">
+                {t(lang, 'storyRelicDone')}
+              </span>
+            )}
             {snap.activeDebuffWarning && (
               <span className="hidden md:inline text-xs text-[#ff8566]">
                 {snap.activeDebuffWarning}
@@ -57,26 +70,26 @@ export const HudView: React.FC<HudViewProps> = ({
             {/* Quick timeline jump buttons for immediate testing of Mini-Bosses & Sahur */}
             <button
               onClick={() => onJumpWave(180)}
-              className="hidden sm:inline rounded border border-white/10 bg-white/[0.04] px-2 py-1 text-[11px] font-mono-num text-[#cfc7ba] hover:bg-white/[0.1]"
+              className="hidden sm:inline rounded border border-white/10 bg-white/[0.04] px-2 py-1 text-[11px] font-mono-num text-[#cfc7ba] hover:bg-white/[0.1] transition-colors"
             >
               03:00
             </button>
             <button
               onClick={() => onJumpWave(360)}
-              className="hidden sm:inline rounded border border-white/10 bg-white/[0.04] px-2 py-1 text-[11px] font-mono-num text-[#cfc7ba] hover:bg-white/[0.1]"
+              className="hidden sm:inline rounded border border-white/10 bg-white/[0.04] px-2 py-1 text-[11px] font-mono-num text-[#cfc7ba] hover:bg-white/[0.1] transition-colors"
             >
               06:00
             </button>
             <button
               onClick={() => onJumpWave(600)}
-              className="rounded border border-[#d98032]/40 bg-[#d98032]/15 px-2.5 py-1 text-[11px] font-mono-num text-[#ffb066] hover:bg-[#d98032]/25"
+              className="rounded border border-[#d98032]/40 bg-[#d98032]/15 px-2.5 py-1 text-[11px] font-mono-num text-[#ffb066] hover:bg-[#d98032]/25 transition-colors"
             >
               10:00 Sahur
             </button>
 
             <button
               onClick={onToggleInvuln}
-              className={`flex items-center gap-1 rounded border px-2.5 py-1 text-[11px] font-medium ${
+              className={`flex items-center gap-1 rounded border px-2.5 py-1 text-[11px] font-medium transition-colors ${
                 snap.invulnerable
                   ? 'border-[#52e38c]/50 bg-[#52e38c]/15 text-[#7cf2a8]'
                   : 'border-white/10 bg-white/[0.04] text-[#9c9488]'
@@ -88,7 +101,7 @@ export const HudView: React.FC<HudViewProps> = ({
 
             <button
               onClick={onPause}
-              className="flex items-center justify-center rounded-lg border border-white/15 bg-white/[0.06] p-1.5 text-[#f0e6d2] hover:bg-white/[0.12]"
+              className="flex items-center justify-center rounded-lg border border-white/15 bg-white/[0.06] p-1.5 text-[#f0e6d2] hover:bg-white/[0.12] transition-colors"
               aria-label={t(lang, 'pauseTitle')}
             >
               <Pause className="h-4 w-4" />
@@ -126,6 +139,52 @@ export const HudView: React.FC<HudViewProps> = ({
             </div>
           </div>
         )}
+
+        {/* Live 3D World Hover Inspector Card */}
+        {hovered && (
+          <div className="mx-auto w-full max-w-[420px] rounded-lg border border-[#f3c978]/35 bg-[#0f1018]/92 px-3.5 py-2 shadow-lg">
+            <div className="flex items-center justify-between gap-3 text-xs">
+              <div className="flex items-center gap-1.5 font-semibold text-[#f5e7cb]">
+                <Crosshair className="h-3.5 w-3.5 text-[#f3c978]" />
+                <span>{t(lang, hovered.titleKey)}</span>
+                {hovered.isElite && (
+                  <span className="rounded bg-[#c9953b]/25 px-1.5 py-0.5 text-[10px] text-[#ffd77a]">
+                    {t(lang, 'eliteTag')}
+                  </span>
+                )}
+                {hovered.isShielded && (
+                  <span className="rounded bg-[#45d9ff]/20 px-1.5 py-0.5 text-[10px] text-[#7be4ff]">
+                    {t(lang, 'shieldedTag')}
+                  </span>
+                )}
+              </div>
+              {hovered.hp !== undefined && hovered.maxHp !== undefined && (
+                <span className="font-mono-num text-[11px] text-[#cfc7ba]">
+                  {hovered.hp} / {hovered.maxHp}
+                </span>
+              )}
+            </div>
+            {hovered.hp !== undefined && hovered.maxHp !== undefined && (
+              <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-white/10">
+                <div
+                  className={`h-full transition-[width] duration-100 ${
+                    hovered.kind === 'boss'
+                      ? 'bg-[#e63956]'
+                      : hovered.kind === 'crate' || hovered.kind === 'pumpkin'
+                      ? 'bg-[#f3c978]'
+                      : 'bg-[#ff784f]'
+                  }`}
+                  style={{ width: `${Math.max(0, Math.min(100, (hovered.hp / Math.max(1, hovered.maxHp)) * 100))}%` }}
+                />
+              </div>
+            )}
+            {hovered.subtitleKey && (
+              <div className="mt-1 text-[11px] text-[#a9c7e8]">
+                {t(lang, hovered.subtitleKey)}
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Cutscene Banner (Plague Doctor -> Sahur!) */}
@@ -138,7 +197,7 @@ export const HudView: React.FC<HudViewProps> = ({
       )}
 
       {/* Bottom Compact Arsenal & Vitals Dock */}
-      <div className="mx-auto flex w-full max-w-[920px] flex-col gap-1.5 rounded-xl border border-white/10 bg-[#0d0e14]/88 px-4 py-2.5">
+      <div className="mx-auto flex w-full max-w-[960px] flex-col gap-1.5 rounded-xl border border-white/10 bg-[#0d0e14]/88 px-4 py-2.5">
         <div className="flex flex-wrap items-center justify-between gap-4">
           {/* HP & Aegis */}
           <div className="flex items-center gap-3 min-w-[200px]">
@@ -170,9 +229,33 @@ export const HudView: React.FC<HudViewProps> = ({
             )}
           </div>
 
+          {/* Active Dash Cooldown */}
+          <div className="flex items-center gap-2">
+            <div className="w-24">
+              <div className="flex items-center justify-between text-[11px] font-mono-num">
+                <span className={`flex items-center gap-1 ${snap.dashCooldownRatio <= 0.01 ? 'text-[#7ce8ff] font-semibold' : 'text-[#8e96a3]'}`}>
+                  <Wind className="h-3 w-3" />
+                  {t(lang, 'dashLabel')}
+                </span>
+                <span className="text-[#7ce8ff]">
+                  {snap.dashCooldownRatio <= 0.01 ? t(lang, 'dashReady') : `${dashPct}%`}
+                </span>
+              </div>
+              <div className="mt-1 h-2 w-full overflow-hidden rounded-full bg-white/10">
+                <div
+                  className="h-full bg-[#56d8ff] transition-[width] duration-75"
+                  style={{ width: `${dashPct}%` }}
+                />
+              </div>
+            </div>
+            <span className="rounded border border-white/15 bg-white/[0.06] px-1.5 py-0.5 font-mono-num text-[10px] text-[#f0e6d2]">
+              {snap.activeInput === 'gamepad' ? '✕' : 'SPACE'}
+            </span>
+          </div>
+
           {/* Ultimate Energy Gauge */}
           <div className="flex items-center gap-2">
-            <div className="w-36">
+            <div className="w-32">
               <div className="flex justify-between text-[11px] font-mono-num">
                 <span className={snap.ultCharge >= 100 ? 'text-[#f3c978] font-bold' : 'text-[#9c9488]'}>
                   {snap.ultCharge >= 100 ? t(lang, 'ultReady') : t(lang, 'ultCharging')}
@@ -210,7 +293,10 @@ export const HudView: React.FC<HudViewProps> = ({
           <span>
             {snap.activeInput === 'gamepad' ? t(lang, 'controlsHintPad') : t(lang, 'controlsHintKbm')}
           </span>
-          <span className="font-mono-num">{snap.activeInput === 'gamepad' ? 'DualSense' : 'PC'}</span>
+          <span className="font-mono-num">
+            {snap.activeInput === 'gamepad' ? 'DualSense' : 'PC'} ·{' '}
+            {snap.physicsBackend === 'wasm' ? 'Rust Wasm' : 'TS Sim'} · {snap.fps} FPS
+          </span>
         </div>
       </div>
     </div>

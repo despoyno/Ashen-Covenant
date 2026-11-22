@@ -6,8 +6,15 @@ export interface InputState {
   moveZ: number;
   aimX: number;
   aimZ: number;
+  aimWorldX: number;
+  aimWorldZ: number;
+  mouseNdcX: number;
+  mouseNdcY: number;
   hasAim: boolean;
   fireHeld: boolean;
+  dashPressed: boolean;
+  interactPressed: boolean;
+  clickWorldPressed: boolean;
   ultPressed: boolean;
   pausePressed: boolean;
   activeInput: InputDevice;
@@ -18,9 +25,14 @@ export class InputManager {
   private mouseNdc = new THREE.Vector2(0, 0);
   private mouseMoved = false;
   private mouseDown = false;
+  private dashQueued = false;
+  private interactQueued = false;
+  private clickWorldQueued = false;
   private ultQueued = false;
   private pauseQueued = false;
   private prevGamepadUlt = false;
+  private prevGamepadDash = false;
+  private prevGamepadInteract = false;
   private prevGamepadPause = false;
   private activeInput: InputDevice = 'kbm';
 
@@ -28,14 +40,25 @@ export class InputManager {
   private groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
   private rayHit = new THREE.Vector3();
 
+  private isUiTarget(target: EventTarget | null): boolean {
+    if (!(target instanceof HTMLElement)) return false;
+    return !!target.closest('button, input, select, textarea, a, [data-ui-interactive]');
+  }
+
   private onKeyDown = (e: KeyboardEvent) => {
     const code = e.code;
     this.keys.add(code);
     if (this.activeInput !== 'kbm') this.activeInput = 'kbm';
-    if (code === 'KeyQ' || code === 'KeyE') {
+    if (code === 'Space' && !e.repeat) {
+      this.dashQueued = true;
+    }
+    if ((code === 'KeyE' || code === 'KeyF') && !e.repeat) {
+      this.interactQueued = true;
+    }
+    if ((code === 'KeyQ' || code === 'KeyR') && !e.repeat) {
       this.ultQueued = true;
     }
-    if (code === 'Escape' || code === 'KeyP') {
+    if ((code === 'Escape' || code === 'KeyP') && !e.repeat) {
       this.pauseQueued = true;
     }
   };
@@ -54,12 +77,14 @@ export class InputManager {
   };
 
   private onMouseDown = (e: MouseEvent) => {
+    this.activeInput = 'kbm';
+    if (this.isUiTarget(e.target)) return;
     if (e.button === 0) {
       this.mouseDown = true;
+      this.clickWorldQueued = true;
     } else if (e.button === 2) {
       this.ultQueued = true;
     }
-    this.activeInput = 'kbm';
   };
 
   private onMouseUp = (e: MouseEvent) => {
@@ -91,12 +116,16 @@ export class InputManager {
 
     let aimX = 0;
     let aimZ = 1;
+    let aimWorldX = playerX;
+    let aimWorldZ = playerZ + 5;
     let hasAim = false;
-    let fireHeld = this.mouseDown || this.keys.has('Space');
+    let fireHeld = this.mouseDown;
 
     if (this.mouseMoved) {
       this.raycaster.setFromCamera(this.mouseNdc, camera);
       if (this.raycaster.ray.intersectPlane(this.groundPlane, this.rayHit)) {
+        aimWorldX = this.rayHit.x;
+        aimWorldZ = this.rayHit.z;
         const dx = this.rayHit.x - playerX;
         const dz = this.rayHit.z - playerZ;
         const len = Math.hypot(dx, dz);
@@ -117,6 +146,9 @@ export class InputManager {
       const ly = Math.abs(pad.axes[1] ?? 0) > 0.16 ? pad.axes[1] : 0;
       const rx = Math.abs(pad.axes[2] ?? 0) > 0.18 ? pad.axes[2] : 0;
       const ry = Math.abs(pad.axes[3] ?? 0) > 0.18 ? pad.axes[3] : 0;
+      const crossBtn = pad.buttons[0]?.pressed ?? false;
+      const squareBtn = pad.buttons[2]?.pressed ?? false;
+      const triangleBtn = pad.buttons[3]?.pressed ?? false;
       const r2 = pad.buttons[7]?.pressed || (pad.buttons[7]?.value ?? 0) > 0.35;
       const l2 = pad.buttons[6]?.pressed || (pad.buttons[6]?.value ?? 0) > 0.35;
       const startBtn = pad.buttons[9]?.pressed ?? false;
@@ -135,12 +167,18 @@ export class InputManager {
         const rLen = Math.hypot(rx, ry);
         aimX = rx / rLen;
         aimZ = ry / rLen;
+        aimWorldX = playerX + aimX * 6;
+        aimWorldZ = playerZ + aimZ * 6;
         hasAim = true;
       }
       if (r2) fireHeld = true;
-      if (l2 && !this.prevGamepadUlt) this.ultQueued = true;
+      if (crossBtn && !this.prevGamepadDash) this.dashQueued = true;
+      if (squareBtn && !this.prevGamepadInteract) this.interactQueued = true;
+      if ((l2 || triangleBtn) && !this.prevGamepadUlt) this.ultQueued = true;
       if (startBtn && !this.prevGamepadPause) this.pauseQueued = true;
-      this.prevGamepadUlt = l2;
+      this.prevGamepadDash = crossBtn;
+      this.prevGamepadInteract = squareBtn;
+      this.prevGamepadUlt = l2 || triangleBtn;
       this.prevGamepadPause = startBtn;
       break;
     }
@@ -152,8 +190,14 @@ export class InputManager {
       moveZ /= moveLen;
     }
 
+    const dashPressed = this.dashQueued;
+    const interactPressed = this.interactQueued;
+    const clickWorldPressed = this.clickWorldQueued;
     const ultPressed = this.ultQueued;
     const pausePressed = this.pauseQueued;
+    this.dashQueued = false;
+    this.interactQueued = false;
+    this.clickWorldQueued = false;
     this.ultQueued = false;
     this.pauseQueued = false;
 
@@ -162,8 +206,15 @@ export class InputManager {
       moveZ,
       aimX,
       aimZ,
+      aimWorldX,
+      aimWorldZ,
+      mouseNdcX: this.mouseNdc.x,
+      mouseNdcY: this.mouseNdc.y,
       hasAim,
       fireHeld,
+      dashPressed,
+      interactPressed,
+      clickWorldPressed,
       ultPressed,
       pausePressed,
       activeInput: this.activeInput,
@@ -173,6 +224,9 @@ export class InputManager {
   clearTransient(): void {
     this.keys.clear();
     this.mouseDown = false;
+    this.dashQueued = false;
+    this.interactQueued = false;
+    this.clickWorldQueued = false;
     this.ultQueued = false;
     this.pauseQueued = false;
   }

@@ -7,6 +7,7 @@ interface ModalsProps {
   lang: Language;
   onSelectDraft: (choice: UpgradeChoice) => void;
   onClaimChest: () => void;
+  onClaimStoryRelic: () => void;
   onResume: () => void;
   onAbandon: () => void;
   onRestart: () => void;
@@ -18,6 +19,7 @@ export const Modals: React.FC<ModalsProps> = ({
   lang,
   onSelectDraft,
   onClaimChest,
+  onClaimStoryRelic,
   onResume,
   onAbandon,
   onRestart,
@@ -81,12 +83,12 @@ export const Modals: React.FC<ModalsProps> = ({
             <div className="font-mono-num text-[#f3c978]">+{snap.chestReward.gold} {t(lang, 'gold')}</div>
             {snap.chestReward.materials.map((m) => (
               <div key={m.id} className="font-mono-num text-xs text-[#9ec7f0]">
-                +{m.amount} {m.id}
+                +{m.amount} {t(lang, `mat_${m.id}`)}
               </div>
             ))}
             {snap.chestReward.evolvedWeapons.map((ew) => (
               <div key={ew} className="mt-2 rounded border border-[#f3c978]/40 bg-[#f3c978]/10 px-3 py-1.5 text-xs font-bold text-[#ffd77a]">
-                {t(lang, 'evolutionUnlocked')}: {ew}
+                {t(lang, 'evolutionUnlocked')}: {t(lang, ew.startsWith('hero_') ? `${ew}_weapon` : `wpn_${ew}`)}
               </div>
             ))}
           </div>
@@ -95,6 +97,23 @@ export const Modals: React.FC<ModalsProps> = ({
             className="mt-6 w-full rounded-lg bg-[#c9953b] py-2.5 text-sm font-semibold text-[#0b0b0f] hover:bg-[#dba74b]"
           >
             {t(lang, 'claim')}
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  if (snap.storyLoreKey) {
+    return (
+      <div className="fixed inset-0 z-30 flex items-center justify-center bg-black/80 p-4">
+        <div className="w-full max-w-lg rounded-xl border border-[#c278ff]/50 bg-[#120e19] p-6 text-center">
+          <h2 className="font-display text-xl font-bold text-[#e2b8ff]">{t(lang, 'storyTitle')}</h2>
+          <p className="mt-4 text-sm leading-relaxed text-[#ded6ea]">{t(lang, snap.storyLoreKey)}</p>
+          <button
+            onClick={onClaimStoryRelic}
+            className="mt-6 w-full rounded-lg bg-[#c278ff] py-2.5 text-sm font-semibold text-[#0b0b0f] hover:bg-[#d39cff] transition-colors"
+          >
+            {t(lang, 'storyAccept')}
           </button>
         </div>
       </div>

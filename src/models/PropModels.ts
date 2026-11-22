@@ -3,11 +3,15 @@ import type { ArenaObstacle, ObstacleKind } from '../core/types';
 import type { ProceduralTexturePack } from './Materials';
 
 export interface AnimatedProp {
-  mesh: THREE.Object3D;
-  kind: 'brazier' | 'pumpkin' | 'chest';
+  obsId?: number;
+  mesh: THREE.Group;
+  kind: 'brazier' | 'pumpkin' | 'crate' | 'obelisk' | 'chest' | 'altar';
   flame?: THREE.Mesh;
+  runeBand?: THREE.Mesh;
   light?: THREE.PointLight;
   lidPivot?: THREE.Group;
+  hoverRing?: THREE.Mesh;
+  shakeTimer?: number;
   opened?: boolean;
   openProgress?: number;
 }
@@ -21,23 +25,38 @@ export function buildObstacleMesh(
   group.position.set(obs.x, 0, obs.z);
 
   const stoneMat = new THREE.MeshStandardMaterial({
-    color: 0x525663,
+    color: 0x565b69,
     map: textures.carvedStone,
     roughness: 0.85,
     metalness: 0.08,
   });
   const ironMat = new THREE.MeshStandardMaterial({
-    color: 0x383d47,
+    color: 0x3b404c,
     map: textures.metalBrushed,
     roughness: 0.35,
     metalness: 0.82,
   });
   const woodMat = new THREE.MeshStandardMaterial({
-    color: 0x6b4428,
+    color: 0x744a2c,
     map: textures.woodGrain,
     roughness: 0.78,
     metalness: 0.06,
   });
+
+  // Subtle interactive highlight ring on floor (hidden unless hovered or ready!)
+  const hoverRing = new THREE.Mesh(
+    new THREE.RingGeometry(obs.radius + 0.14, obs.radius + 0.32, 24),
+    new THREE.MeshBasicMaterial({
+      color: obs.kind === 'brazier' ? 0xff8c2b : obs.kind === 'obelisk' ? accentColor : 0xf3c978,
+      transparent: true,
+      opacity: 0,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    })
+  );
+  hoverRing.rotation.x = -Math.PI / 2;
+  hoverRing.position.y = 0.04;
+  group.add(hoverRing);
 
   if (obs.kind === 'pillar') {
     const plinth = new THREE.Mesh(new THREE.BoxGeometry(obs.radius * 2, 0.55, obs.radius * 2), stoneMat);
@@ -76,19 +95,22 @@ export function buildObstacleMesh(
     spire.castShadow = true;
 
     const runeBand = new THREE.Mesh(
-      new THREE.CylinderGeometry(obs.radius * 0.62, obs.radius * 0.66, 0.16, 4),
+      new THREE.CylinderGeometry(obs.radius * 0.63, obs.radius * 0.67, 0.2, 4),
       new THREE.MeshStandardMaterial({
         color: accentColor,
         emissive: new THREE.Color(accentColor),
-        emissiveIntensity: 1.1,
-        roughness: 0.3,
+        emissiveIntensity: 1.35,
+        roughness: 0.25,
       })
     );
-    runeBand.position.y = obs.height * 0.55;
+    runeBand.position.y = obs.height * 0.56;
     runeBand.rotation.y = Math.PI / 4;
 
     group.add(base, spire, runeBand);
-    return { group };
+    return {
+      group,
+      animProp: { obsId: obs.id, mesh: group, kind: 'obelisk', runeBand, hoverRing },
+    };
   }
 
   if (obs.kind === 'brazier') {
@@ -98,7 +120,7 @@ export function buildObstacleMesh(
     const stand = new THREE.Mesh(new THREE.CylinderGeometry(obs.radius * 0.5, obs.radius * 0.85, 0.4, 6), ironMat);
     stand.position.y = 0.2;
     const flame = new THREE.Mesh(
-      new THREE.ConeGeometry(obs.radius * 0.58, 0.95, 8),
+      new THREE.ConeGeometry(obs.radius * 0.58, 0.98, 8),
       new THREE.MeshStandardMaterial({
         color: 0xffa838,
         emissive: 0xff5a1f,
@@ -110,12 +132,12 @@ export function buildObstacleMesh(
     group.add(stand, bowl, flame);
     return {
       group,
-      animProp: { mesh: group, kind: 'brazier', flame },
+      animProp: { obsId: obs.id, mesh: group, kind: 'brazier', flame, hoverRing },
     };
   }
 
   if (obs.kind === 'pumpkin') {
-    const pMat = new THREE.MeshStandardMaterial({ color: 0xe6681c, roughness: 0.55, metalness: 0.05 });
+    const pMat = new THREE.MeshStandardMaterial({ color: 0xeb6c1e, roughness: 0.52, metalness: 0.05 });
     const glowMat = new THREE.MeshStandardMaterial({
       color: 0xffd24d,
       emissive: 0xff8c1a,
@@ -143,11 +165,11 @@ export function buildObstacleMesh(
     group.add(body, stem, eyeL, eyeR, mouth);
     return {
       group,
-      animProp: { mesh: group, kind: 'pumpkin', flame: mouth },
+      animProp: { obsId: obs.id, mesh: group, kind: 'pumpkin', flame: mouth, hoverRing, shakeTimer: 0 },
     };
   }
 
-  // Crate / Barrel cluster
+  // Destructible Wooden Crate
   const crate = new THREE.Mesh(new THREE.BoxGeometry(obs.radius * 1.5, obs.height, obs.radius * 1.5), woodMat);
   crate.position.y = obs.height / 2;
   crate.castShadow = true;
@@ -155,7 +177,10 @@ export function buildObstacleMesh(
   const strap = new THREE.Mesh(new THREE.BoxGeometry(obs.radius * 1.56, 0.14, obs.radius * 1.56), ironMat);
   strap.position.y = obs.height * 0.72;
   group.add(crate, strap);
-  return { group };
+  return {
+    group,
+    animProp: { obsId: obs.id, mesh: group, kind: 'crate', hoverRing, shakeTimer: 0 },
+  };
 }
 
 export function buildChestModel(textures: ProceduralTexturePack): {
@@ -204,6 +229,51 @@ export function buildChestModel(textures: ProceduralTexturePack): {
   return { group, lidPivot, glowRing };
 }
 
+export function buildStoryAltarModel(textures: ProceduralTexturePack): {
+  group: THREE.Group;
+  crystal: THREE.Mesh;
+  ring: THREE.Mesh;
+} {
+  const group = new THREE.Group();
+  const stoneMat = new THREE.MeshStandardMaterial({
+    color: 0x3b3352,
+    map: textures.carvedStone,
+    roughness: 0.7,
+    metalness: 0.2,
+  });
+  const base = new THREE.Mesh(new THREE.CylinderGeometry(0.95, 1.15, 1.1, 8), stoneMat);
+  base.position.y = 0.55;
+  base.castShadow = true;
+
+  const crystal = new THREE.Mesh(
+    new THREE.OctahedronGeometry(0.45, 0),
+    new THREE.MeshStandardMaterial({
+      color: 0xc278ff,
+      emissive: 0x9b30ff,
+      emissiveIntensity: 1.8,
+      roughness: 0.15,
+      metalness: 0.4,
+    })
+  );
+  crystal.position.y = 1.65;
+
+  const ring = new THREE.Mesh(
+    new THREE.RingGeometry(1.35, 1.55, 28),
+    new THREE.MeshBasicMaterial({
+      color: 0xc278ff,
+      transparent: true,
+      opacity: 0.68,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    })
+  );
+  ring.rotation.x = -Math.PI / 2;
+  ring.position.y = 0.04;
+
+  group.add(base, crystal, ring);
+  return { group, crystal, ring };
+}
+
 export function generateArenaObstacles(
   arenaRadius: number,
   isHalloween: boolean
@@ -211,27 +281,30 @@ export function generateArenaObstacles(
   const obstacles: ArenaObstacle[] = [];
   let nextId = 1;
 
-  // Inner gothic colonnade ring (6 pillars)
+  // Inner gothic colonnade ring (6 pillars / interactive obelisks)
   const innerR = 13.5;
   for (let i = 0; i < 6; i++) {
     const ang = (i * Math.PI * 2) / 6 + 0.3;
+    const kind: ObstacleKind = i % 2 === 0 ? 'pillar' : 'obelisk';
     obstacles.push({
       id: nextId++,
-      kind: i % 2 === 0 ? 'pillar' : 'obelisk',
+      kind,
       x: Math.cos(ang) * innerR,
       z: Math.sin(ang) * innerR,
       radius: 1.15,
       height: i % 2 === 0 ? 4.4 : 3.8,
       blocksProjectiles: true,
+      cooldown: 0,
     });
   }
 
-  // Mid ring braziers + crates/pumpkins
-  const midR = 25;
+  // Mid ring interactive braziers + destructible crates/pumpkins
+  const midR = 23.5;
   for (let i = 0; i < 8; i++) {
     const ang = (i * Math.PI * 2) / 8 + 0.15;
     let kind: ObstacleKind = i % 2 === 0 ? 'brazier' : 'crate';
     if (isHalloween && i % 2 === 1) kind = 'pumpkin';
+    const isDestructible = kind === 'crate' || kind === 'pumpkin';
     obstacles.push({
       id: nextId++,
       kind,
@@ -240,6 +313,10 @@ export function generateArenaObstacles(
       radius: kind === 'brazier' ? 0.95 : 1.05,
       height: kind === 'brazier' ? 1.8 : 1.3,
       blocksProjectiles: false,
+      hp: isDestructible ? 3 : undefined,
+      maxHp: isDestructible ? 3 : undefined,
+      cooldown: 0,
+      destroyed: false,
     });
   }
 
@@ -248,6 +325,7 @@ export function generateArenaObstacles(
   for (let i = 0; i < 10; i++) {
     const ang = (i * Math.PI * 2) / 10;
     const kind: ObstacleKind = isHalloween && i % 3 === 0 ? 'pumpkin' : 'pillar';
+    const isDestructible = kind === 'pumpkin';
     obstacles.push({
       id: nextId++,
       kind,
@@ -256,6 +334,9 @@ export function generateArenaObstacles(
       radius: 1.25,
       height: kind === 'pumpkin' ? 1.6 : 4.8,
       blocksProjectiles: kind === 'pillar',
+      hp: isDestructible ? 3 : undefined,
+      maxHp: isDestructible ? 3 : undefined,
+      destroyed: false,
     });
   }
 

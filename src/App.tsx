@@ -132,6 +132,7 @@ function GameShell() {
             lang={save.language}
             onSelectDraft={handleSelectDraft}
             onClaimChest={() => engineRef.current?.claimChestReward()}
+            onClaimStoryRelic={() => engineRef.current?.claimStoryRelic()}
             onResume={() => engineRef.current?.togglePause()}
             onAbandon={() => engineRef.current?.returnToHub()}
             onRestart={handleStartRun}

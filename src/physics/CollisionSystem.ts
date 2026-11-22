@@ -19,6 +19,7 @@ export function resolveActorCollisions(
 
   for (let i = 0; i < obstacles.length; i++) {
     const obs = obstacles[i];
+    if (obs.destroyed) continue;
     const dx = body.x - obs.x;
     const dz = body.z - obs.z;
     const minDist = body.radius + obs.radius;
@@ -62,7 +63,7 @@ export function checkProjectileObstacleHit(
 ): ArenaObstacle | null {
   for (let i = 0; i < obstacles.length; i++) {
     const obs = obstacles[i];
-    if (!obs.blocksProjectiles) continue;
+    if (obs.destroyed || !obs.blocksProjectiles) continue;
     const dx = x - obs.x;
     const dz = z - obs.z;
     const minDist = projRadius + obs.radius;

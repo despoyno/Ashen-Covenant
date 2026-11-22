@@ -47,6 +47,21 @@ export interface ArenaObstacle {
   radius: number;
   height: number;
   blocksProjectiles: boolean;
+  hp?: number;
+  maxHp?: number;
+  cooldown?: number;
+  destroyed?: boolean;
+}
+
+export interface HoveredEntityInfo {
+  kind: 'enemy' | 'boss' | 'chest' | 'altar' | 'obelisk' | 'brazier' | 'crate' | 'pumpkin';
+  titleKey: string;
+  subtitleKey?: string;
+  hp?: number;
+  maxHp?: number;
+  canInteract?: boolean;
+  isShielded?: boolean;
+  isElite?: boolean;
 }
 
 export interface HeroDefinition {
@@ -132,6 +147,9 @@ export interface HudSnapshot {
   falseLivesRemaining: number;
   undeadState: boolean;
   ultCharge: number; // 0..100
+  dashCooldownRatio: number; // 0 = ready, 1 = cooling down
+  arcaneSurgeTimer: number; // >0 when Obelisk buff active
+  storyRelicClaimed: boolean;
   kills: number;
   runGold: number;
   activeInput: InputDevice;
@@ -161,6 +179,7 @@ export interface HudSnapshot {
     maxPhases: number;
     isSahur: boolean;
   } | null;
+  hoveredEntity: HoveredEntityInfo | null;
   draftChoices: UpgradeChoice[];
   chestReward: {
     gold: number;
@@ -168,7 +187,9 @@ export interface HudSnapshot {
     blueprint: string | null;
     evolvedWeapons: string[];
   } | null;
+  storyLoreKey: string | null;
   cutsceneTextKey: string | null;
   activeDebuffWarning: string | null;
+  physicsBackend: string;
   fps: number;
 }

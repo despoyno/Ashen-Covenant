@@ -1,0 +1,4634 @@
+```package.json
+{
+  "name": "project-alpha",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "build:wasm": "wasm-pack build wasm-physics --target web --out-dir ../src/wasm/pkg",
+    "dev": "vite",
+    "build": "tsc && vite build",
+    "preview": "vite preview",
+    "tauri": "tauri"
+  },
+  "dependencies": {
+    "@tauri-apps/api": "^2",
+    "@tauri-apps/plugin-opener": "^2",
+    "@types/three": "^0.187.0",
+    "three": "^0.187.0"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2",
+    "typescript": "~6.0.3",
+    "vite": "^8.0.16"
+  }
+}
+
+```vite.config.ts
+import { defineConfig } from "vite";
+
+export default defineConfig({
+  clearScreen: false,
+  server: {
+    port: 1420,
+    strictPort: true,
+  },
+  build: {
+    target: "esnext",
+  },
+});
+```
+
+```index.html
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Project: Void Breach</title>
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body>
+    <!-- ХАБ С ИНДИКАТОРОМ ГЕЙМПАДА -->
+    <div id="hub-screen">
+      <div id="hub-title">PROJECT: VOID BREACH</div>
+      
+      <div id="hub-gp-status">🎮 Initializing Gamepad...</div>
+
+      <div id="hub-nav">
+        <button class="hub-nav-btn active" data-tab="heroes">HEROES</button>
+        <button class="hub-nav-btn" data-tab="zones">ZONES</button>
+        <button class="hub-nav-btn" data-tab="craft">CRAFTING</button>
+        <button class="hub-nav-btn" data-tab="shop">SHOP</button>
+        <button class="hub-nav-btn" data-tab="settings">SETTINGS</button>
+      </div>
+
+      <div class="hub-tab-content active" id="tab-heroes">
+        <div id="hero-cards">
+          <div class="hero-card selected" data-hero="paladin">
+            <div class="hero-name">The Paladin</div>
+            <div class="hero-type">Tank / Cleave Melee</div>
+            <div class="hero-desc">Павший рыцарь мора. Рассекает ряды нежити ростовым мечом. Ультимейт: яростный рывок с зачисткой на 90% HP.</div>
+            <div class="hero-weapon">Greatsword (120°..180°)</div>
+          </div>
+
+          <div class="hero-card" data-hero="saint">
+            <div class="hero-name">The Saint</div>
+            <div class="hero-type">Holy Aura / Constant DoT</div>
+            <div class="hero-desc">Праведная сирота теократии. Проецирует непрерывный круг света (4 тика/сек). Ультимейт: «Катарсис» (вспышка 90% HP).</div>
+            <div class="hero-weapon">Holy Cross (Aura DoT)</div>
+          </div>
+
+          <div class="hero-card" data-hero="astrologer">
+            <div class="hero-name">The Astrologer</div>
+            <div class="hero-type">Cosmic Ray / Range Pierce</div>
+            <div class="hero-desc">Основательница Башни Магии. Испепеляет толпы космическими лучами сквозь всю арену. Ультимейт: «Звездопад» (Метеорит).</div>
+            <div class="hero-weapon">Grimoire (Piercing Beam)</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="hub-tab-content" id="tab-zones">
+        <div id="difficulty-selector">
+          <span>Difficulty:</span>
+          <button class="diff-btn active" data-diff="1">Tier 1</button>
+          <button class="diff-btn" data-diff="2">Tier 2</button>
+          <button class="diff-btn" data-diff="3">Tier 3</button>
+          <button class="diff-btn" data-diff="4">Tier 4</button>
+          <button class="diff-btn" data-diff="5">Tier 5 (Bullet Hell)</button>
+        </div>
+        <div id="zone-cards"></div>
+      </div>
+
+      <div class="hub-tab-content" id="tab-craft">
+        <div style="color:#ffd700; margin-bottom: 12px;" id="craft-mats-label">Crafting Materials: 0</div>
+        <div id="craft-cards"></div>
+      </div>
+
+      <div class="hub-tab-content" id="tab-shop">
+        <div id="meta-shop">
+          <div class="shop-item" data-meta="hp">
+            <div class="shop-name">Max HP</div>
+            <div class="shop-lvl" id="meta-lvl-hp">Lv 0/5</div>
+            <button class="shop-btn" id="meta-buy-hp">100 G</button>
+          </div>
+          <div class="shop-item" data-meta="damage">
+            <div class="shop-name">Power</div>
+            <div class="shop-lvl" id="meta-lvl-damage">Lv 0/5</div>
+            <button class="shop-btn" id="meta-buy-damage">100 G</button>
+          </div>
+          <div class="shop-item" data-meta="armor">
+            <div class="shop-name">Armor</div>
+            <div class="shop-lvl" id="meta-lvl-armor">Lv 0/5</div>
+            <button class="shop-btn" id="meta-buy-armor">100 G</button>
+          </div>
+          <div class="shop-item" data-meta="speed">
+            <div class="shop-name">Speed</div>
+            <div class="shop-lvl" id="meta-lvl-speed">Lv 0/5</div>
+            <button class="shop-btn" id="meta-buy-speed">100 G</button>
+          </div>
+          <div class="shop-item" data-meta="magnet">
+            <div class="shop-name">Magnet</div>
+            <div class="shop-lvl" id="meta-lvl-magnet">Lv 0/5</div>
+            <button class="shop-btn" id="meta-buy-magnet">100 G</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="hub-tab-content" id="tab-settings">
+        <div id="settings-box">
+          <div class="settings-row">
+            <span>Language:</span>
+            <select id="setting-lang" style="background:#111624; color:#fff; border:1px solid #3d4a66; padding:4px 8px; border-radius:4px;">
+              <option value="ru">Русский</option>
+              <option value="en">English</option>
+            </select>
+          </div>
+          <div class="settings-row">
+            <span>Disable Ult Camera Zoom:</span>
+            <input type="checkbox" id="setting-ult-cam" style="cursor:pointer;" />
+          </div>
+          <div class="settings-row">
+            <span>Force Halloween Event (Demo):</span>
+            <input type="checkbox" id="setting-halloween" style="cursor:pointer;" />
+          </div>
+          <div class="settings-row" style="margin-top: 10px; border-top: 1px solid #2a374d; padding-top: 12px;">
+            <span>Test Controller Haptics:</span>
+            <button id="btn-test-rumble" class="craft-action-btn" style="padding: 6px 14px;">TEST HAPTICS</button>
+          </div>
+          <div id="vibration-diag-text" style="font-size: 11px; color: #ffd700; line-height: 1.4; margin-top: 6px;"></div>
+        </div>
+      </div>
+
+      <button id="hub-start-btn">[ENTER / X] EMBARK ON EXPEDITION</button>
+    </div>
+
+    <!-- HUD -->
+    <div id="hud">
+      <div id="xp-bar-container">
+        <div id="xp-bar-fill"></div>
+      </div>
+      <div id="meta-gold">GOLD: 0</div>
+      <div id="run-timer">10:00</div>
+      <div id="level-badge">LVL 1</div>
+
+      <div id="inventory-hud">
+        <div class="inv-row" id="inv-weapons">
+          <div class="inv-row-label">WEAPONS</div>
+        </div>
+        <div class="inv-row" id="inv-passives">
+          <div class="inv-row-label">PASSIVES</div>
+        </div>
+      </div>
+
+      <div id="boss-bar-container">
+        <div id="boss-title">Boss</div>
+        <div id="boss-bar-bg">
+          <div id="boss-bar-fill"></div>
+        </div>
+      </div>
+
+      <div id="ult-container">
+        <div id="ult-bar-bg">
+          <div id="ult-bar-fill"></div>
+        </div>
+        <div id="ult-label">[Q / △] BURST READY</div>
+      </div>
+    </div>
+
+    <!-- КАТСЦЕНА -->
+    <div id="cutscene-modal">
+      <div id="cutscene-speaker">Plague Doctor</div>
+      <div id="cutscene-text">"Вы искали источник мора? Глупцы... Чума — это не кара. Это мой величайший эксперимент по перестройке плоти!"</div>
+    </div>
+
+    <!-- АЛТАРЬ ЗОНЫ 4 -->
+    <div id="story-modal">
+      <div id="story-speaker">Ancient Altar</div>
+      <div id="story-text"></div>
+      <button id="story-btn">[ENTER / X] ACCEPT RELIC</button>
+    </div>
+
+    <!-- ЭКРАН ПОБЕДЫ -->
+    <div id="victory-modal">
+      <div id="victory-title">VICTORY ACHIEVED</div>
+      <div id="victory-stats"></div>
+      <button id="victory-btn">RETURN TO HUB</button>
+    </div>
+
+    <div id="ult-flash"></div>
+
+    <div id="ui-layer">
+      <div id="debug-info">Initializing...</div>
+    </div>
+
+    <div id="draft-modal">
+      <div id="draft-title">Select an Upgrade</div>
+      <div id="draft-hint">[DPAD / STICK] Navigate &nbsp;|&nbsp; [X / ENTER / CLICK] Select</div>
+      <div id="draft-cards"></div>
+    </div>
+
+    <div id="chest-modal">
+      <div id="chest-title">TREASURE CHEST</div>
+      <div id="chest-content">You discovered a rare relic chest!</div>
+      <button id="chest-btn">[X / ENTER] CLAIM</button>
+    </div>
+
+    <div id="canvas-container"></div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
+```src/style.css
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+  user-select: none;
+}
+
+body, html {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background-color: #050508;
+  font-family: monospace;
+}
+
+#canvas-container {
+  width: 100%;
+  height: 100%;
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 1;
+}
+
+#hud {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  pointer-events: none;
+  z-index: 10;
+}
+
+#xp-bar-container {
+  width: 100%;
+  height: 8px;
+  background: rgba(15, 20, 30, 0.85);
+  border-bottom: 1px solid #2a354d;
+}
+
+#xp-bar-fill {
+  width: 0%;
+  height: 100%;
+  background: linear-gradient(90deg, #00bb88, #00ffaa);
+  transition: width 0.12s ease-out;
+}
+
+#run-timer {
+  position: absolute;
+  top: 14px;
+  left: 50%;
+  transform: translateX(-50%);
+  font-size: 20px;
+  font-weight: bold;
+  color: #d0d8ea;
+  letter-spacing: 2px;
+  background: rgba(10, 13, 20, 0.75);
+  padding: 4px 14px;
+  border: 1px solid #222b3d;
+  border-radius: 4px;
+}
+
+#meta-gold {
+  position: absolute;
+  top: 14px;
+  left: 16px;
+  background: #111420;
+  color: #ffd700;
+  border: 1px solid #4d3f18;
+  padding: 4px 10px;
+  font-size: 14px;
+  font-weight: bold;
+  border-radius: 4px;
+}
+
+#level-badge {
+  position: absolute;
+  top: 14px;
+  right: 16px;
+  background: #111420;
+  color: #00ffaa;
+  border: 1px solid #2a3b5c;
+  padding: 4px 10px;
+  font-size: 14px;
+  font-weight: bold;
+  border-radius: 4px;
+}
+
+#inventory-hud {
+  position: absolute;
+  top: 52px;
+  left: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  pointer-events: none;
+}
+
+.inv-row {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.inv-row-label {
+  font-size: 10px;
+  color: #6a7a9a;
+  width: 50px;
+  text-transform: uppercase;
+}
+
+.inv-slot {
+  background: rgba(12, 16, 24, 0.85);
+  border: 1px solid #26334d;
+  border-radius: 4px;
+  padding: 3px 6px;
+  font-size: 11px;
+  color: #c0d0ee;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.inv-slot.empty {
+  border: 1px dashed #1a2233;
+  color: #334466;
+}
+
+.inv-lvl {
+  color: #00ffaa;
+  font-weight: bold;
+  font-size: 10px;
+}
+
+#boss-bar-container {
+  position: absolute;
+  top: 54px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: none;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  pointer-events: none;
+}
+
+#boss-bar-container.active {
+  display: flex;
+}
+
+#boss-title {
+  color: #ff3355;
+  font-size: 12px;
+  font-weight: bold;
+  letter-spacing: 2px;
+  text-transform: uppercase;
+}
+
+#boss-bar-bg {
+  width: 380px;
+  height: 14px;
+  background: rgba(20, 10, 15, 0.9);
+  border: 1px solid #882233;
+  border-radius: 4px;
+  overflow: hidden;
+}
+
+#boss-bar-fill {
+  width: 100%;
+  height: 100%;
+  background: linear-gradient(90deg, #ff1133, #ff6677);
+  transition: width 0.1s linear;
+}
+
+#ult-container {
+  position: absolute;
+  bottom: 24px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  pointer-events: none;
+}
+
+#ult-bar-bg {
+  width: 220px;
+  height: 12px;
+  background: rgba(15, 18, 26, 0.8);
+  border: 1px solid #3d4a66;
+  border-radius: 6px;
+  overflow: hidden;
+}
+
+#ult-bar-fill {
+  width: 0%;
+  height: 100%;
+  background: linear-gradient(90deg, #d4af37, #ffe600);
+  transition: width 0.1s linear;
+}
+
+#ult-bar-fill.ready {
+  background: linear-gradient(90deg, #ffcc00, #ffffff);
+  box-shadow: 0 0 14px #ffcc00;
+}
+
+#ult-label {
+  color: #a0b0d0;
+  font-size: 11px;
+  font-weight: bold;
+  letter-spacing: 1px;
+}
+
+#ui-layer {
+  position: absolute;
+  bottom: 16px;
+  left: 16px;
+  z-index: 10;
+  pointer-events: none;
+}
+
+#debug-info {
+  background: rgba(10, 10, 15, 0.85);
+  color: #a0a5b5;
+  border: 1px solid #1f2330;
+  padding: 8px 12px;
+  font-size: 12px;
+  line-height: 1.4;
+  border-radius: 4px;
+}
+
+/* ХАБ */
+#hub-screen {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  background: radial-gradient(circle at center, #10121d 0%, #040508 100%);
+  z-index: 120;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+}
+
+#hub-screen.hidden {
+  display: none;
+}
+
+#hub-title {
+  font-size: 30px;
+  color: #e0e8ff;
+  letter-spacing: 5px;
+  text-shadow: 0 0 20px rgba(100, 140, 255, 0.4);
+  margin-bottom: 12px;
+}
+
+#hub-nav {
+  display: flex;
+  gap: 12px;
+  margin-bottom: 20px;
+}
+
+.hub-nav-btn {
+  background: #0f131d;
+  border: 1px solid #2a374d;
+  color: #8da0c0;
+  padding: 8px 18px;
+  font-size: 13px;
+  font-weight: bold;
+  border-radius: 4px;
+  cursor: pointer;
+  letter-spacing: 1px;
+}
+
+.hub-nav-btn.active, .hub-nav-btn:hover {
+  border-color: #ffd700;
+  color: #ffd700;
+  background: #171d2b;
+}
+
+.hub-tab-content {
+  display: none;
+  flex-direction: column;
+  align-items: center;
+  min-height: 290px;
+}
+
+.hub-tab-content.active {
+  display: flex;
+}
+
+#hero-cards, #zone-cards, #craft-cards {
+  display: flex;
+  gap: 16px;
+  margin-bottom: 18px;
+}
+
+.hero-card, .zone-card, .craft-card {
+  width: 200px;
+  height: 260px;
+  background: #0b0e17;
+  border: 2px solid #222b3d;
+  border-radius: 8px;
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  cursor: pointer;
+  transition: transform 0.15s, border-color 0.15s;
+}
+
+.hero-card:hover, .hero-card.selected,
+.zone-card:hover, .zone-card.selected {
+  transform: translateY(-6px);
+  border-color: #ffd700;
+  box-shadow: 0 0 16px rgba(255, 215, 0, 0.3);
+  background: #121724;
+}
+
+.zone-card.locked {
+  opacity: 0.45;
+  cursor: not-allowed;
+  border-color: #442222;
+}
+
+.zone-name, .hero-name, .craft-name {
+  color: #fff;
+  font-size: 16px;
+  font-weight: bold;
+  margin-bottom: 6px;
+}
+
+.zone-desc, .hero-desc, .craft-desc {
+  color: #8899b5;
+  font-size: 11px;
+  line-height: 1.4;
+  flex-grow: 1;
+}
+
+#difficulty-selector {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: #a0b0d0;
+  font-size: 13px;
+  margin-bottom: 16px;
+}
+
+.diff-btn {
+  background: #101420;
+  border: 1px solid #2a374d;
+  color: #fff;
+  padding: 4px 10px;
+  cursor: pointer;
+  border-radius: 4px;
+}
+
+.diff-btn.active {
+  border-color: #ff3355;
+  color: #ff3355;
+  font-weight: bold;
+}
+
+#settings-box {
+  background: rgba(12, 16, 26, 0.85);
+  border: 1px solid #26334d;
+  border-radius: 8px;
+  padding: 24px 32px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  color: #d0daf0;
+  font-size: 14px;
+  width: 440px;
+}
+
+.settings-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+#meta-shop {
+  background: rgba(12, 16, 26, 0.85);
+  border: 1px solid #26334d;
+  border-radius: 8px;
+  padding: 14px 20px;
+  display: flex;
+  gap: 16px;
+  margin-bottom: 20px;
+}
+
+.shop-item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+}
+
+.shop-name {
+  font-size: 11px;
+  color: #a0b0d0;
+}
+
+.shop-lvl {
+  font-size: 12px;
+  color: #00ffaa;
+  font-weight: bold;
+}
+
+.shop-btn, .craft-action-btn {
+  background: #182030;
+  border: 1px solid #3d4a66;
+  color: #ffd700;
+  padding: 4px 10px;
+  font-size: 11px;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.shop-btn:hover, .craft-action-btn:hover {
+  background: #ffd700;
+  color: #0a0814;
+}
+
+#hub-start-btn {
+  background: #1e1b2e;
+  border: 2px solid #00ffaa;
+  color: #00ffaa;
+  padding: 12px 38px;
+  font-size: 16px;
+  font-weight: bold;
+  letter-spacing: 2px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+#hub-start-btn:hover {
+  background: #00ffaa;
+  color: #040508;
+  box-shadow: 0 0 20px rgba(0, 255, 170, 0.4);
+}
+
+#cutscene-modal, #story-modal {
+  position: absolute;
+  bottom: 80px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 620px;
+  background: rgba(8, 10, 16, 0.96);
+  border: 2px solid #ffcc00;
+  border-radius: 8px;
+  padding: 20px 24px;
+  z-index: 115;
+  display: none;
+  flex-direction: column;
+  gap: 8px;
+}
+
+#cutscene-modal.active, #story-modal.active {
+  display: flex;
+}
+
+#cutscene-speaker, #story-speaker {
+  color: #ffd700;
+  font-size: 14px;
+  font-weight: bold;
+  letter-spacing: 1px;
+}
+
+#cutscene-text, #story-text {
+  color: #e0e8ff;
+  font-size: 15px;
+  line-height: 1.5;
+}
+
+#victory-modal {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  background: rgba(4, 5, 8, 0.92);
+  z-index: 130;
+  display: none;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+}
+
+#victory-modal.active {
+  display: flex;
+}
+
+#victory-title {
+  color: #ffd700;
+  font-size: 34px;
+  font-weight: bold;
+  letter-spacing: 4px;
+  margin-bottom: 16px;
+  text-shadow: 0 0 24px rgba(255, 215, 0, 0.7);
+}
+
+#victory-stats {
+  color: #d0daf0;
+  font-size: 15px;
+  line-height: 1.8;
+  text-align: center;
+  margin-bottom: 24px;
+}
+
+#victory-btn {
+  background: #1e1b2e;
+  border: 2px solid #ffd700;
+  color: #ffd700;
+  padding: 12px 34px;
+  font-size: 16px;
+  font-weight: bold;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+#victory-btn:hover {
+  background: #ffd700;
+  color: #040508;
+}
+
+#draft-modal, #chest-modal {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  background: rgba(4, 5, 8, 0.88);
+  backdrop-filter: blur(8px);
+  z-index: 100;
+  display: none;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+}
+
+#draft-modal.active, #chest-modal.active {
+  display: flex;
+}
+
+#draft-title, #chest-title {
+  color: #e0e6f5;
+  font-size: 26px;
+  text-transform: uppercase;
+  letter-spacing: 2px;
+  margin-bottom: 8px;
+}
+
+#draft-hint {
+  color: #607090;
+  font-size: 12px;
+  margin-bottom: 24px;
+}
+
+#draft-cards {
+  display: flex;
+  gap: 20px;
+}
+
+.draft-card {
+  width: 210px;
+  height: 290px;
+  background: #0f121a;
+  border: 2px solid #222c40;
+  border-radius: 8px;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  cursor: pointer;
+  transition: transform 0.12s, border-color 0.12s;
+}
+
+.draft-card:hover, .draft-card.selected {
+  transform: translateY(-8px) scale(1.03);
+  border-color: #00ffaa;
+  box-shadow: 0 0 20px rgba(0, 255, 170, 0.35);
+  background: #141a26;
+}
+
+.draft-card-type {
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 1px;
+  color: #556688;
+  margin-bottom: 6px;
+}
+
+.draft-card-name {
+  font-size: 17px;
+  color: #ffffff;
+  font-weight: bold;
+  margin-bottom: 8px;
+}
+
+.draft-card-level {
+  font-size: 12px;
+  color: #00ffaa;
+  margin-bottom: 14px;
+}
+
+.draft-card-desc {
+  font-size: 12px;
+  color: #8fa0c0;
+  line-height: 1.5;
+}
+
+#chest-content {
+  color: #d0daf0;
+  font-size: 16px;
+  line-height: 1.6;
+  text-align: center;
+  margin-bottom: 24px;
+}
+
+#chest-btn, #story-btn {
+  background: #1e1b2e;
+  border: 2px solid #ffd700;
+  color: #ffd700;
+  padding: 10px 28px;
+  font-size: 14px;
+  font-weight: bold;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+#chest-btn:hover, #story-btn:hover {
+  background: #ffd700;
+  color: #0a0814;
+}
+
+#ult-flash {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  background: #ffffff;
+  opacity: 0;
+  pointer-events: none;
+  z-index: 90;
+  transition: opacity 0.35s ease-out;
+}
+
+#ui-layer {
+  position: absolute;
+  bottom: 16px;
+  left: 16px;
+  z-index: 200; /* Поверх всех окон */
+  pointer-events: none;
+}
+
+#hub-gp-status {
+  color: #ffd700;
+  font-size: 13px;
+  font-weight: bold;
+  letter-spacing: 1px;
+  margin-bottom: 16px;
+  text-align: center;
+  line-height: 1.5;
+}
+```
+
+```src/vite-env.d.ts
+/// <reference types="vite/client" />
+
+declare module "*.wasm?url" {
+  const url: string;
+  export default url;
+}
+
+declare module "./wasm/pkg/wasm_physics.js" {
+  export default function init(module_or_path?: string | URL | Request): Promise<any>;
+  export function init_physics(): string;
+  export class PhysicsWorld {
+    constructor();
+    spawn_bullet(
+      x: number, z: number,
+      vx: number, vz: number,
+      radius: number,
+      damage: number,
+      lifetime: number,
+      pierce: number,
+      bounces: number,
+      crit_type: number,
+      is_player: boolean
+    ): boolean;
+    spawn_enemy(enemy_type: number, x: number, z: number, hp: number, speed: number, radius: number): number;
+    step(dt: number, player_x: number, player_z: number, player_radius: number): void;
+    get_bullets_render_view(): Float32Array;
+    get_enemies_render_view(): Float32Array;
+    get_death_events_view(): Float32Array;
+    get_hit_events_view(): Float32Array;
+    player_damage_taken: number;
+    total_active_bullets: number;
+    total_active_enemies: number;
+    death_count: number;
+    hit_count: number;
+  }
+}
+```
+
+```src/main.ts
+import "./style.css";
+import * as THREE from "three/webgpu";
+import { invoke } from "@tauri-apps/api/core";
+import initWasm, { PhysicsWorld } from "./wasm/pkg/wasm_physics.js";
+import wasmUrl from "./wasm/pkg/wasm_physics_bg.wasm?url";
+import { InputManager, InputGlyphs } from "./systems/InputManager";
+import { Player } from "./entities/Player";
+import { DropManager } from "./systems/DropManager";
+import { createDefaultStats, PlayerStats } from "./core/Stats";
+import { UPGRADE_POOL, UpgradeDef } from "./systems/UpgradeSystem";
+import { WeaponManager, HeroClass } from "./systems/WeaponManager";
+import { DamageNumberManager } from "./systems/DamageNumbers";
+import { DualSenseAudioHaptics } from "./systems/DualSenseAudioHaptics";
+import { t, getLang, setLang, Lang } from "./systems/Localization";
+import { CraftingManager, GEAR_REGISTRY } from "./systems/CraftingSystem";
+import { ZONES, isHalloweenSeason, getDifficultyMultiplier } from "./systems/ZoneManager";
+
+function getActiveGamepad(): Gamepad | null {
+  const gamepads = navigator.getGamepads ? navigator.getGamepads() : [];
+  for (let i = 0; i < gamepads.length; i++) {
+    const gp = gamepads[i];
+    if (gp && gp.connected) return gp;
+  }
+  return null;
+}
+
+function createBuffTexture(type: "speed" | "defense" | "attack"): THREE.CanvasTexture {
+  const canvas = document.createElement("canvas");
+  canvas.width = 64;
+  canvas.height = 64;
+  const ctx = canvas.getContext("2d")!;
+  ctx.clearRect(0, 0, 64, 64);
+
+  if (type === "speed") {
+    ctx.fillStyle = "#2288ff";
+    ctx.font = "bold 44px monospace";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText("»", 32, 32);
+  } else if (type === "defense") {
+    ctx.fillStyle = "#ffd700";
+    ctx.beginPath();
+    ctx.moveTo(32, 8);
+    ctx.lineTo(52, 16);
+    ctx.lineTo(46, 44);
+    ctx.lineTo(32, 58);
+    ctx.lineTo(18, 44);
+    ctx.lineTo(12, 16);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = "#ffffff";
+    ctx.lineWidth = 3;
+    ctx.stroke();
+  } else {
+    ctx.fillStyle = "#ff1133";
+    ctx.beginPath();
+    ctx.arc(32, 32, 26, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = "#0a0a10";
+    ctx.fillRect(30, 14, 4, 30);
+    ctx.fillRect(24, 36, 16, 4);
+  }
+
+  return new THREE.CanvasTexture(canvas);
+}
+
+interface MetaUpgrades {
+  hp: number;
+  damage: number;
+  armor: number;
+  speed: number;
+  magnet: number;
+}
+
+function loadMeta(): MetaUpgrades {
+  try {
+    const raw = localStorage.getItem("void_breach_meta");
+    if (raw) return JSON.parse(raw);
+  } catch {}
+  return { hp: 0, damage: 0, armor: 0, speed: 0, magnet: 0 };
+}
+
+function saveMeta(meta: MetaUpgrades) {
+  localStorage.setItem("void_breach_meta", JSON.stringify(meta));
+}
+
+function calculateXpRequirement(lvl: number): number {
+  return Math.round(45 + lvl * 28 + Math.pow(lvl, 1.6) * 12);
+}
+
+async function bootstrap() {
+  const hubScreen = document.getElementById("hub-screen")!;
+  const hubStartBtn = document.getElementById("hub-start-btn")!;
+  const hubGpStatusEl = document.getElementById("hub-gp-status")!;
+  const heroCards = document.querySelectorAll(".hero-card");
+  const navBtns = document.querySelectorAll(".hub-nav-btn");
+  const tabContents = document.querySelectorAll(".hub-tab-content");
+  const zoneCardsContainer = document.getElementById("zone-cards")!;
+  const diffBtns = document.querySelectorAll(".diff-btn");
+  const craftCardsContainer = document.getElementById("craft-cards")!;
+  const craftMatsLabel = document.getElementById("craft-mats-label")!;
+
+  const settingLang = document.getElementById("setting-lang") as HTMLSelectElement;
+  const settingUltCam = document.getElementById("setting-ult-cam") as HTMLInputElement;
+  const settingHalloween = document.getElementById("setting-halloween") as HTMLInputElement;
+  const btnTestRumble = document.getElementById("btn-test-rumble");
+  const vibrationDiagEl = document.getElementById("vibration-diag-text");
+
+  const debugEl = document.getElementById("debug-info")!;
+  const xpFillEl = document.getElementById("xp-bar-fill")!;
+  const lvlBadgeEl = document.getElementById("level-badge")!;
+  const runTimerEl = document.getElementById("run-timer")!;
+  const metaGoldEl = document.getElementById("meta-gold")!;
+  const ultFillEl = document.getElementById("ult-bar-fill")!;
+  const ultLabelEl = document.getElementById("ult-label")!;
+  const ultFlashEl = document.getElementById("ult-flash")!;
+  const bossContainerEl = document.getElementById("boss-bar-container")!;
+  const bossTitleEl = document.getElementById("boss-title")!;
+  const bossFillEl = document.getElementById("boss-bar-fill")!;
+  const draftModal = document.getElementById("draft-modal")!;
+  const draftHintEl = document.getElementById("draft-hint")!;
+  const draftCardsContainer = document.getElementById("draft-cards")!;
+  const chestModal = document.getElementById("chest-modal")!;
+  const chestContentEl = document.getElementById("chest-content")!;
+  const chestBtn = document.getElementById("chest-btn")!;
+  const invWeaponsEl = document.getElementById("inv-weapons")!;
+  const invPassivesEl = document.getElementById("inv-passives")!;
+  const cutsceneModal = document.getElementById("cutscene-modal")!;
+  const cutsceneSpeaker = document.getElementById("cutscene-speaker")!;
+  const cutsceneText = document.getElementById("cutscene-text")!;
+  const storyModal = document.getElementById("story-modal")!;
+  const storyTextEl = document.getElementById("story-text")!;
+  const storyBtn = document.getElementById("story-btn")!;
+  const victoryModal = document.getElementById("victory-modal")!;
+  const victoryTitleEl = document.getElementById("victory-title")!;
+  const victoryStatsEl = document.getElementById("victory-stats")!;
+  const victoryBtn = document.getElementById("victory-btn")!;
+
+  let physics: PhysicsWorld;
+  try {
+    await initWasm(wasmUrl);
+    physics = new PhysicsWorld();
+  } catch (err) {
+    debugEl.innerHTML = `[ERROR] Wasm init failed: ${err}`;
+    return;
+  }
+
+  const container = document.getElementById("canvas-container")!;
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color(0x060609);
+
+  const camera = new THREE.PerspectiveCamera(55, window.innerWidth / window.innerHeight, 0.1, 1000);
+  camera.position.set(0, 22, 16);
+
+  const renderer = new THREE.WebGPURenderer({ antialias: true });
+  renderer.setSize(window.innerWidth, window.innerHeight);
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  container.appendChild(renderer.domElement);
+  await renderer.init();
+
+  const ambientLight = new THREE.AmbientLight(0x222638, 2.0);
+  scene.add(ambientLight);
+  const dirLight = new THREE.DirectionalLight(0x8fa4d0, 2.5);
+  dirLight.position.set(15, 25, 10);
+  scene.add(dirLight);
+
+  const arenaRadius = 20;
+  const floorGeo = new THREE.CircleGeometry(arenaRadius, 48);
+  const floorMat = new THREE.MeshStandardMaterial({ color: 0x0c0e14, roughness: 0.85 });
+  const floor = new THREE.Mesh(floorGeo, floorMat);
+  floor.rotation.x = -Math.PI / 2;
+  scene.add(floor);
+
+  const player = new Player();
+  scene.add(player.mesh);
+  scene.add(player.getReticle());
+
+  const inputManager = new InputManager(camera, renderer.domElement);
+  const dropManager = new DropManager(scene);
+  const weaponManager = new WeaponManager(scene);
+  const dmgNumbers = new DamageNumberManager(camera);
+  const craftManager = new CraftingManager();
+  const audioHaptics = new DualSenseAudioHaptics();
+
+  let gameState: "HUB" | "RUN" | "CUTSCENE" = "HUB";
+  let selectedHero: HeroClass = "paladin";
+  let selectedHeroIndex = 0;
+  let selectedZoneIndex = 1;
+  let selectedDifficulty = 1;
+
+  const inventory = new Map<string, number>();
+  const ownedWeaponIds = new Set<string>();
+  const ownedPassiveIds = new Set<string>();
+
+  function updateInventoryHud() {
+    if (!invWeaponsEl || !invPassivesEl) return;
+    const weaponsList = weaponManager.getWeaponsList();
+    let wHtml = `<div class="inv-row-label">WEAPONS</div>`;
+    weaponsList.forEach((w) => {
+      const evo = w.isEvolved ? `<span style="color:#ffd700;">★</span>` : "";
+      wHtml += `<div class="inv-slot">${w.name.slice(0, 10)} <span class="inv-lvl">Lv${w.level}${evo}</span></div>`;
+    });
+    for (let i = weaponsList.length; i < 6; i++) {
+      wHtml += `<div class="inv-slot empty">[EMPTY]</div>`;
+    }
+    invWeaponsEl.innerHTML = wHtml;
+
+    let pHtml = `<div class="inv-row-label">PASSIVES</div>`;
+    ownedPassiveIds.forEach((pId) => {
+      const def = UPGRADE_POOL.find((u) => u.id === pId);
+      const lvl = inventory.get(pId) || 0;
+      pHtml += `<div class="inv-slot">${def ? def.name.slice(0, 9) : pId} <span class="inv-lvl">Lv${lvl}/${def?.maxLevel}</span></div>`;
+    });
+    for (let i = ownedPassiveIds.size; i < 7; i++) {
+      pHtml += `<div class="inv-slot empty">[EMPTY]</div>`;
+    }
+    invPassivesEl.innerHTML = pHtml;
+  }
+
+  // Рассылка вибрации по ВСЕМ подключенным геймпадам (включая эмуляцию DSX)
+  function triggerHaptic(type: "damage" | "ult" | "poison" | "cold" | "void" | "boss_slam") {
+    if (audioHaptics.isReady) {
+      if (type === "damage") audioHaptics.playDamage();
+      if (type === "ult") audioHaptics.playUlt();
+      if (type === "poison") audioHaptics.playPoison();
+      if (type === "cold") audioHaptics.playCold();
+      if (type === "void") audioHaptics.playVoid();
+      if (type === "boss_slam") audioHaptics.playBossSlam();
+    }
+
+    let duration = 140;
+    let strong = 0.5;
+    let weak = 0.5;
+    if (type === "damage") { duration = 160; strong = 1.0; weak = 0.6; }
+    if (type === "ult") { duration = 650; strong = 1.0; weak = 1.0; }
+    if (type === "poison") { duration = 220; strong = 0.5; weak = 0.1; }
+    if (type === "cold") { duration = 160; strong = 0.1; weak = 0.75; }
+    if (type === "void") { duration = 300; strong = 0.85; weak = 0.3; }
+    if (type === "boss_slam") { duration = 450; strong = 1.0; weak = 0.4; }
+
+    const rawGps = navigator.getGamepads ? navigator.getGamepads() : [];
+    for (let i = 0; i < rawGps.length; i++) {
+      const gp: any = rawGps[i];
+      if (gp && gp.connected && gp.vibrationActuator) {
+        gp.vibrationActuator.playEffect("dual-rumble", {
+          startDelay: 0,
+          duration: duration,
+          weakMagnitude: weak,
+          strongMagnitude: strong,
+        }).catch(() => {});
+      }
+    }
+  }
+
+  if (btnTestRumble) {
+    btnTestRumble.onclick = async () => {
+      // Инициализируем аудио с запросом разрешения
+      await audioHaptics.init();
+
+      // Проверяем все слоты контроллеров
+      const rawGps = navigator.getGamepads ? navigator.getGamepads() : [];
+      let foundActuator = false;
+      let actuatorNames: string[] = [];
+
+      for (let i = 0; i < rawGps.length; i++) {
+        const gp: any = rawGps[i];
+        if (gp && gp.connected && gp.vibrationActuator) {
+          foundActuator = true;
+          actuatorNames.push(`Slot ${i}: ${gp.id.slice(0, 20)}`);
+          gp.vibrationActuator.playEffect("dual-rumble", {
+            startDelay: 0,
+            duration: 500,
+            weakMagnitude: 1.0,
+            strongMagnitude: 1.0,
+          }).catch(() => {});
+        }
+      }
+
+      triggerHaptic("boss_slam");
+
+      if (vibrationDiagEl) {
+        let msg = "";
+        if (audioHaptics.isReady) {
+          msg += `🔊 <span style="color:#00ffaa;">USB Haptics Active:</span> ${audioHaptics.deviceName}<br>`;
+        }
+        if (foundActuator) {
+          msg += `🎮 <span style="color:#00ffaa;">Vibration Actuator Active on:</span> ${actuatorNames.join(", ")}`;
+        } else {
+          msg += `⚠️ <span style="color:#ffaa00;">No rumble actuator found. In DSX, ensure Emulation is set to Xbox 360.</span>`;
+        }
+        vibrationDiagEl.innerHTML = msg;
+      }
+    };
+  }
+
+  function applyGlyphs(glyphs: InputGlyphs) {
+    hubStartBtn.innerText = `[${glyphs.confirm}] ${t("embark")}`;
+    ultLabelEl.innerText = `[${glyphs.ult}] BURST READY`;
+    draftHintEl.innerText = `[DPAD / STICK] Navigate  |  [${glyphs.confirm} / CLICK] Select`;
+    chestBtn.innerText = `[${glyphs.confirm}] CLAIM`;
+    storyBtn.innerText = `[${glyphs.confirm}] ACCEPT RELIC`;
+  }
+  inputManager.setOnDeviceChange((_, glyphs) => applyGlyphs(glyphs));
+
+  let disableUltCam = localStorage.getItem("void_setting_ultcam") === "true";
+  settingUltCam.checked = disableUltCam;
+  settingUltCam.onchange = () => {
+    disableUltCam = settingUltCam.checked;
+    localStorage.setItem("void_setting_ultcam", disableUltCam.toString());
+  };
+
+  let forceHalloween = localStorage.getItem("void_setting_halloween") === "true";
+  if (settingHalloween) {
+    settingHalloween.checked = forceHalloween;
+    settingHalloween.onchange = () => {
+      forceHalloween = settingHalloween.checked;
+      localStorage.setItem("void_setting_halloween", forceHalloween.toString());
+    };
+  }
+
+  settingLang.value = getLang();
+  settingLang.onchange = () => {
+    setLang(settingLang.value as Lang);
+    renderZoneCards();
+    renderCraftCards();
+  };
+
+  const metaUpgrades = loadMeta();
+  let metaGold = parseInt(localStorage.getItem("void_breach_gold") || "0", 10);
+  metaGoldEl.innerText = `GOLD: ${metaGold}`;
+
+  function updateMetaShopUI() {
+    const metaKeys: (keyof MetaUpgrades)[] = ["hp", "damage", "armor", "speed", "magnet"];
+    metaKeys.forEach((k) => {
+      const lvl = metaUpgrades[k];
+      const cost = 100 * Math.pow(2, lvl);
+      const lvlEl = document.getElementById(`meta-lvl-${k}`)!;
+      const btnEl = document.getElementById(`meta-buy-${k}`)!;
+      lvlEl.innerText = `Lv ${lvl}/5`;
+      btnEl.innerText = lvl >= 5 ? "MAX" : `${cost} G`;
+    });
+  }
+  updateMetaShopUI();
+
+  const metaKeys: (keyof MetaUpgrades)[] = ["hp", "damage", "armor", "speed", "magnet"];
+  metaKeys.forEach((k) => {
+    const btnEl = document.getElementById(`meta-buy-${k}`)!;
+    btnEl.onclick = () => {
+      const lvl = metaUpgrades[k];
+      if (lvl >= 5) return;
+      const cost = 100 * Math.pow(2, lvl);
+      if (metaGold >= cost) {
+        metaGold -= cost;
+        metaUpgrades[k]++;
+        saveMeta(metaUpgrades);
+        localStorage.setItem("void_breach_gold", metaGold.toString());
+        metaGoldEl.innerText = `GOLD: ${metaGold}`;
+        updateMetaShopUI();
+      }
+    };
+  });
+
+  navBtns.forEach((btn) => {
+    (btn as HTMLElement).onclick = () => {
+      navBtns.forEach((b) => b.classList.remove("active"));
+      tabContents.forEach((tc) => tc.classList.remove("active"));
+      btn.classList.add("active");
+      const tabId = `tab-${(btn as HTMLElement).dataset.tab}`;
+      document.getElementById(tabId)?.classList.add("active");
+    };
+  });
+
+  diffBtns.forEach((b) => {
+    (b as HTMLElement).onclick = () => {
+      diffBtns.forEach((db) => db.classList.remove("active"));
+      b.classList.add("active");
+      selectedDifficulty = parseInt((b as HTMLElement).dataset.diff || "1", 10);
+    };
+  });
+
+  function renderZoneCards() {
+    zoneCardsContainer.innerHTML = "";
+    ZONES.forEach((z) => {
+      const canEnter = craftManager.canEnterZone(z.id);
+      const card = document.createElement("div");
+      card.className = `zone-card ${z.id === selectedZoneIndex ? "selected" : ""} ${canEnter ? "" : "locked"}`;
+      card.innerHTML = `
+        <div class="zone-name">${t(z.nameKey)}</div>
+        <div class="zone-desc">${t(z.descKey)}</div>
+        ${!canEnter ? `<div style="color:#ff3355; font-size:11px; font-weight:bold;">${t("locked")} (${t("requiresGear")}${GEAR_REGISTRY.find(g => g.zoneRequired === z.id)?.name})</div>` : ""}
+      `;
+      if (canEnter) {
+        card.onclick = () => {
+          selectedZoneIndex = z.id;
+          renderZoneCards();
+        };
+      }
+      zoneCardsContainer.appendChild(card);
+    });
+  }
+  renderZoneCards();
+
+  function renderCraftCards() {
+    craftMatsLabel.innerText = `${t("craftMaterials")}${craftManager.materials}`;
+    craftCardsContainer.innerHTML = "";
+
+    GEAR_REGISTRY.forEach((g) => {
+      const lvl = craftManager.getGearLevel(g.id);
+      const hasBp = craftManager.blueprints.has(g.id);
+      const matCost = g.baseMaterials + lvl * 5;
+      const goldCost = g.baseGold + lvl * 100;
+      const canCraft = hasBp && craftManager.materials >= matCost && metaGold >= goldCost && lvl < 5;
+
+      const card = document.createElement("div");
+      card.className = "craft-card";
+      card.innerHTML = `
+        <div class="craft-name">${g.name} <span style="color:#00ffaa;">Lv ${lvl}/5</span></div>
+        <div class="craft-desc">${g.debuffMitigationDesc}</div>
+        <div style="font-size:11px; color:#ffd700; margin-bottom:8px;">Cost: ${matCost} Mats | ${goldCost} G</div>
+        ${!hasBp ? `<div style="color:#ff4444; font-size:10px;">${t("noBlueprint")}</div>` : ""}
+        ${hasBp && lvl < 5 ? `<button class="craft-action-btn" ${canCraft ? "" : "disabled"}>${lvl === 0 ? t("craftBtn") : t("upgradeBtn")}</button>` : ""}
+      `;
+
+      const btn = card.querySelector(".craft-action-btn") as HTMLButtonElement;
+      if (btn && canCraft) {
+        btn.onclick = () => {
+          craftManager.materials -= matCost;
+          metaGold -= goldCost;
+          craftManager.gearLevels.set(g.id, lvl + 1);
+          craftManager.save();
+          localStorage.setItem("void_breach_gold", metaGold.toString());
+          metaGoldEl.innerText = `GOLD: ${metaGold}`;
+          renderCraftCards();
+          renderZoneCards();
+        };
+      }
+      craftCardsContainer.appendChild(card);
+    });
+  }
+  renderCraftCards();
+
+  let stats: PlayerStats = createDefaultStats();
+  let runLevel = 1;
+  let currentXp = 0;
+  let xpToNextLevel = calculateXpRequirement(runLevel);
+
+  let runTimeRemaining = 600.0;
+  let ultCharge = 0;
+  const maxUltCharge = 100;
+  let isUltCinematic = false;
+  let ultCinematicTimer = 0;
+
+  let boss1Spawned = false;
+  let boss2Spawned = false;
+  let sahurSpawned = false;
+  let bossAlive = false;
+  let bossMaxHp = 1200;
+  let sahurPhase2Triggered = false;
+
+  let storyAltarSpawned = false;
+  let storyQuestCompleted = false;
+  let storyAltarMesh: THREE.Mesh | null = null;
+  let isStoryModalOpen = false;
+
+  let chestMesh: THREE.Mesh | null = null;
+  let isChestModalOpen = false;
+
+  let isPausedForDraft = false;
+  let currentDraftOptions: UpgradeDef[] = [];
+  let selectedDraftIndex = 0;
+  let draftNavCooldown = 0;
+  let wasConfirmPressedLastFrame = false;
+
+  function startRun() {
+    hubScreen.classList.add("hidden");
+    victoryModal.classList.remove("active");
+    gameState = "RUN";
+
+    const zoneCfg = ZONES.find((z) => z.id === selectedZoneIndex)!;
+    floorMat.color.setHex(zoneCfg.floorColor);
+    dirLight.color.setHex(zoneCfg.lightColor);
+    const isEventActive = isHalloweenSeason() || forceHalloween;
+    const fogColor = isEventActive ? 0x261204 : zoneCfg.fogColor;
+    scene.background = new THREE.Color(fogColor);
+
+    stats = createDefaultStats();
+    stats.maxHp += metaUpgrades.hp * 20;
+    stats.currentHp = stats.maxHp;
+    stats.damageMult += metaUpgrades.damage * 0.10;
+    stats.armor += metaUpgrades.armor;
+    stats.moveSpeed += metaUpgrades.speed * 0.5;
+    stats.pickupRadius += metaUpgrades.magnet * 1.5;
+    player.speed = stats.moveSpeed;
+
+    player.setHeroVisual(selectedHero);
+
+    inventory.clear();
+    ownedWeaponIds.clear();
+    ownedPassiveIds.clear();
+
+    runLevel = 1;
+    currentXp = 0;
+    xpToNextLevel = calculateXpRequirement(runLevel);
+    runTimeRemaining = 600.0;
+    ultCharge = 0;
+    boss1Spawned = false;
+    boss2Spawned = false;
+    sahurSpawned = false;
+    bossAlive = false;
+    sahurPhase2Triggered = false;
+    storyAltarSpawned = false;
+    storyQuestCompleted = false;
+
+    weaponManager.initForHero(selectedHero);
+    const mainWeaponId = selectedHero === "paladin" ? "paladin_sword" : selectedHero === "saint" ? "saint_cross" : "astrologer_grimoire";
+    inventory.set(mainWeaponId, 1);
+
+    updateInventoryHud();
+    spawnWave(20);
+  }
+
+  function updateHubSelection() {
+    heroCards.forEach((c, idx) => {
+      if (idx === selectedHeroIndex) {
+        c.classList.add("selected");
+        selectedHero = (c as HTMLElement).dataset.hero as HeroClass;
+      } else {
+        c.classList.remove("selected");
+      }
+    });
+  }
+
+  heroCards.forEach((c, idx) => {
+    (c as HTMLElement).onclick = () => {
+      selectedHeroIndex = idx;
+      updateHubSelection();
+    };
+  });
+  hubStartBtn.onclick = () => startRun();
+
+  victoryBtn.onclick = () => {
+    victoryModal.classList.remove("active");
+    hubScreen.classList.remove("hidden");
+    gameState = "HUB";
+    updateMetaShopUI();
+    renderCraftCards();
+    renderZoneCards();
+  };
+
+  const MAX_BULLETS = 4000;
+  const bulletMesh = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 8, 8), new THREE.MeshBasicMaterial({ color: 0xffffff }), MAX_BULLETS);
+  bulletMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  bulletMesh.frustumCulled = false;
+  scene.add(bulletMesh);
+
+  const MAX_ENEMIES = 1500;
+  const enemyMesh = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshStandardMaterial({ color: 0xcc2233 }), MAX_ENEMIES);
+  enemyMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  enemyMesh.frustumCulled = false;
+  scene.add(enemyMesh);
+
+  const buffPlaneGeo = new THREE.PlaneGeometry(0.5, 0.5);
+  buffPlaneGeo.rotateX(-Math.PI / 4);
+
+  const texSpeed = createBuffTexture("speed");
+  const texDefense = createBuffTexture("defense");
+  const texAttack = createBuffTexture("attack");
+
+  const meshBuffSpeed = new THREE.InstancedMesh(buffPlaneGeo, new THREE.MeshBasicMaterial({ map: texSpeed, transparent: true }), 300);
+  const meshBuffDefense = new THREE.InstancedMesh(buffPlaneGeo, new THREE.MeshBasicMaterial({ map: texDefense, transparent: true }), 300);
+  const meshBuffAttack = new THREE.InstancedMesh(buffPlaneGeo, new THREE.MeshBasicMaterial({ map: texAttack, transparent: true }), 300);
+  meshBuffSpeed.frustumCulled = false;
+  meshBuffDefense.frustumCulled = false;
+  meshBuffAttack.frustumCulled = false;
+  scene.add(meshBuffSpeed);
+  scene.add(meshBuffDefense);
+  scene.add(meshBuffAttack);
+
+  const dummyMatrix = new THREE.Matrix4();
+  const dummyPos = new THREE.Vector3();
+  const dummyScale = new THREE.Vector3();
+  const dummyQuat = new THREE.Quaternion();
+
+  const colorWhite = new THREE.Color(0xffffff);
+  const colorCitizen = new THREE.Color(0xcc2233);
+  const colorRat = new THREE.Color(0x889922);
+  const colorCultist = new THREE.Color(0x7733bb);
+  const colorHound = new THREE.Color(0xdd6611);
+  const colorKnight = new THREE.Color(0x445566);
+  const colorBanner = new THREE.Color(0x2288ff);
+  const colorHerald = new THREE.Color(0xffcc00);
+  const colorPreacher = new THREE.Color(0x991122);
+  const colorMiniBoss1 = new THREE.Color(0x881144);
+  const colorMiniBoss2 = new THREE.Color(0x442288);
+  const colorSahur = new THREE.Color(0xb86214);
+
+  const colorPlayerBullet = new THREE.Color(0x00ffff);
+  const colorCrossbowBolt = new THREE.Color(0xffd700);
+  const colorEnemyBullet = new THREE.Color(0xff2244);
+
+  function spawnWave(count: number) {
+    const diff = getDifficultyMultiplier(selectedDifficulty);
+    const finalCount = Math.round(count * diff.densityMult);
+
+    for (let i = 0; i < finalCount; i++) {
+      const angle = Math.random() * Math.PI * 2;
+      const r = arenaRadius - 1.5;
+      const x = Math.cos(angle) * r;
+      const z = Math.sin(angle) * r;
+      const roll = Math.random();
+
+      if (roll < 0.25) {
+        physics.spawn_enemy(1, x, z, 14.0 * diff.enemyHpMult, 4.8 * diff.enemySpeedMult, 0.3);
+      } else if (roll < 0.45) {
+        physics.spawn_enemy(0, x, z, 32.0 * diff.enemyHpMult, 2.6 * diff.enemySpeedMult, 0.45);
+      } else if (roll < 0.62) {
+        physics.spawn_enemy(3, x, z, 24.0 * diff.enemyHpMult, 2.2 * diff.enemySpeedMult, 0.4);
+      } else if (roll < 0.76) {
+        physics.spawn_enemy(4, x, z, 22.0 * diff.enemyHpMult, 3.4 * diff.enemySpeedMult, 0.42);
+      } else if (roll < 0.88) {
+        physics.spawn_enemy(5, x, z, 120.0 * diff.enemyHpMult, 1.8 * diff.enemySpeedMult, 0.6);
+      } else if (roll < 0.93) {
+        physics.spawn_enemy(6, x, z, 85.0 * diff.enemyHpMult, 1.8 * diff.enemySpeedMult, 0.7);
+      } else if (roll < 0.97) {
+        physics.spawn_enemy(7, x, z, 75.0 * diff.enemyHpMult, 2.0 * diff.enemySpeedMult, 0.65);
+      } else {
+        physics.spawn_enemy(8, x, z, 80.0 * diff.enemyHpMult, 1.9 * diff.enemySpeedMult, 0.68);
+      }
+    }
+  }
+
+  function spawnMiniBoss1() {
+    boss1Spawned = true;
+    bossAlive = true;
+    bossTitleEl.innerText = "Mini-Boss #1: Plague Abomination";
+    bossContainerEl.classList.add("active");
+    const diff = getDifficultyMultiplier(selectedDifficulty);
+    bossMaxHp = Math.round(1200 * diff.enemyHpMult);
+    physics.spawn_enemy(2, 0, arenaRadius - 3.0, bossMaxHp, 2.0 * diff.enemySpeedMult, 1.35);
+  }
+
+  function spawnMiniBoss2() {
+    boss2Spawned = true;
+    bossAlive = true;
+    bossTitleEl.innerText = "Mini-Boss #2: Bullet-Hell Knight";
+    bossContainerEl.classList.add("active");
+    const diff = getDifficultyMultiplier(selectedDifficulty);
+    bossMaxHp = Math.round(2200 * diff.enemyHpMult);
+    physics.spawn_enemy(9, 0, arenaRadius - 3.0, bossMaxHp, 2.2 * diff.enemySpeedMult, 1.45);
+  }
+
+  function spawnStoryAltar() {
+    storyAltarSpawned = true;
+    const altarGeo = new THREE.CylinderGeometry(0.8, 1.0, 1.2, 8);
+    const altarMat = new THREE.MeshStandardMaterial({
+      color: 0x9944ff,
+      emissive: 0x441188,
+      metalness: 0.8,
+    });
+    storyAltarMesh = new THREE.Mesh(altarGeo, altarMat);
+    storyAltarMesh.position.set(0, 0.6, 0);
+    scene.add(storyAltarMesh);
+  }
+
+  function triggerStoryAltar() {
+    isStoryModalOpen = true;
+    storyQuestCompleted = true;
+    triggerHaptic("ult");
+
+    if (selectedHero === "paladin") {
+      storyTextEl.innerHTML = `
+        <b>[СЮЖЕТНЫЙ ПРЕДМЕТ: КОРОНА МЁРТВОГО КОРОЛЯ]</b><br><br>
+        Паладин находит <i>Кристалл Власти</i> и инкрустирует его в корону павшего государя.<br>
+        Священный обет выполнен: аура небытия больше не властна над вашей душой.
+      `;
+    } else if (selectedHero === "saint") {
+      storyTextEl.innerHTML = `
+        <b>[СЮЖЕТНЫЙ ПРЕДМЕТ: ОСВЯЩЕННАЯ ЕПИТРАХИЛЬ ИСКУПЛЕНИЯ]</b><br><br>
+        Святая обретает облачение приюта сирот.<br>
+        Чистая вера снимает все дебаффы финальной зоны и открывает путь к Истинной концовке.
+      `;
+    } else {
+      storyTextEl.innerHTML = `
+        <b>[СЮЖЕТНЫЙ ПРЕДМЕТ: ГРИМУАР ПЕРВОРОДНЫХ ЗВЁЗД]</b><br><br>
+        Астролог раскрывает тайны древнего фолианта изгнанников.<br>
+        Космическая истина постигнута: иммунитет к искажениям Бездны получен.
+      `;
+    }
+    storyModal.classList.add("active");
+  }
+
+  storyBtn.onclick = () => {
+    storyModal.classList.remove("active");
+    isStoryModalOpen = false;
+  };
+
+  function triggerFinalBossCutscene() {
+    gameState = "CUTSCENE";
+    cutsceneModal.classList.add("active");
+    cutsceneSpeaker.innerText = "Plague Doctor";
+    cutsceneText.innerText = "«Вы искали источник мора? Глупцы... Чума — это не кара. Это мой величайший эксперимент по перестройке плоти!»";
+
+    setTimeout(() => {
+      cutsceneSpeaker.innerText = "???";
+      cutsceneText.innerHTML = "<b style='color:#ffd700; font-size:18px;'>*БУУУМ!!!*</b><br>Tung Tung Tung Sahur падает с небес и расплющивает Чумного Доктора в лепешку!";
+      ultFlashEl.style.opacity = "1.0";
+      triggerHaptic("boss_slam");
+      setTimeout(() => (ultFlashEl.style.opacity = "0"), 300);
+
+      setTimeout(() => {
+        cutsceneModal.classList.remove("active");
+        gameState = "RUN";
+        sahurSpawned = true;
+        bossAlive = true;
+        bossTitleEl.innerText = "FINAL BOSS: TUNG TUNG TUNG SAHUR";
+        bossContainerEl.classList.add("active");
+        const diff = getDifficultyMultiplier(selectedDifficulty);
+        bossMaxHp = Math.round(7000 * diff.enemyHpMult);
+        physics.spawn_enemy(10, 0, 0, bossMaxHp, 2.6 * diff.enemySpeedMult, 1.8);
+      }, 2500);
+    }, 3500);
+  }
+
+  function spawnChest(x: number, z: number) {
+    const chestGeo = new THREE.BoxGeometry(0.9, 0.7, 0.7);
+    const chestMat = new THREE.MeshStandardMaterial({
+      color: 0xffd700,
+      metalness: 0.8,
+      roughness: 0.2,
+      emissive: 0x443300,
+    });
+    chestMesh = new THREE.Mesh(chestGeo, chestMat);
+    chestMesh.position.set(x, 0.35, z);
+    scene.add(chestMesh);
+  }
+
+  function openChest() {
+    isChestModalOpen = true;
+    metaGold += 100;
+    craftManager.materials += Math.floor(Math.random() * 3) + 1;
+    const newBp = Math.random() < 0.4 ? craftManager.unlockRandomBlueprint() : null;
+    craftManager.save();
+    localStorage.setItem("void_breach_gold", metaGold.toString());
+    metaGoldEl.innerText = `GOLD: ${metaGold}`;
+
+    const evolvedWeapons = weaponManager.tryEvolveWeapons(ownedPassiveIds);
+    updateInventoryHud();
+
+    let extraLoot = `<br>+${craftManager.materials} Materials`;
+    if (newBp) extraLoot += `<br><span style="color:#ffd700; font-weight:bold;">NEW BLUEPRINT: ${newBp}!</span>`;
+
+    if (evolvedWeapons.length > 0) {
+      chestContentEl.innerHTML = `
+        <span style="color:#00ffaa; font-weight:bold;">WEAPON EVOLUTION ACHIEVED!</span><br><br>
+        Evolved: <b>${evolvedWeapons.join(", ")}</b><br>
+        <i>Post-evolution leveling is now active (+2% dmg/lvl).</i><br>
+        +100 Meta Gold awarded.${extraLoot}
+      `;
+    } else {
+      chestContentEl.innerHTML = `
+        <span style="color:#ffd700;">CHEST LOOTED!</span><br><br>
+        Acquired <b>100 Meta Gold</b>.${extraLoot}
+      `;
+    }
+    chestModal.classList.add("active");
+  }
+
+  chestBtn.onclick = () => {
+    chestModal.classList.remove("active");
+    isChestModalOpen = false;
+  };
+
+  function updateDraftCardsVisual() {
+    const cards = draftCardsContainer.querySelectorAll(".draft-card");
+    cards.forEach((card, idx) => {
+      if (idx === selectedDraftIndex) {
+        card.classList.add("selected");
+      } else {
+        card.classList.remove("selected");
+      }
+    });
+  }
+
+  function triggerLevelUp() {
+    isPausedForDraft = true;
+    selectedDraftIndex = 0;
+    draftModal.classList.add("active");
+    draftCardsContainer.innerHTML = "";
+
+    const available = UPGRADE_POOL.filter((def) => {
+      const currentLvl = inventory.get(def.id) || 0;
+      if (currentLvl >= def.maxLevel) return false;
+
+      if (def.type === "weapon") {
+        if (!ownedWeaponIds.has(def.id) && ownedWeaponIds.size >= 5) return false;
+      } else {
+        if (!ownedPassiveIds.has(def.id) && ownedPassiveIds.size >= 7) return false;
+      }
+      return true;
+    });
+
+    currentDraftOptions = [...available].sort(() => 0.5 - Math.random()).slice(0, 3);
+
+    currentDraftOptions.forEach((def, idx) => {
+      const currentLvl = inventory.get(def.id) || 0;
+      const nextLvlStr = currentLvl === 0 ? "NEW" : `Lv ${currentLvl + 1}/${def.maxLevel}`;
+
+      const card = document.createElement("div");
+      card.className = `draft-card ${idx === 0 ? "selected" : ""}`;
+      card.innerHTML = `
+        <div class="draft-card-type">${def.type}</div>
+        <div class="draft-card-name">${def.name}</div>
+        <div class="draft-card-level">${nextLvlStr}</div>
+        <div class="draft-card-desc">${def.description}</div>
+      `;
+
+      card.onmouseenter = () => {
+        selectedDraftIndex = idx;
+        updateDraftCardsVisual();
+      };
+
+      card.onclick = () => {
+        applyUpgrade(def);
+        draftModal.classList.remove("active");
+        isPausedForDraft = false;
+      };
+
+      draftCardsContainer.appendChild(card);
+    });
+  }
+
+  function applyUpgrade(def: UpgradeDef) {
+    const nextLvl = (inventory.get(def.id) || 0) + 1;
+    inventory.set(def.id, nextLvl);
+
+    if (def.type === "weapon") {
+      ownedWeaponIds.add(def.id);
+      weaponManager.addOrUpgradeWeapon(def.id, def.name);
+    } else {
+      ownedPassiveIds.add(def.id);
+      if (def.id === "duration") stats.durationMult = 1.0 + nextLvl * 0.10;
+      if (def.id === "armor") stats.armor = Math.min(5, nextLvl + metaUpgrades.armor);
+      if (def.id === "false_life") {
+        stats.revivesRemaining = nextLvl;
+        stats.isUndead = true;
+      }
+      if (def.id === "damage") stats.damageMult = 1.0 + nextLvl * 0.10 + metaUpgrades.damage * 0.10;
+      if (def.id === "cooldown") stats.cooldownMult = Math.max(0.75, 1.0 - nextLvl * 0.05);
+      if (def.id === "move_speed") {
+        stats.moveSpeed = 9.0 * (1.0 + nextLvl * 0.06);
+        player.speed = stats.moveSpeed;
+      }
+      if (def.id === "proj_speed") stats.projectileSpeedMult = 1.0 + nextLvl * 0.10;
+      if (def.id === "count") stats.extraProjectiles = nextLvl;
+
+      if (def.id === "max_hp") {
+        const hpBonus = [0.15, 0.30, 0.45, 0.60, 1.00][nextLvl - 1] || 1.0;
+        stats.maxHp = Math.round(100 * (1.0 + hpBonus + metaUpgrades.hp * 0.2));
+        stats.currentHp = Math.min(stats.maxHp, stats.currentHp + 25);
+      }
+      if (def.id === "hp_regen") {
+        stats.hpRegen = [0.5, 1.0, 1.5, 2.0, 3.0][nextLvl - 1] || 3.0;
+      }
+      if (def.id === "magnet") {
+        const magBonus = [0.30, 0.60, 0.90, 1.20, 2.00][nextLvl - 1] || 2.0;
+        stats.pickupRadius = 3.5 * (1.0 + magBonus + metaUpgrades.magnet * 0.4);
+      }
+    }
+    updateInventoryHud();
+  }
+
+  function addXp(amount: number) {
+    currentXp += amount;
+    if (currentXp >= xpToNextLevel) {
+      currentXp -= xpToNextLevel;
+      runLevel++;
+      xpToNextLevel = calculateXpRequirement(runLevel);
+      lvlBadgeEl.innerText = `LVL ${runLevel}`;
+      triggerLevelUp();
+    }
+    xpFillEl.style.width = `${Math.min(100, (currentXp / xpToNextLevel) * 100)}%`;
+  }
+
+  function triggerHeroUltimate() {
+    if (ultCharge < maxUltCharge || isUltCinematic) return;
+    ultCharge = 0;
+    triggerHaptic("ult");
+
+    if (!disableUltCam) {
+      isUltCinematic = true;
+      ultCinematicTimer = 1.0;
+    }
+
+    ultFlashEl.style.opacity = "0.9";
+    setTimeout(() => (ultFlashEl.style.opacity = "0"), 180);
+
+    const enemiesData = physics.get_enemies_render_view();
+    const activeCount = physics.total_active_enemies;
+
+    for (let i = 0; i < activeCount; i++) {
+      const idx = i * 8;
+      const ex = enemiesData[idx];
+      const ez = enemiesData[idx + 1];
+      const enemyType = enemiesData[idx + 5];
+      const ehp = enemiesData[idx + 3];
+      const dist = Math.hypot(ex - player.position.x, ez - player.position.z);
+
+      if (dist < 14.0) {
+        const ultDmg = enemyType >= 2 && enemyType <= 10 ? 240.0 : ehp * 0.90;
+        physics.spawn_bullet(ex, ez, 0, 0, 1.4, ultDmg, 0.1, -1, 0, 2, true);
+      }
+    }
+  }
+
+  window.addEventListener("keydown", (e) => {
+    if (gameState === "HUB") {
+      if (e.code === "ArrowRight" || e.code === "KeyD") {
+        selectedHeroIndex = (selectedHeroIndex + 1) % 3;
+        updateHubSelection();
+      }
+      if (e.code === "ArrowLeft" || e.code === "KeyA") {
+        selectedHeroIndex = (selectedHeroIndex + 2) % 3;
+        updateHubSelection();
+      }
+      if (e.code === "Enter" || e.code === "Space") {
+        startRun();
+      }
+      return;
+    }
+
+    if (isPausedForDraft && (e.code === "Enter" || e.code === "Space")) {
+      const selectedDef = currentDraftOptions[selectedDraftIndex];
+      if (selectedDef) {
+        applyUpgrade(selectedDef);
+        draftModal.classList.remove("active");
+        isPausedForDraft = false;
+      }
+    }
+    if (isChestModalOpen && (e.code === "Enter" || e.code === "Space")) {
+      chestModal.classList.remove("active");
+      isChestModalOpen = false;
+    }
+    if (isStoryModalOpen && (e.code === "Enter" || e.code === "Space")) {
+      storyModal.classList.remove("active");
+      isStoryModalOpen = false;
+    }
+  });
+
+  window.addEventListener("resize", () => {
+    camera.aspect = window.innerWidth / window.innerHeight;
+    camera.updateProjectionMatrix();
+    renderer.setSize(window.innerWidth, window.innerHeight);
+  });
+
+  let lastTime = performance.now();
+  let waveTimer = 0;
+  let debuffTimer = 0;
+
+  renderer.setAnimationLoop(() => {
+    const now = performance.now();
+    const dt = Math.min((now - lastTime) / 1000, 0.1);
+    lastTime = now;
+
+    const input = inputManager.update(player.position);
+    const gp = getActiveGamepad();
+
+    if (hubGpStatusEl) {
+      if (gp) {
+        hubGpStatusEl.innerHTML = `🎮 <span style="color:#00ffaa;">GAMEPAD ACTIVE: ${gp.id.slice(0, 32)}</span><br><span style="font-size:12px; color:#8fa0c0;">[✕ / ENTER] Start Expedition &nbsp;|&nbsp; [L1/R1 or Stick] Choose Hero</span>`;
+      } else {
+        hubGpStatusEl.innerHTML = `🎮 <span style="color:#ffcc00;">CONTROLLER: Click game window & press any button on DualSense</span>`;
+      }
+    }
+
+    if (gameState === "HUB") {
+      draftNavCooldown -= dt;
+
+      if (gp) {
+        const lx = gp.axes[0] ?? 0;
+        const dpadLeft = gp.buttons[14]?.pressed;
+        const dpadRight = gp.buttons[15]?.pressed;
+        const btnL1 = gp.buttons[4]?.pressed;
+        const btnR1 = gp.buttons[5]?.pressed;
+        const confirmDown = (gp.buttons[0]?.pressed || gp.buttons[0]?.value > 0.5) || gp.buttons[9]?.pressed;
+
+        if ((lx < -0.4 || dpadLeft || btnL1) && draftNavCooldown <= 0) {
+          selectedHeroIndex = (selectedHeroIndex + 2) % 3;
+          updateHubSelection();
+          draftNavCooldown = 0.22;
+        }
+        if ((lx > 0.4 || dpadRight || btnR1) && draftNavCooldown <= 0) {
+          selectedHeroIndex = (selectedHeroIndex + 1) % 3;
+          updateHubSelection();
+          draftNavCooldown = 0.22;
+        }
+        if (confirmDown && draftNavCooldown <= 0) {
+          startRun();
+        }
+      }
+
+      debugEl.innerHTML = `[DEVICE] ${input.activeDevice.toUpperCase()}<br>[STATUS] ${input.debugText}`;
+      renderer.render(scene, camera);
+      return;
+    }
+
+    if (gameState === "CUTSCENE") {
+      renderer.render(scene, camera);
+      return;
+    }
+
+    if (isChestModalOpen || isStoryModalOpen) {
+      const confirmDown = gp ? (gp.buttons[0]?.pressed || gp.buttons[0]?.value > 0.5) : false;
+      if (confirmDown) {
+        chestModal.classList.remove("active");
+        storyModal.classList.remove("active");
+        isChestModalOpen = false;
+        isStoryModalOpen = false;
+      }
+      renderer.render(scene, camera);
+      return;
+    }
+
+    if (isPausedForDraft) {
+      draftNavCooldown -= dt;
+      let navDir = 0;
+
+      if (gp) {
+        const lx = gp.axes[0] ?? 0;
+        const dpadLeft = gp.buttons[14]?.pressed;
+        const dpadRight = gp.buttons[15]?.pressed;
+        if (lx < -0.4 || dpadLeft) navDir = -1;
+        if (lx > 0.4 || dpadRight) navDir = 1;
+
+        const confirmIsDown = (gp.buttons[0]?.pressed || gp.buttons[0]?.value > 0.5);
+        if (confirmIsDown && !wasConfirmPressedLastFrame) {
+          const selectedDef = currentDraftOptions[selectedDraftIndex];
+          if (selectedDef) {
+            applyUpgrade(selectedDef);
+            draftModal.classList.remove("active");
+            isPausedForDraft = false;
+          }
+        }
+        wasConfirmPressedLastFrame = confirmIsDown;
+      }
+
+      if (navDir !== 0 && draftNavCooldown <= 0) {
+        selectedDraftIndex = (selectedDraftIndex + navDir + currentDraftOptions.length) % currentDraftOptions.length;
+        updateDraftCardsVisual();
+        draftNavCooldown = 0.2;
+      }
+
+      renderer.render(scene, camera);
+      return;
+    }
+    wasConfirmPressedLastFrame = false;
+
+    // Дебаффы локаций
+    debuffTimer += dt;
+    if (debuffTimer >= 1.0) {
+      debuffTimer = 0;
+      if (selectedZoneIndex === 2) {
+        const maskLvl = craftManager.getGearLevel("gas_mask");
+        const poisonDmg = Math.max(0, 3.0 - maskLvl * 0.6);
+        if (poisonDmg > 0) {
+          stats.currentHp = Math.max(1, stats.currentHp - poisonDmg);
+          triggerHaptic("poison");
+        }
+      } else if (selectedZoneIndex === 4) {
+        triggerHaptic("cold");
+      } else if (selectedZoneIndex === 5) {
+        triggerHaptic("void");
+      }
+    }
+
+    if (selectedZoneIndex === 4) {
+      const cloakLvl = craftManager.getGearLevel("astral_cloak");
+      const coldPenalty = Math.max(0, 0.25 - cloakLvl * 0.05);
+      player.speed = stats.moveSpeed * (1.0 - coldPenalty);
+    } else {
+      player.speed = stats.moveSpeed;
+    }
+
+    // Таймлайн вылазки
+    if (runTimeRemaining > 0) {
+      runTimeRemaining -= dt;
+      const mins = Math.floor(runTimeRemaining / 60);
+      const secs = Math.floor(runTimeRemaining % 60);
+      runTimerEl.innerText = `${mins.toString().padStart(2, "0")}:${secs.toString().padStart(2, "0")}`;
+
+      if (selectedZoneIndex === 4 && runTimeRemaining <= 300.0 && !storyAltarSpawned) {
+        spawnStoryAltar();
+      }
+      if (runTimeRemaining <= 420.0 && !boss1Spawned) {
+        spawnMiniBoss1();
+      }
+      if (runTimeRemaining <= 240.0 && !boss2Spawned) {
+        spawnMiniBoss2();
+      }
+      if (runTimeRemaining <= 0.0 && !sahurSpawned) {
+        runTimerEl.innerText = "10:00";
+        triggerFinalBossCutscene();
+      }
+    }
+
+    if (isUltCinematic) {
+      ultCinematicTimer -= dt;
+      camera.position.x = THREE.MathUtils.lerp(camera.position.x, player.position.x, dt * 8);
+      camera.position.y = THREE.MathUtils.lerp(camera.position.y, 8.0, dt * 6);
+      camera.position.z = THREE.MathUtils.lerp(camera.position.z, player.position.z + 8.0, dt * 8);
+      camera.lookAt(player.position.x, 0.8, player.position.z);
+
+      if (ultCinematicTimer <= 0) {
+        isUltCinematic = false;
+      }
+      renderer.render(scene, camera);
+      return;
+    }
+
+    if (stats.hpRegen > 0 && stats.currentHp < stats.maxHp) {
+      stats.currentHp = Math.min(stats.maxHp, stats.currentHp + stats.hpRegen * dt);
+    }
+
+    player.update(dt, input, arenaRadius);
+
+    if (input.isUltimate) {
+      triggerHeroUltimate();
+    }
+
+    const isMoving = input.moveDirection.lengthSq() > 0.02;
+    weaponManager.update(dt, player.position, input.aimDirection, isMoving, stats, physics);
+
+    waveTimer += dt;
+    if (waveTimer >= 2.0 && physics.total_active_enemies < 750 && !sahurSpawned) {
+      waveTimer = 0;
+      spawnWave(14);
+    }
+
+    physics.step(dt, player.position.x, player.position.z, 0.4);
+
+    if (physics.player_damage_taken > 0) {
+      if (weaponManager.aegisCharges > 0) {
+        weaponManager.aegisCharges--;
+      } else {
+        triggerHaptic("damage");
+
+        const isOneHit = selectedZoneIndex === 5;
+        if (isOneHit) {
+          stats.currentHp = 0;
+        } else {
+          const reducedDamage = Math.max(1.0, physics.player_damage_taken - stats.armor);
+          stats.currentHp = Math.max(0, stats.currentHp - reducedDamage);
+        }
+
+        if (stats.currentHp <= 0 && stats.revivesRemaining > 0) {
+          stats.revivesRemaining--;
+          stats.currentHp = stats.maxHp * 0.5;
+          ultFlashEl.style.opacity = "0.8";
+          setTimeout(() => (ultFlashEl.style.opacity = "0"), 200);
+        }
+      }
+    }
+
+    const hitCount = physics.hit_count;
+    if (hitCount > 0) {
+      const hits = physics.get_hit_events_view();
+      for (let i = 0; i < hitCount; i++) {
+        const idx = i * 4;
+        dmgNumbers.spawnNumber(hits[idx], hits[idx + 1], hits[idx + 2], Math.round(hits[idx + 3]));
+      }
+    }
+    dmgNumbers.update(dt);
+
+    const deathCount = physics.death_count;
+    if (deathCount > 0) {
+      const deaths = physics.get_death_events_view();
+      for (let i = 0; i < deathCount; i++) {
+        const idx = i * 3;
+        const dx = deaths[idx];
+        const dz = deaths[idx + 1];
+        const dType = deaths[idx + 2];
+
+        if (dType === 2 || dType === 9) {
+          bossAlive = false;
+          bossContainerEl.classList.remove("active");
+          spawnChest(dx, dz);
+        } else if (dType === 10) {
+          bossAlive = false;
+          bossContainerEl.classList.remove("active");
+          metaGold += 500;
+          localStorage.setItem("void_breach_gold", metaGold.toString());
+          metaGoldEl.innerText = `GOLD: ${metaGold}`;
+
+          const isTier5 = selectedDifficulty === 5;
+          const isTrueEnding = isTier5 && storyQuestCompleted && !stats.isUndead;
+
+          if (isTrueEnding) {
+            victoryTitleEl.innerText = "TRUE ENDING: SALVATION OF THE REALM";
+            victoryStatsEl.innerHTML = `
+              Королевство спасено от Мора без обращения в скверну нежити.<br>
+              Сюжетный квест завершён. Все испытания Bullet Hell пройдены с честью.<br>
+              Награда: +500 Meta Gold.
+            `;
+          } else if (stats.isUndead && selectedZoneIndex === 5) {
+            victoryTitleEl.innerText = "ASHES TO ASHES (UNDEAD ENDING)";
+            victoryStatsEl.innerHTML = `
+              Сила Ложной Жизни обратила вас в нежить...<br>
+              На пороге победы тело рассыпалось в серый пепел.<br>
+              (Истинная концовка заблокирована статусом Нежити).
+            `;
+          } else {
+            victoryTitleEl.innerText = "NORMAL ENDING: THE CYCLE CONTINUES";
+            victoryStatsEl.innerHTML = `
+              Сахур повержен, но порча ушла глубже в недра земли.<br>
+              Для Истинной концовки: зачистите все зоны на 5 сложности, выполните сюжетный квест в Зоне 4 и не используйте воскрешения нежити.
+            `;
+          }
+          victoryModal.classList.add("active");
+        } else {
+          dropManager.spawnGem(dx, dz, 4);
+        }
+      }
+      ultCharge = Math.min(maxUltCharge, ultCharge + deathCount * 3.5);
+    }
+
+    if (chestMesh) {
+      chestMesh.rotation.y += 1.5 * dt;
+      const cdx = player.position.x - chestMesh.position.x;
+      const cdz = player.position.z - chestMesh.position.z;
+      if (Math.hypot(cdx, cdz) < 1.4) {
+        scene.remove(chestMesh);
+        chestMesh = null;
+        openChest();
+      }
+    }
+
+    if (storyAltarMesh && !storyQuestCompleted) {
+      storyAltarMesh.rotation.y += 1.0 * dt;
+      const adx = player.position.x - storyAltarMesh.position.x;
+      const adz = player.position.z - storyAltarMesh.position.z;
+      if (Math.hypot(adx, adz) < 1.6) {
+        scene.remove(storyAltarMesh);
+        storyAltarMesh = null;
+        triggerStoryAltar();
+      }
+    }
+
+    const ultPercent = (ultCharge / maxUltCharge) * 100;
+    ultFillEl.style.width = `${ultPercent}%`;
+    if (ultPercent >= 100) {
+      ultFillEl.classList.add("ready");
+    } else {
+      ultFillEl.classList.remove("ready");
+    }
+
+    dropManager.update(dt, player.position, stats.pickupRadius, (val) => {
+      addXp(val);
+    });
+
+    const activeBullets = physics.total_active_bullets;
+    const bulletsData = physics.get_bullets_render_view();
+    for (let i = 0; i < activeBullets; i++) {
+      const idx = i * 4;
+      dummyPos.set(bulletsData[idx], 0.3, bulletsData[idx + 1]);
+      const r = bulletsData[idx + 2];
+      dummyScale.set(r, r, r);
+      dummyMatrix.compose(dummyPos, dummyQuat, dummyScale);
+      bulletMesh.setMatrixAt(i, dummyMatrix);
+
+      const isPlayerBullet = bulletsData[idx + 3] > 0.5;
+      if (!isPlayerBullet) {
+        bulletMesh.setColorAt(i, colorEnemyBullet);
+      } else if (r >= 0.5) {
+        bulletMesh.setColorAt(i, colorCrossbowBolt);
+      } else {
+        bulletMesh.setColorAt(i, colorPlayerBullet);
+      }
+    }
+    bulletMesh.count = activeBullets;
+    bulletMesh.instanceMatrix.needsUpdate = true;
+    if (bulletMesh.instanceColor) bulletMesh.instanceColor.needsUpdate = true;
+
+    const activeEnemies = physics.total_active_enemies;
+    const enemiesData = physics.get_enemies_render_view();
+    let currentBossHp = 0;
+
+    let speedBuffCount = 0;
+    let defenseBuffCount = 0;
+    let attackBuffCount = 0;
+
+    for (let i = 0; i < activeEnemies; i++) {
+      const idx = i * 8;
+      const ex = enemiesData[idx];
+      const ez = enemiesData[idx + 1];
+      const er = enemiesData[idx + 2];
+      const ehp = enemiesData[idx + 3];
+      const eType = enemiesData[idx + 5];
+      const hitFlash = enemiesData[idx + 6];
+      const buffFlags = enemiesData[idx + 7];
+
+      dummyPos.set(ex, er * 2.0, ez);
+      dummyScale.set(er * 2.0, er * 2.0, er * 2.0);
+      dummyMatrix.compose(dummyPos, dummyQuat, dummyScale);
+      enemyMesh.setMatrixAt(i, dummyMatrix);
+
+      if (hitFlash > 0.0) {
+        enemyMesh.setColorAt(i, colorWhite);
+      } else if (eType === 1) {
+        enemyMesh.setColorAt(i, colorRat);
+      } else if (eType === 2) {
+        enemyMesh.setColorAt(i, colorMiniBoss1);
+        currentBossHp = ehp;
+      } else if (eType === 9) {
+        enemyMesh.setColorAt(i, colorMiniBoss2);
+        currentBossHp = ehp;
+      } else if (eType === 10) {
+        enemyMesh.setColorAt(i, colorSahur);
+        currentBossHp = ehp;
+
+        if (ehp <= bossMaxHp * 0.5 && !sahurPhase2Triggered) {
+          sahurPhase2Triggered = true;
+          triggerHaptic("boss_slam");
+          physics.spawn_enemy(2, -6.0, 0, 1000, 1.8, 1.3);
+          physics.spawn_enemy(9, 6.0, 0, 1500, 2.0, 1.4);
+        }
+      } else if (eType === 3) {
+        enemyMesh.setColorAt(i, colorCultist);
+      } else if (eType === 4) {
+        enemyMesh.setColorAt(i, colorHound);
+      } else if (eType === 5) {
+        enemyMesh.setColorAt(i, colorKnight);
+      } else if (eType === 6) {
+        enemyMesh.setColorAt(i, colorBanner);
+      } else if (eType === 7) {
+        enemyMesh.setColorAt(i, colorHerald);
+      } else if (eType === 8) {
+        enemyMesh.setColorAt(i, colorPreacher);
+      } else {
+        enemyMesh.setColorAt(i, colorCitizen);
+      }
+
+      if (buffFlags > 0.0) {
+        dummyPos.set(ex, er * 2.0 + 0.45, ez);
+        dummyScale.set(1, 1, 1);
+        dummyMatrix.compose(dummyPos, dummyQuat, dummyScale);
+
+        if (buffFlags === 1.0 && defenseBuffCount < 300) {
+          meshBuffDefense.setMatrixAt(defenseBuffCount++, dummyMatrix);
+        } else if (buffFlags === 2.0 && speedBuffCount < 300) {
+          meshBuffSpeed.setMatrixAt(speedBuffCount++, dummyMatrix);
+        } else if (buffFlags === 4.0 && attackBuffCount < 300) {
+          meshBuffAttack.setMatrixAt(attackBuffCount++, dummyMatrix);
+        }
+      }
+    }
+    enemyMesh.count = activeEnemies;
+    enemyMesh.instanceMatrix.needsUpdate = true;
+    if (enemyMesh.instanceColor) enemyMesh.instanceColor.needsUpdate = true;
+
+    meshBuffSpeed.count = speedBuffCount;
+    meshBuffSpeed.instanceMatrix.needsUpdate = true;
+    meshBuffDefense.count = defenseBuffCount;
+    meshBuffDefense.instanceMatrix.needsUpdate = true;
+    meshBuffAttack.count = attackBuffCount;
+    meshBuffAttack.instanceMatrix.needsUpdate = true;
+
+    if (bossAlive) {
+      const bossPercent = Math.max(0, (currentBossHp / bossMaxHp) * 100);
+      bossFillEl.style.width = `${bossPercent}%`;
+    }
+
+    camera.position.x = THREE.MathUtils.lerp(camera.position.x, player.position.x, dt * 5);
+    camera.position.y = THREE.MathUtils.lerp(camera.position.y, 22.0, dt * 5);
+    camera.position.z = THREE.MathUtils.lerp(camera.position.z, player.position.z + 16, dt * 5);
+    camera.lookAt(player.position.x, 0, player.position.z);
+
+    const shieldStatus = weaponManager.aegisCharges > 0 ? ` [SHIELD: ${weaponManager.aegisCharges}/${weaponManager.aegisMaxCharges}]` : "";
+    const armorStatus = stats.armor > 0 ? ` [ARMOR: -${stats.armor}]` : "";
+    debugEl.innerHTML = `[HERO] ${selectedHero.toUpperCase()}<br>[HP] ${stats.currentHp.toFixed(0)}/${stats.maxHp}${shieldStatus}${armorStatus}<br>[ZONE] ${selectedZoneIndex} (Tier ${selectedDifficulty})`;
+
+    renderer.render(scene, camera);
+  });
+}
+
+bootstrap();
+```
+
+```src/core/Stats.ts
+export interface PlayerStats {
+  maxHp: number;
+  currentHp: number;
+  hpRegen: number;
+  moveSpeed: number;
+  damageMult: number;
+  cooldownMult: number;
+  projectileSpeedMult: number;
+  areaMult: number;
+  durationMult: number;
+  extraProjectiles: number;
+  pickupRadius: number;
+  armor: number;         // 0..5 единиц плоской брони
+  critChance: number;    // 0.10 = 10% базово
+  critMult: number;      // 2.0 базово
+  revivesRemaining: number;
+  isUndead: boolean;
+}
+
+export function createDefaultStats(): PlayerStats {
+  return {
+    maxHp: 100,
+    currentHp: 100,
+    hpRegen: 0,
+    moveSpeed: 9.0,
+    damageMult: 1.0,
+    cooldownMult: 1.0,
+    projectileSpeedMult: 1.0,
+    areaMult: 1.0,
+    durationMult: 1.0,
+    extraProjectiles: 0,
+    pickupRadius: 3.5,
+    armor: 0,
+    critChance: 0.10,
+    critMult: 2.0,
+    revivesRemaining: 0,
+    isUndead: false,
+  };
+}
+
+// Расчёт урона с критами (Белый = 0, Оранжевый = 1, Красный Super Crit = 2)
+export function rollDamage(baseDmg: number, stats: PlayerStats): { damage: number; critType: number } {
+  let finalDmg = baseDmg * stats.damageMult;
+  let critType = 0;
+
+  if (stats.critChance <= 1.0) {
+    if (Math.random() < stats.critChance) {
+      finalDmg *= stats.critMult;
+      critType = 1; // Оранжевый крит
+    }
+  } else {
+    // Гарантированный крит + шанс на Super Crit
+    finalDmg *= stats.critMult;
+    critType = 1;
+    const superCritChance = stats.critChance - 1.0;
+    if (Math.random() < superCritChance) {
+      finalDmg *= stats.critMult;
+      critType = 2; // Красный Super Crit
+    }
+  }
+
+  return { damage: Math.round(finalDmg), critType };
+}
+```
+
+```src/entities/Player.ts
+import * as THREE from "three";
+import { InputState } from "../systems/InputManager";
+import { HeroClass } from "../systems/WeaponManager";
+
+export class Player {
+  public mesh: THREE.Group;
+  public position: THREE.Vector3;
+  public speed = 9.0;
+
+  private bodyMesh: THREE.Mesh;
+  private aimReticle: THREE.Mesh;
+
+  // Оружие в руках персонажа
+  private paladinGear: THREE.Group;
+  private saintGear: THREE.Group;
+  private astrologerGear: THREE.Group;
+
+  constructor() {
+    this.mesh = new THREE.Group();
+    this.position = this.mesh.position;
+    this.position.set(0, 0, 0);
+
+    // Тело героя
+    const bodyGeo = new THREE.CapsuleGeometry(0.4, 0.8, 4, 8);
+    const bodyMat = new THREE.MeshStandardMaterial({
+      color: 0x2266dd,
+      roughness: 0.25,
+      metalness: 0.3,
+    });
+    this.bodyMesh = new THREE.Mesh(bodyGeo, bodyMat);
+    this.bodyMesh.position.y = 0.8;
+    this.mesh.add(this.bodyMesh);
+
+    // Носик прицела
+    const pointerGeo = new THREE.ConeGeometry(0.12, 0.35, 4);
+    const pointerMat = new THREE.MeshStandardMaterial({ color: 0xffcc00 });
+    const pointerMesh = new THREE.Mesh(pointerGeo, pointerMat);
+    pointerMesh.rotation.x = Math.PI / 2;
+    pointerMesh.position.set(0, 0.8, 0.5);
+    this.mesh.add(pointerMesh);
+
+    // 1. Снаряжение Паладина: меч справа, щит слева
+    this.paladinGear = new THREE.Group();
+    const swordBlade = new THREE.Mesh(
+      new THREE.BoxGeometry(0.12, 1.2, 0.05),
+      new THREE.MeshStandardMaterial({ color: 0xddddff, metalness: 0.9, roughness: 0.2 })
+    );
+    swordBlade.position.set(0.55, 0.7, 0.2);
+    swordBlade.rotation.x = Math.PI / 6;
+    this.paladinGear.add(swordBlade);
+
+    const shield = new THREE.Mesh(
+      new THREE.BoxGeometry(0.1, 0.8, 0.5),
+      new THREE.MeshStandardMaterial({ color: 0x334466, metalness: 0.8 })
+    );
+    shield.position.set(-0.55, 0.7, 0.1);
+    this.paladinGear.add(shield);
+    this.mesh.add(this.paladinGear);
+
+    // 2. Снаряжение Святой: парящий освященный крест
+    this.saintGear = new THREE.Group();
+    const crossV = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.9, 0.08), new THREE.MeshBasicMaterial({ color: 0xffea66 }));
+    const crossH = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.1, 0.08), new THREE.MeshBasicMaterial({ color: 0xffea66 }));
+    crossH.position.y = 0.15;
+    this.saintGear.add(crossV);
+    this.saintGear.add(crossH);
+    this.saintGear.position.set(0.5, 0.9, 0.3);
+    this.saintGear.visible = false;
+    this.mesh.add(this.saintGear);
+
+    // 3. Снаряжение Астролога: парящий гримуар
+    this.astrologerGear = new THREE.Group();
+    const book = new THREE.Mesh(
+      new THREE.BoxGeometry(0.35, 0.08, 0.45),
+      new THREE.MeshStandardMaterial({ color: 0x7722cc, emissive: 0x330066 })
+    );
+    book.position.set(0.5, 0.85, 0.3);
+    book.rotation.y = Math.PI / 4;
+    this.astrologerGear.add(book);
+    this.astrologerGear.visible = false;
+    this.mesh.add(this.astrologerGear);
+
+    // Маркер прицела на полу
+    const reticleGeo = new THREE.RingGeometry(0.2, 0.25, 16);
+    const reticleMat = new THREE.MeshBasicMaterial({ color: 0xff3344, side: THREE.DoubleSide });
+    this.aimReticle = new THREE.Mesh(reticleGeo, reticleMat);
+    this.aimReticle.rotation.x = -Math.PI / 2;
+    this.aimReticle.position.y = 0.02;
+  }
+
+  public setHeroVisual(hero: HeroClass) {
+    this.paladinGear.visible = hero === "paladin";
+    this.saintGear.visible = hero === "saint";
+    this.astrologerGear.visible = hero === "astrologer";
+
+    const mat = this.bodyMesh.material as THREE.MeshStandardMaterial;
+    if (hero === "paladin") {
+      mat.color.setHex(0x2255bb);
+    } else if (hero === "saint") {
+      mat.color.setHex(0xddccaa); // Бело-золотое облачение
+    } else {
+      mat.color.setHex(0x551188); // Темно-пурпурная мантия
+    }
+  }
+
+  public getReticle(): THREE.Mesh {
+    return this.aimReticle;
+  }
+
+  public update(dt: number, input: InputState, arenaRadius = 20) {
+    if (input.moveDirection.lengthSq() > 0) {
+      this.position.x += input.moveDirection.x * this.speed * dt;
+      this.position.z += input.moveDirection.y * this.speed * dt;
+
+      const distFromCenter = Math.hypot(this.position.x, this.position.z);
+      if (distFromCenter > arenaRadius) {
+        const angle = Math.atan2(this.position.z, this.position.x);
+        this.position.x = Math.cos(angle) * arenaRadius;
+        this.position.z = Math.sin(angle) * arenaRadius;
+      }
+    }
+
+    const targetAngle = Math.atan2(input.aimDirection.x, input.aimDirection.y);
+    this.mesh.rotation.y = targetAngle;
+
+    this.aimReticle.position.x = input.aimWorldPoint.x;
+    this.aimReticle.position.z = input.aimWorldPoint.z;
+  }
+}
+```
+
+```src/systems/InputManager.ts
+import * as THREE from "three";
+
+export type InputDevice = "kbm" | "gamepad";
+
+export interface InputGlyphs {
+  attack: string;
+  special: string;
+  dash: string;
+  ult: string;
+  confirm: string;
+}
+
+export interface InputState {
+  moveDirection: THREE.Vector2;
+  aimDirection: THREE.Vector2;
+  aimWorldPoint: THREE.Vector3;
+  isAttacking: boolean;
+  isSpecial: boolean;
+  isDash: boolean;
+  isUltimate: boolean;
+  activeDevice: InputDevice;
+  glyphs: InputGlyphs;
+  debugText: string;
+}
+
+export class InputManager {
+  private state: InputState = {
+    moveDirection: new THREE.Vector2(),
+    aimDirection: new THREE.Vector2(0, 1),
+    aimWorldPoint: new THREE.Vector3(),
+    isAttacking: false,
+    isSpecial: false,
+    isDash: false,
+    isUltimate: false,
+    activeDevice: "kbm",
+    glyphs: {
+      attack: "LMB",
+      special: "RMB",
+      dash: "SPACE",
+      ult: "Q",
+      confirm: "ENTER",
+    },
+    debugText: "NO GAMEPAD",
+  };
+
+  private keys: Record<string, boolean> = {};
+  private mousePos = new THREE.Vector2();
+  private raycaster = new THREE.Raycaster();
+  private groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+  private camera: THREE.Camera;
+  private onDeviceChangeCallback?: (device: InputDevice, glyphs: InputGlyphs) => void;
+
+  constructor(camera: THREE.Camera, _domElement: HTMLElement) {
+    this.camera = camera;
+    this.bindKeyboardAndMouse();
+
+    window.addEventListener("gamepadconnected", (e) => {
+      console.log("[GP CONNECTED]", e.gamepad.id);
+      this.setDevice("gamepad");
+    });
+    window.addEventListener("gamepaddisconnected", () => {
+      this.setDevice("kbm");
+    });
+  }
+
+  public setOnDeviceChange(cb: (device: InputDevice, glyphs: InputGlyphs) => void) {
+    this.onDeviceChangeCallback = cb;
+  }
+
+  private setDevice(device: InputDevice) {
+    if (this.state.activeDevice !== device) {
+      this.state.activeDevice = device;
+      if (device === "gamepad") {
+        this.state.glyphs = {
+          attack: "R2",
+          special: "L2",
+          dash: "✕",
+          ult: "△",
+          confirm: "✕",
+        };
+      } else {
+        this.state.glyphs = {
+          attack: "LMB",
+          special: "RMB",
+          dash: "SPACE",
+          ult: "Q",
+          confirm: "ENTER",
+        };
+      }
+      if (this.onDeviceChangeCallback) {
+        this.onDeviceChangeCallback(device, this.state.glyphs);
+      }
+    }
+  }
+
+  private bindKeyboardAndMouse() {
+    window.addEventListener("keydown", (e) => {
+      this.keys[e.code] = true;
+      this.setDevice("kbm");
+    });
+
+    window.addEventListener("keyup", (e) => {
+      this.keys[e.code] = false;
+    });
+
+    window.addEventListener("mousemove", (e) => {
+      this.mousePos.x = (e.clientX / window.innerWidth) * 2 - 1;
+      this.mousePos.y = -(e.clientY / window.innerHeight) * 2 + 1;
+    });
+
+    window.addEventListener("mousedown", (e) => {
+      this.setDevice("kbm");
+      if (e.button === 0) this.state.isAttacking = true;
+      if (e.button === 2) this.state.isSpecial = true;
+    });
+
+    window.addEventListener("mouseup", (e) => {
+      if (e.button === 0) this.state.isAttacking = false;
+      if (e.button === 2) this.state.isSpecial = false;
+    });
+
+    window.addEventListener("contextmenu", (e) => e.preventDefault());
+  }
+
+  public update(playerPos: THREE.Vector3): InputState {
+    const rawGps = navigator.getGamepads ? navigator.getGamepads() : [];
+    let gp: Gamepad | null = null;
+
+    for (let i = 0; i < rawGps.length; i++) {
+      if (rawGps[i] && rawGps[i]!.connected) {
+        gp = rawGps[i];
+        break;
+      }
+    }
+
+    if (gp) {
+      const deadzone = 0.15;
+      const lx = gp.axes[0] ?? 0;
+      const ly = gp.axes[1] ?? 0;
+      let rx = gp.axes[2] ?? 0;
+      let ry = gp.axes[3] ?? 0;
+      if (gp.mapping !== "standard" && gp.axes[5] !== undefined) {
+        ry = gp.axes[5];
+      }
+
+      let pressedCount = 0;
+      for (let i = 0; i < gp.buttons.length; i++) {
+        if (gp.buttons[i]?.pressed || (gp.buttons[i]?.value ?? 0) > 0.5) {
+          pressedCount++;
+        }
+      }
+
+      const stickMoved = Math.hypot(lx, ly) > deadzone || Math.hypot(rx, ry) > deadzone;
+      if (stickMoved || pressedCount > 0) {
+        this.setDevice("gamepad");
+      }
+
+      this.state.debugText = `GP: ${gp.id.slice(0, 15)} | AXES: [${lx.toFixed(1)}, ${ly.toFixed(1)}] | BTNS: ${pressedCount}`;
+
+      if (this.state.activeDevice === "gamepad") {
+        if (Math.hypot(lx, ly) > deadzone) {
+          this.state.moveDirection.set(lx, ly);
+          if (this.state.moveDirection.lengthSq() > 1) {
+            this.state.moveDirection.normalize();
+          }
+        } else {
+          this.state.moveDirection.set(0, 0);
+        }
+
+        if (Math.hypot(rx, ry) > deadzone) {
+          this.state.aimDirection.set(rx, ry).normalize();
+        }
+
+        this.state.aimWorldPoint.set(
+          playerPos.x + this.state.aimDirection.x * 6,
+          0,
+          playerPos.z + this.state.aimDirection.y * 6
+        );
+
+        const btn = (idx: number) => !!gp && !!gp.buttons[idx] && (gp.buttons[idx].pressed || gp.buttons[idx].value > 0.5);
+        this.state.isDash = btn(0);          // Cross / A
+        this.state.isAttacking = btn(7) || btn(5); // R2 / R1
+        this.state.isSpecial = btn(6) || btn(4);   // L2 / L1
+        this.state.isUltimate = btn(3);      // Triangle / Y
+
+        return this.state;
+      }
+    } else {
+      this.state.debugText = "GP: NONE (Press button on DualSense)";
+    }
+
+    // KBM fallback
+    const moveX =
+      (this.keys["KeyD"] || this.keys["ArrowRight"] ? 1 : 0) -
+      (this.keys["KeyA"] || this.keys["ArrowLeft"] ? 1 : 0);
+    const moveY =
+      (this.keys["KeyS"] || this.keys["ArrowDown"] ? 1 : 0) -
+      (this.keys["KeyW"] || this.keys["ArrowUp"] ? 1 : 0);
+
+    this.state.moveDirection.set(moveX, moveY);
+    if (this.state.moveDirection.lengthSq() > 1) {
+      this.state.moveDirection.normalize();
+    }
+
+    this.state.isDash = !!this.keys["Space"];
+    this.state.isUltimate = !!this.keys["KeyQ"] || !!this.keys["KeyR"];
+
+    this.raycaster.setFromCamera(this.mousePos, this.camera);
+    const hit = new THREE.Vector3();
+    if (this.raycaster.ray.intersectPlane(this.groundPlane, hit)) {
+      this.state.aimWorldPoint.copy(hit);
+      const dirX = hit.x - playerPos.x;
+      const dirZ = hit.z - playerPos.z;
+      const len = Math.hypot(dirX, dirZ);
+      if (len > 0.001) {
+        this.state.aimDirection.set(dirX / len, dirZ / len);
+      }
+    }
+
+    return this.state;
+  }
+}
+```
+
+```src/systems/DropManager.ts
+import * as THREE from "three";
+
+interface Gem {
+  x: number;
+  z: number;
+  value: number;
+  active: boolean;
+}
+
+export class DropManager {
+  private gems: Gem[] = [];
+  private maxGems = 2000;
+  private mesh: THREE.InstancedMesh;
+  private dummyMatrix = new THREE.Matrix4();
+  private dummyPos = new THREE.Vector3();
+  private dummyScale = new THREE.Vector3(0.2, 0.35, 0.2);
+  private dummyQuat = new THREE.Quaternion();
+
+  constructor(scene: THREE.Scene) {
+    const geo = new THREE.OctahedronGeometry(1, 0);
+    const mat = new THREE.MeshBasicMaterial({ color: 0x00ffaa });
+    this.mesh = new THREE.InstancedMesh(geo, mat, this.maxGems);
+    this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.mesh.frustumCulled = false; // Отключаем отсечение камерой!
+    scene.add(this.mesh);
+
+    for (let i = 0; i < this.maxGems; i++) {
+      this.gems.push({ x: 0, z: 0, value: 0, active: false });
+    }
+  }
+
+  public spawnGem(x: number, z: number, value: number = 10) {
+    for (let i = 0; i < this.maxGems; i++) {
+      if (!this.gems[i].active) {
+        this.gems[i].x = x;
+        this.gems[i].z = z;
+        this.gems[i].value = value;
+        this.gems[i].active = true;
+        return;
+      }
+    }
+  }
+
+  public update(
+    dt: number,
+    playerPos: THREE.Vector3,
+    pickupRadius: number,
+    onCollect: (value: number) => void
+  ) {
+    let activeCount = 0;
+    const time = performance.now() * 0.003;
+
+    for (let i = 0; i < this.maxGems; i++) {
+      const g = this.gems[i];
+      if (!g.active) continue;
+
+      const dx = playerPos.x - g.x;
+      const dz = playerPos.z - g.z;
+      const distSq = dx * dx + dz * dz;
+
+      if (distSq < pickupRadius * pickupRadius) {
+        const dist = Math.sqrt(distSq);
+        if (dist < 0.5) {
+          g.active = false;
+          onCollect(g.value);
+          continue;
+        } else {
+          const pullSpeed = 16.0;
+          g.x += (dx / dist) * pullSpeed * dt;
+          g.z += (dz / dist) * pullSpeed * dt;
+        }
+      }
+
+      const hoverY = 0.3 + Math.sin(time + i) * 0.08;
+      this.dummyPos.set(g.x, hoverY, g.z);
+      this.dummyQuat.setFromAxisAngle(new THREE.Vector3(0, 1, 0), time + i);
+      this.dummyMatrix.compose(this.dummyPos, this.dummyQuat, this.dummyScale);
+      this.mesh.setMatrixAt(activeCount, this.dummyMatrix);
+
+      activeCount++;
+    }
+
+    this.mesh.count = activeCount;
+    this.mesh.instanceMatrix.needsUpdate = true;
+  }
+}
+```
+
+```src/systems/UpgradeSystem.ts
+export type ItemType = "weapon" | "passive";
+
+export interface UpgradeDef {
+  id: string;
+  name: string;
+  description: string;
+  type: ItemType;
+  maxLevel: number;
+  pairedWith?: string;
+}
+
+export const UPGRADE_POOL: UpgradeDef[] = [
+  // 8 Дополнительных орудий
+  { id: "shuriken", name: "Shurikens", description: "Рикошетящие сюрикены от краёв арены", type: "weapon", maxLevel: 8, pairedWith: "duration" },
+  { id: "aegis", name: "Aegis Ward", description: "Поглощает смертельный урон", type: "weapon", maxLevel: 8, pairedWith: "armor" },
+  { id: "death_ward", name: "Reaper", description: "Орбитальные косы вокруг героя", type: "weapon", maxLevel: 8, pairedWith: "false_life" },
+  { id: "storm_orb", name: "Lightning Strike", description: "Бьёт с неба в независимые цели", type: "weapon", maxLevel: 8, pairedWith: "damage" },
+  { id: "lamp", name: "Magic Lamp", description: "Веер самонаводящихся зарядов", type: "weapon", maxLevel: 8, pairedWith: "cooldown" },
+  { id: "boots", name: "Flame Boots", description: "Огненный след при беге персонажа", type: "weapon", maxLevel: 8, pairedWith: "move_speed" },
+  { id: "spectral_blades", name: "Spectral Blades", description: "Клинки летают от стены до стены", type: "weapon", maxLevel: 8, pairedWith: "proj_speed" },
+  { id: "meteor", name: "Meteor Rain", description: "Падение метеоритов со сплеш-уроном", type: "weapon", maxLevel: 8, pairedWith: "count" },
+
+  // Профильные пассивки эволюции (макс 5 ур, кроме count = 3)
+  { id: "duration", name: "Duration (Stopwatch)", description: "+10%..+50% к длительности снарядов/луж", type: "passive", maxLevel: 5 },
+  { id: "armor", name: "Armor (Cuirass)", description: "Игнорирует 1..5 ед. любого входящего урона", type: "passive", maxLevel: 5 },
+  { id: "false_life", name: "False Life (Dead Heart)", description: "+1..+5 воскрешений (статус Нежить)", type: "passive", maxLevel: 5 },
+  { id: "damage", name: "Power (Sword)", description: "+10%..+50% к общему урону арсенала", type: "passive", maxLevel: 5 },
+  { id: "cooldown", name: "Cooldown (Hourglass)", description: "-5%..-25% к кулдауну оружия", type: "passive", maxLevel: 5 },
+  { id: "move_speed", name: "Speed (Boots)", description: "+6%..+30% к скорости бега", type: "passive", maxLevel: 5 },
+  { id: "proj_speed", name: "Proj Speed (Feather)", description: "+10%..+50% к скорости полёта снарядов", type: "passive", maxLevel: 5 },
+  { id: "count", name: "Amount (Count)", description: "+1..+3 снаряда/косы ко всем орудиям", type: "passive", maxLevel: 3 },
+
+  // Общие пассивки выживания
+  { id: "max_hp", name: "Vitality (Heart)", description: "+15%..+100% к максимальному запасу HP", type: "passive", maxLevel: 5 },
+  { id: "hp_regen", name: "Regen (Potion)", description: "+0.5..+3.0 HP в секунду", type: "passive", maxLevel: 5 },
+  { id: "magnet", name: "Magnet (Horseshoe)", description: "+30%..+200% к радиусу сбора кристаллов", type: "passive", maxLevel: 5 },
+];
+```
+
+```src/systems/WeaponManager.ts
+import * as THREE from "three";
+import { PhysicsWorld } from "../wasm/pkg/wasm_physics.js";
+import { PlayerStats, rollDamage } from "../core/Stats";
+
+export type HeroClass = "paladin" | "saint" | "astrologer";
+
+export interface WeaponInstance {
+  id: string;
+  name: string;
+  level: number;
+  cooldownTimer: number;
+  baseCooldown: number;
+  isEvolved: boolean;
+  postEvolveLevel: number;
+  pairedPassiveId?: string;
+  evolvedName?: string;
+}
+
+export class WeaponManager {
+  private weapons: Map<string, WeaponInstance> = new Map();
+  private scene: THREE.Scene;
+  private currentHero: HeroClass = "paladin";
+
+  private slashMesh: THREE.Mesh;
+  private slashTimer = 0;
+
+  private holyCircleMesh: THREE.Mesh;
+  private saintDamageAccumulator = 0;
+
+  private beamMeshes: THREE.Mesh[] = [];
+  private beamTimer = 0;
+
+  private scytheMeshes: THREE.Mesh[] = [];
+  private scytheOrbitAngle = 0;
+
+  private aegisMesh: THREE.Mesh;
+  public aegisCharges = 0;
+  public aegisMaxCharges = 1;
+
+  constructor(scene: THREE.Scene) {
+    this.scene = scene;
+
+    const slashGeo = new THREE.RingGeometry(0.6, 2.8, 24, 1, -Math.PI * 0.5, Math.PI);
+    slashGeo.rotateX(-Math.PI / 2);
+    slashGeo.rotateY(Math.PI / 2);
+    const slashMat = new THREE.MeshBasicMaterial({
+      color: 0xffea55,
+      side: THREE.DoubleSide,
+      transparent: true,
+      opacity: 0.0,
+    });
+    this.slashMesh = new THREE.Mesh(slashGeo, slashMat);
+    this.scene.add(this.slashMesh);
+
+    const circleGeo = new THREE.RingGeometry(0.2, 3.5, 32);
+    circleGeo.rotateX(-Math.PI / 2);
+    const circleMat = new THREE.MeshBasicMaterial({
+      color: 0xffea88,
+      transparent: true,
+      opacity: 0.0,
+      side: THREE.DoubleSide,
+    });
+    this.holyCircleMesh = new THREE.Mesh(circleGeo, circleMat);
+    this.holyCircleMesh.position.y = 0.03;
+    this.scene.add(this.holyCircleMesh);
+
+    const beamGeo = new THREE.PlaneGeometry(1.0, 22.0);
+    beamGeo.rotateX(-Math.PI / 2);
+    const beamMat = new THREE.MeshBasicMaterial({
+      color: 0x9944ff,
+      transparent: true,
+      opacity: 0.0,
+      side: THREE.DoubleSide,
+    });
+    for (let i = 0; i < 3; i++) {
+      const b = new THREE.Mesh(beamGeo, beamMat.clone());
+      b.position.y = 0.4;
+      this.beamMeshes.push(b);
+      this.scene.add(b);
+    }
+
+    const scytheGeo = new THREE.TorusGeometry(0.85, 0.14, 4, 16, Math.PI);
+    const scytheMat = new THREE.MeshStandardMaterial({
+      color: 0xaa44ff,
+      emissive: 0x6611cc,
+      roughness: 0.2,
+    });
+    for (let i = 0; i < 4; i++) {
+      const s = new THREE.Mesh(scytheGeo, scytheMat);
+      s.visible = false;
+      s.rotation.x = Math.PI / 2;
+      this.scytheMeshes.push(s);
+      this.scene.add(s);
+    }
+
+    const aegisGeo = new THREE.SphereGeometry(1.4, 24, 24);
+    const aegisMat = new THREE.MeshStandardMaterial({
+      color: 0x00e5ff,
+      emissive: 0x0088cc,
+      emissiveIntensity: 0.8,
+      transparent: true,
+      opacity: 0.0,
+      roughness: 0.1,
+      metalness: 0.2,
+    });
+    this.aegisMesh = new THREE.Mesh(aegisGeo, aegisMat);
+    this.scene.add(this.aegisMesh);
+  }
+
+  public getCurrentHero(): HeroClass {
+    return this.currentHero;
+  }
+
+  public initForHero(hero: HeroClass) {
+    this.currentHero = hero;
+    this.weapons.clear();
+    this.holyCircleMesh.visible = false;
+    this.slashMesh.visible = false;
+    this.beamMeshes.forEach((b) => (b.visible = false));
+
+    if (hero === "paladin") {
+      this.addOrUpgradeWeapon("paladin_sword", "Paladin's Greatsword");
+    } else if (hero === "saint") {
+      this.addOrUpgradeWeapon("saint_cross", "Holy Cross");
+    } else if (hero === "astrologer") {
+      this.addOrUpgradeWeapon("astrologer_grimoire", "Personal Grimoire");
+    }
+  }
+
+  public getWeaponsList(): WeaponInstance[] {
+    return Array.from(this.weapons.values());
+  }
+
+  public addOrUpgradeWeapon(id: string, name: string): WeaponInstance {
+    let w = this.weapons.get(id);
+    if (!w) {
+      let baseCd = 1.0;
+      let paired: string | undefined;
+      let evoName: string | undefined;
+
+      if (id === "paladin_sword") {
+        baseCd = 1.3;
+        evoName = "Spectral Sovereign Blade";
+      } else if (id === "saint_cross") {
+        baseCd = 0.25;
+        evoName = "Catharsis of Retribution";
+      } else if (id === "astrologer_grimoire") {
+        baseCd = 2.0;
+        evoName = "Astral Absolute";
+      } else if (id === "shuriken") {
+        baseCd = 1.4;
+        paired = "duration";
+        evoName = "EQUALIZER";
+      } else if (id === "aegis") {
+        baseCd = 45.0;
+        paired = "armor";
+        evoName = "ENERGY SHIELD";
+        this.aegisCharges = 1;
+      } else if (id === "death_ward") {
+        baseCd = 0.08;
+        paired = "false_life";
+        evoName = "DEATH'S WARD";
+      } else if (id === "storm_orb") {
+        baseCd = 2.2;
+        paired = "damage";
+        evoName = "CASCADE STORM";
+      } else if (id === "lamp") {
+        baseCd = 2.5;
+        paired = "cooldown";
+        evoName = "ULTIMATUM";
+      } else if (id === "boots") {
+        baseCd = 0.15;
+        paired = "move_speed";
+        evoName = "DEVIL'S STRIDE";
+      } else if (id === "spectral_blades") {
+        baseCd = 0.1;
+        paired = "proj_speed";
+        evoName = "ASTRAL";
+      } else if (id === "meteor") {
+        baseCd = 3.5;
+        paired = "count";
+        evoName = "RETRIBUTION";
+      }
+
+      w = {
+        id,
+        name,
+        level: 1,
+        cooldownTimer: 0,
+        baseCooldown: baseCd,
+        isEvolved: false,
+        postEvolveLevel: 0,
+        pairedPassiveId: paired,
+        evolvedName: evoName,
+      };
+      this.weapons.set(id, w);
+    } else {
+      if (w.level < 8) {
+        w.level++;
+        if (id === "paladin_sword") {
+          if (w.level === 4) w.baseCooldown = 1.1;
+          if (w.level === 7) w.baseCooldown = 0.9;
+        } else if (id === "astrologer_grimoire") {
+          if (w.level === 3) w.baseCooldown = 1.7;
+          if (w.level === 6) w.baseCooldown = 1.4;
+        } else if (id === "aegis") {
+          w.baseCooldown = Math.max(25.0, 45.0 - (w.level - 1) * 5.0);
+          if (w.level === 8) this.aegisMaxCharges = 2;
+        } else if (id === "storm_orb") {
+          if (w.level === 4) w.baseCooldown = 1.9;
+          if (w.level === 8) w.baseCooldown = 1.5;
+        } else if (id === "lamp" && w.level === 5) {
+          w.baseCooldown = 2.0;
+        } else if (id === "meteor") {
+          if (w.level === 4) w.baseCooldown = 3.0;
+          if (w.level === 8) w.baseCooldown = 2.5;
+        }
+      } else if (w.isEvolved) {
+        w.postEvolveLevel++;
+      }
+    }
+    return w;
+  }
+
+  public hasWeapon(id: string): boolean {
+    return this.weapons.has(id);
+  }
+
+  public getWeaponLevel(id: string): number {
+    return this.weapons.get(id)?.level ?? 0;
+  }
+
+  public tryEvolveWeapons(ownedPassives: Set<string>): string[] {
+    const evolvedNames: string[] = [];
+    for (const w of this.weapons.values()) {
+      if (w.level >= 8 && !w.isEvolved) {
+        if (!w.pairedPassiveId || ownedPassives.has(w.pairedPassiveId)) {
+          w.isEvolved = true;
+          if (w.id === "lamp") w.baseCooldown = 0.08;
+          if (w.evolvedName) {
+            w.name = w.evolvedName;
+            evolvedNames.push(w.name);
+          }
+        }
+      }
+    }
+    return evolvedNames;
+  }
+
+  public update(
+    dt: number,
+    playerPos: THREE.Vector3,
+    aimDir: THREE.Vector2,
+    isMoving: boolean,
+    stats: PlayerStats,
+    physics: PhysicsWorld
+  ) {
+    const forwardAngle = Math.atan2(aimDir.x, aimDir.y);
+
+    if (this.slashTimer > 0) {
+      this.slashTimer -= dt;
+      const mat = this.slashMesh.material as THREE.MeshBasicMaterial;
+      mat.opacity = Math.max(0, this.slashTimer / 0.16);
+      this.slashMesh.position.set(playerPos.x, 0.4, playerPos.z);
+      this.slashMesh.rotation.y = forwardAngle + Math.PI;
+    }
+
+    if (this.beamTimer > 0) {
+      this.beamTimer -= dt;
+      this.beamMeshes.forEach((bm) => {
+        (bm.material as THREE.MeshBasicMaterial).opacity = Math.max(0, this.beamTimer / 0.15);
+      });
+    }
+
+    if (this.aegisCharges > 0) {
+      this.aegisMesh.visible = true;
+      this.aegisMesh.position.set(playerPos.x, 0.8, playerPos.z);
+      const pulse = 1.0 + Math.sin(performance.now() * 0.006) * 0.05;
+      this.aegisMesh.scale.set(pulse, pulse, pulse);
+      (this.aegisMesh.material as THREE.MeshStandardMaterial).opacity = 0.55;
+    } else {
+      this.aegisMesh.visible = false;
+    }
+
+    for (const [id, w] of this.weapons.entries()) {
+      w.cooldownTimer -= dt;
+      const evolveMultiplier = 1.0 + 0.02 * w.postEvolveLevel;
+
+      // Паладин
+      if (id === "paladin_sword" && w.cooldownTimer <= 0) {
+        w.cooldownTimer = w.baseCooldown * stats.cooldownMult;
+        this.slashTimer = 0.16;
+
+        this.slashMesh.position.set(playerPos.x, 0.4, playerPos.z);
+        this.slashMesh.rotation.y = forwardAngle + Math.PI;
+        (this.slashMesh.material as THREE.MeshBasicMaterial).opacity = 0.9;
+
+        let arcSpan = Math.PI * 0.66;
+        if (w.level >= 3) arcSpan = Math.PI * 0.83;
+        if (w.level >= 6) arcSpan = Math.PI;
+
+        const cleaveHits = 7 + stats.extraProjectiles;
+        const slashRadius = 2.6 * stats.areaMult;
+
+        let baseDmg = 35.0;
+        if (w.level >= 2) baseDmg *= 1.15;
+        if (w.level >= 5) baseDmg *= 1.20;
+        if (w.level >= 8) baseDmg *= 1.25;
+
+        for (let i = 0; i < cleaveHits; i++) {
+          const arcOffset = (i / (cleaveHits - 1) - 0.5) * arcSpan;
+          const hitAngle = forwardAngle + arcOffset;
+          const dist = 0.6 + (i % 2 === 0 ? slashRadius * 0.5 : slashRadius * 0.9);
+          const hitX = playerPos.x + Math.sin(hitAngle) * dist;
+          const hitZ = playerPos.z + Math.cos(hitAngle) * dist;
+
+          const roll = rollDamage(baseDmg * evolveMultiplier, stats);
+          physics.spawn_bullet(
+            hitX, hitZ, 0, 0,
+            0.75 * stats.areaMult,
+            roll.damage, 0.06, -1, 0, roll.critType, true
+          );
+        }
+      }
+
+      // Святая
+      if (id === "saint_cross") {
+        this.holyCircleMesh.visible = true;
+        this.holyCircleMesh.position.set(playerPos.x, 0.03, playerPos.z);
+
+        let radius = 3.5;
+        if (w.level >= 3) radius *= 1.20;
+        if (w.level >= 6) radius *= 1.25;
+        if (w.level >= 8) radius *= 1.20;
+        radius *= stats.areaMult;
+        this.holyCircleMesh.scale.set(radius / 3.5, radius / 3.5, radius / 3.5);
+        (this.holyCircleMesh.material as THREE.MeshBasicMaterial).opacity = 0.35 + Math.sin(performance.now() * 0.005) * 0.1;
+
+        if (w.cooldownTimer <= 0) {
+          w.cooldownTimer = 0.25;
+
+          let baseDmg = 12.0;
+          if (w.level >= 2) baseDmg *= 1.20;
+          if (w.level >= 4) baseDmg *= 1.25;
+          if (w.level >= 7) baseDmg *= 1.25;
+
+          const roll = rollDamage(baseDmg * evolveMultiplier, stats);
+          physics.spawn_bullet(
+            playerPos.x, playerPos.z, 0, 0,
+            radius, roll.damage, 0.05, -1, 0, roll.critType, true
+          );
+
+          if (w.isEvolved) {
+            this.saintDamageAccumulator += roll.damage * 6;
+            if (this.saintDamageAccumulator >= 1000) {
+              this.saintDamageAccumulator = 0;
+              physics.spawn_bullet(
+                playerPos.x, playerPos.z, 0, 0,
+                12.0, 160.0, 0.15, -1, 0, 1, true
+              );
+            }
+          }
+        }
+      }
+
+      // Астролог
+      if (id === "astrologer_grimoire" && w.cooldownTimer <= 0) {
+        w.cooldownTimer = w.baseCooldown * stats.cooldownMult;
+        this.beamTimer = 0.15;
+
+        let numBeams = 1;
+        if (w.level >= 5) numBeams = 2;
+        if (w.level >= 8) numBeams = 3;
+
+        let baseDmg = 45.0;
+        if (w.level >= 2) baseDmg *= 1.20;
+        if (w.level >= 7) baseDmg *= 1.25;
+
+        for (let b = 0; b < 3; b++) {
+          if (b < numBeams) {
+            const mesh = this.beamMeshes[b];
+            mesh.visible = true;
+            mesh.position.set(playerPos.x, 0.4, playerPos.z);
+
+            const spreadAngle = (b - (numBeams - 1) / 2) * 0.25;
+            const finalAngle = forwardAngle + spreadAngle;
+            mesh.rotation.y = finalAngle;
+            (mesh.material as THREE.MeshBasicMaterial).opacity = 0.85;
+
+            const beamSpeed = 45.0 * stats.projectileSpeedMult;
+            const roll = rollDamage(baseDmg * evolveMultiplier, stats);
+            physics.spawn_bullet(
+              playerPos.x, playerPos.z,
+              Math.sin(finalAngle) * beamSpeed, Math.cos(finalAngle) * beamSpeed,
+              0.6 * stats.areaMult, roll.damage, 0.6, -1, 0, roll.critType, true
+            );
+          } else {
+            this.beamMeshes[b].visible = false;
+          }
+        }
+      }
+
+      // Сюрикены
+      if (id === "shuriken" && w.cooldownTimer <= 0) {
+        w.cooldownTimer = w.baseCooldown * stats.cooldownMult;
+        let count = 1 + stats.extraProjectiles;
+        if (w.level >= 3) count += 1;
+        if (w.level >= 5) count += 1;
+        if (w.level >= 8) count += 1;
+
+        let lifetime = 3.0;
+        if (w.level >= 2) lifetime = 4.0;
+        if (w.level >= 7) lifetime = 5.5;
+        lifetime *= stats.durationMult;
+
+        let speed = (w.level >= 4 ? 26.0 : 20.0) * stats.projectileSpeedMult;
+        let baseDmg = 25.0 * (w.level >= 6 ? 1.3 : 1.0) * evolveMultiplier;
+
+        const baseAngle = performance.now() * 0.002;
+        const bounces = w.isEvolved ? 8 : 4;
+
+        for (let i = 0; i < count; i++) {
+          const angle = baseAngle + (i * (Math.PI * 2)) / count;
+          const roll = rollDamage(baseDmg, stats);
+          physics.spawn_bullet(
+            playerPos.x, playerPos.z,
+            Math.cos(angle) * speed, Math.sin(angle) * speed,
+            0.28, roll.damage, lifetime, -1, bounces, roll.critType, true
+          );
+        }
+      }
+
+      // Эгида
+      if (id === "aegis" && this.aegisCharges < this.aegisMaxCharges && w.cooldownTimer <= 0) {
+        w.cooldownTimer = w.baseCooldown * stats.cooldownMult;
+        this.aegisCharges++;
+      }
+
+      // Жнец
+      if (id === "death_ward") {
+        let scytheCount = 1 + stats.extraProjectiles;
+        if (w.level >= 4) scytheCount += 1;
+        if (w.level >= 7) scytheCount += 1;
+        scytheCount = Math.min(4, scytheCount);
+
+        let orbitRadius = (w.level >= 5 ? 4.2 : 3.5) * stats.areaMult;
+        let rotSpeed = 3.8 * (w.level >= 3 ? 1.3 : 1.0) * (w.level >= 6 ? 1.3 : 1.0) * stats.projectileSpeedMult;
+        this.scytheOrbitAngle += rotSpeed * dt;
+
+        let baseDmg = 35.0 * (w.level >= 2 ? 1.2 : 1.0) * (w.level >= 5 ? 1.25 : 1.0) * evolveMultiplier;
+
+        for (let sIdx = 0; sIdx < 4; sIdx++) {
+          const sMesh = this.scytheMeshes[sIdx];
+          if (sIdx < scytheCount) {
+            sMesh.visible = true;
+            const currentAngle = this.scytheOrbitAngle + (sIdx * (Math.PI * 2)) / scytheCount;
+            const sx = playerPos.x + Math.cos(currentAngle) * orbitRadius;
+            const sz = playerPos.z + Math.sin(currentAngle) * orbitRadius;
+            sMesh.position.set(sx, 0.6, sz);
+            sMesh.rotation.y = -currentAngle;
+
+            if (w.cooldownTimer <= 0) {
+              const roll = rollDamage(baseDmg, stats);
+              physics.spawn_bullet(
+                sx, sz, 0, 0,
+                0.95 * stats.areaMult,
+                roll.damage, 0.05, -1, 0, roll.critType, true
+              );
+            }
+          } else {
+            sMesh.visible = false;
+          }
+        }
+        if (w.cooldownTimer <= 0) {
+          w.cooldownTimer = 0.08;
+        }
+      }
+
+      // Разряд Молнии
+      if (id === "storm_orb" && w.cooldownTimer <= 0) {
+        w.cooldownTimer = w.baseCooldown * stats.cooldownMult;
+        let targets = 1 + stats.extraProjectiles;
+        if (w.level >= 2) targets += 1;
+        if (w.level >= 5) targets += 1;
+        if (w.level >= 7) targets += 1;
+        if (w.level >= 8) targets += 1;
+
+        let baseDmg = 50.0 * (w.level >= 3 ? 1.25 : 1.0) * (w.level >= 6 ? 1.30 : 1.0) * evolveMultiplier;
+
+        for (let b = 0; b < targets; b++) {
+          const randAngle = Math.random() * Math.PI * 2;
+          const dist = 3.0 + Math.random() * 12.0;
+          const hitX = playerPos.x + Math.cos(randAngle) * dist;
+          const hitZ = playerPos.z + Math.sin(randAngle) * dist;
+          const roll = rollDamage(baseDmg, stats);
+
+          physics.spawn_bullet(
+            hitX, hitZ, 0, 0,
+            1.2 * stats.areaMult,
+            roll.damage, 0.12, w.isEvolved ? 5 : 1, 0, roll.critType, true
+          );
+        }
+      }
+
+      // Волшебная лампа
+      if (id === "lamp" && w.cooldownTimer <= 0) {
+        w.cooldownTimer = w.baseCooldown * stats.cooldownMult;
+        let count = 1 + stats.extraProjectiles;
+        if (w.level >= 2) count += 1;
+        if (w.level >= 4) count += 1;
+        if (w.level >= 6) count += 1;
+        if (w.level >= 8) count += 1;
+
+        let baseDmg = 40.0 * (w.level >= 3 ? 1.25 : 1.0) * (w.level >= 7 ? 1.30 : 1.0) * evolveMultiplier;
+
+        for (let c = 0; c < count; c++) {
+          const angle = forwardAngle + (c - (count - 1) / 2) * 0.25;
+          const speed = 22.0 * stats.projectileSpeedMult;
+          const roll = rollDamage(baseDmg, stats);
+          physics.spawn_bullet(
+            playerPos.x, playerPos.z,
+            Math.sin(angle) * speed, Math.cos(angle) * speed,
+            0.32, roll.damage, 2.0, 0, 0, roll.critType, true
+          );
+        }
+      }
+
+      // Пламенные сапоги
+      if (id === "boots" && isMoving && w.cooldownTimer <= 0) {
+        w.cooldownTimer = w.baseCooldown;
+
+        let width = 1.0;
+        if (w.level >= 3) width *= 1.3;
+        if (w.level >= 6) width *= 1.4;
+        if (w.level >= 8) width *= 1.3;
+
+        let lifetime = 2.5;
+        if (w.level >= 2) lifetime += 1.0;
+        if (w.level >= 5) lifetime += 1.0;
+        lifetime *= stats.durationMult;
+
+        let baseDmg = 15.0;
+        if (w.level >= 4) baseDmg *= 1.25;
+        if (w.level >= 7) baseDmg *= 1.30;
+        if (w.level >= 8) baseDmg *= 1.25;
+
+        const roll = rollDamage(baseDmg * evolveMultiplier, stats);
+        physics.spawn_bullet(
+          playerPos.x, playerPos.z, 0, 0,
+          width * stats.areaMult,
+          roll.damage, lifetime, -1, 0, roll.critType, true
+        );
+      }
+
+      // Призрачные клинки
+      if (id === "spectral_blades" && w.cooldownTimer <= 0) {
+        w.cooldownTimer = 2.5 * stats.cooldownMult;
+        let count = 1 + stats.extraProjectiles;
+        if (w.level >= 3) count += 1;
+        if (w.level >= 5) count += 1;
+        if (w.level >= 8) count += 1;
+
+        let speed = 24.0 * (w.level >= 2 ? 1.25 : 1.0) * (w.level >= 6 ? 1.35 : 1.0) * stats.projectileSpeedMult;
+        let baseDmg = 30.0 * (w.level >= 4 ? 1.25 : 1.0) * (w.level >= 7 ? 1.30 : 1.0) * evolveMultiplier;
+
+        for (let b = 0; b < count; b++) {
+          const randAngle = Math.random() * Math.PI * 2;
+          const roll = rollDamage(baseDmg, stats);
+          physics.spawn_bullet(
+            playerPos.x, playerPos.z,
+            Math.cos(randAngle) * speed, Math.sin(randAngle) * speed,
+            0.4, roll.damage, 3.5, -1, w.isEvolved ? 6 : 2, roll.critType, true
+          );
+        }
+      }
+
+      // Метеоритный дождь
+      if (id === "meteor" && w.cooldownTimer <= 0) {
+        w.cooldownTimer = w.baseCooldown * stats.cooldownMult;
+        let count = 1 + stats.extraProjectiles;
+        if (w.level >= 5) count += 1;
+
+        let radius = 2.0 * (w.level >= 2 ? 1.25 : 1.0) * (w.level >= 6 ? 1.35 : 1.0) * stats.areaMult;
+        let baseDmg = 65.0 * (w.level >= 3 ? 1.30 : 1.0) * (w.level >= 7 ? 1.35 : 1.0) * evolveMultiplier;
+
+        for (let m = 0; m < count; m++) {
+          const randAngle = Math.random() * Math.PI * 2;
+          const dist = 3.0 + Math.random() * 10.0;
+          const targetX = playerPos.x + Math.cos(randAngle) * dist;
+          const targetZ = playerPos.z + Math.sin(randAngle) * dist;
+          const roll = rollDamage(baseDmg, stats);
+
+          physics.spawn_bullet(
+            targetX, targetZ, 0, 0,
+            radius, roll.damage, w.isEvolved ? 5.0 : 0.25, -1, 0, roll.critType, true
+          );
+        }
+      }
+    }
+  }
+}
+```
+
+```src/systems/DamageNumbers.ts
+import * as THREE from "three";
+
+interface DamagePopup {
+  x: number;
+  y: number;
+  z: number;
+  damage: number;
+  critType: number; // 0 = белый, 1 = оранжевый, 2 = красный
+  lifetime: number;
+  maxLife: number;
+  vy: number;
+}
+
+export class DamageNumberManager {
+  private popups: DamagePopup[] = [];
+  private canvas: HTMLCanvasElement;
+  private ctx: CanvasRenderingContext2D;
+  private camera: THREE.Camera;
+
+  constructor(camera: THREE.Camera) {
+    this.camera = camera;
+    this.canvas = document.createElement("canvas");
+    this.canvas.id = "damage-canvas";
+    this.canvas.style.position = "absolute";
+    this.canvas.style.top = "0";
+    this.canvas.style.left = "0";
+    this.canvas.style.width = "100%";
+    this.canvas.style.height = "100%";
+    this.canvas.style.pointerEvents = "none";
+    this.canvas.style.zIndex = "20";
+    document.body.appendChild(this.canvas);
+    this.ctx = this.canvas.getContext("2d")!;
+
+    window.addEventListener("resize", () => this.resize());
+    this.resize();
+  }
+
+  private resize() {
+    this.canvas.width = window.innerWidth;
+    this.canvas.height = window.innerHeight;
+  }
+
+  public spawnNumber(x: number, z: number, damage: number, critType: number) {
+    if (this.popups.length >= 250) this.popups.shift();
+    this.popups.push({
+      x: x + (Math.random() - 0.5) * 0.4,
+      y: 0.8,
+      z: z + (Math.random() - 0.5) * 0.4,
+      damage: Math.round(damage),
+      critType,
+      lifetime: 0.55,
+      maxLife: 0.55,
+      vy: 1.8,
+    });
+  }
+
+  public update(dt: number) {
+    this.ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
+    const tempVec = new THREE.Vector3();
+
+    for (let i = this.popups.length - 1; i >= 0; i--) {
+      const p = this.popups[i];
+      p.lifetime -= dt;
+      p.y += p.vy * dt;
+      p.vy = Math.max(0.4, p.vy - dt * 2.5);
+
+      if (p.lifetime <= 0) {
+        this.popups.splice(i, 1);
+        continue;
+      }
+
+      tempVec.set(p.x, p.y, p.z).project(this.camera);
+
+      // За границами экрана
+      if (tempVec.z > 1 || tempVec.x < -1 || tempVec.x > 1 || tempVec.y < -1 || tempVec.y > 1) {
+        continue;
+      }
+
+      const screenX = (tempVec.x * 0.5 + 0.5) * this.canvas.width;
+      const screenY = (-(tempVec.y * 0.5) + 0.5) * this.canvas.height;
+      const alpha = Math.min(1.0, p.lifetime / 0.25);
+
+      let color = `rgba(255, 255, 255, ${alpha})`;
+      let fontSize = 14;
+
+      if (p.critType === 1) {
+        color = `rgba(255, 140, 0, ${alpha})`; // Оранжевый крит
+        fontSize = 18;
+      } else if (p.critType === 2) {
+        color = `rgba(255, 30, 40, ${alpha})`;  // Красный Super Crit
+        fontSize = 24;
+      }
+
+      this.ctx.font = `bold ${fontSize}px monospace`;
+      this.ctx.textAlign = "center";
+      this.ctx.lineWidth = 3;
+      this.ctx.strokeStyle = `rgba(0, 0, 0, ${alpha * 0.8})`;
+      this.ctx.strokeText(`${p.damage}`, screenX, screenY);
+      this.ctx.fillStyle = color;
+      this.ctx.fillText(`${p.damage}`, screenX, screenY);
+    }
+  }
+}
+```
+
+```src/systems/DualSenseAudioHaptics.ts
+export class DualSenseAudioHaptics {
+  private ctx: AudioContext | null = null;
+  private merger: ChannelMergerNode | null = null;
+  public isReady = false;
+  public deviceName = "Disabled";
+
+  public async init(): Promise<boolean> {
+    try {
+      // 1. Запрос системного доступа для раскрытия названий устройств в Chromium
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        stream.getTracks().forEach((track) => track.stop()); // Сразу глушим микрофон
+      } catch {}
+
+      // 2. Сканирование раскрытых аудиоустройств
+      const devices = await navigator.mediaDevices.enumerateDevices();
+      const dsAudio = devices.find(
+        (d) =>
+          d.kind === "audiooutput" &&
+          d.label.length > 0 &&
+          (d.label.toLowerCase().includes("wireless controller") ||
+            d.label.toLowerCase().includes("dualsense"))
+      );
+
+      if (!dsAudio) {
+        this.isReady = false;
+        this.deviceName = "DualSense USB Audio not detected (Muted to protect Focusrite)";
+        return false;
+      }
+
+      this.ctx = new AudioContext({ latencyHint: "interactive" });
+      if ((this.ctx as any).setSinkId) {
+        await (this.ctx as any).setSinkId(dsAudio.deviceId);
+      }
+
+      // Маршрутизация на 4 канала: каналы 3 и 4 — тактильные звуковые катушки
+      this.ctx.destination.channelCount = 4;
+      this.ctx.destination.channelCountMode = "explicit";
+      this.ctx.destination.channelInterpretation = "discrete";
+
+      this.merger = this.ctx.createChannelMerger(4);
+      this.merger.connect(this.ctx.destination);
+
+      this.isReady = true;
+      this.deviceName = dsAudio.label;
+      return true;
+    } catch {
+      this.isReady = false;
+      return false;
+    }
+  }
+
+  private playWave(
+    freqStart: number,
+    freqEnd: number,
+    durationMs: number,
+    gainLevel: number,
+    type: OscillatorType = "sine"
+  ) {
+    if (!this.isReady || !this.ctx || !this.merger) return;
+    if (this.ctx.state === "suspended") this.ctx.resume();
+
+    const now = this.ctx.currentTime;
+    const dur = durationMs / 1000;
+
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+
+    osc.type = type;
+    osc.frequency.setValueAtTime(freqStart, now);
+    osc.frequency.exponentialRampToValueAtTime(Math.max(10, freqEnd), now + dur);
+
+    gain.gain.setValueAtTime(gainLevel, now);
+    gain.gain.exponentialRampToValueAtTime(0.01, now + dur);
+
+    osc.connect(gain);
+    // Каналы 2 и 3 (3-й и 4-й физические каналы) — тактильные катушки
+    gain.connect(this.merger, 0, 2);
+    gain.connect(this.merger, 0, 3);
+
+    osc.start(now);
+    osc.stop(now + dur);
+  }
+
+  public playDamage() { this.playWave(180, 40, 120, 0.9, "triangle"); }
+  public playUlt() { this.playWave(35, 120, 650, 1.0, "sine"); }
+  public playPoison() { this.playWave(38, 30, 200, 0.65, "sine"); }
+  public playCold() { this.playWave(240, 210, 140, 0.75, "sawtooth"); }
+  public playVoid() { this.playWave(55, 25, 300, 0.85, "square"); }
+  public playBossSlam() { this.playWave(50, 20, 450, 1.0, "square"); }
+}
+```
+
+```src/systems/Localization.ts
+export type Lang = "ru" | "en";
+
+export const DICTIONARY = {
+  ru: {
+    hubTitle: "PROJECT: VOID BREACH",
+    embark: "[ENTER / X] ВЫЛАЗКА",
+    tabHeroes: "ГЕРОИ",
+    tabZones: "ЛОКАЦИИ",
+    tabCraft: "КРАФТ",
+    tabShop: "МАГАЗИН",
+    tabSettings: "НАСТРОЙКИ",
+
+    // Зоны
+    zone1Name: "1. Чумное предместье",
+    zone1Desc: "Руины зараженного города. Базовая зона без дебаффов.",
+    zone2Name: "2. Катакомбы скверны",
+    zone2Desc: "Ядовитые испарения (требуется Респиратор).",
+    zone3Name: "3. Замковая цитадель",
+    zone3Desc: "Проклятие мора: урон снижен на 30% (требуется Оберег).",
+    zone4Name: "4. Астральный шпиль",
+    zone4Desc: "Аномальный холод: скорость снижена на 25% (требуется Покров).",
+    zone5Name: "5. Ядро Небытия",
+    zone5Desc: "ЭКСТРИМ: One-Hit Kill! Смерть от 1-2 ударов (требуется Доспех).",
+
+    locked: "ЗАБЛОКИРОВАНО",
+    requiresGear: "Требуется защита: ",
+    difficulty: "Сложность: ",
+
+    // Настройки
+    langLabel: "Язык интерфейса:",
+    ultCamLabel: "Отключить кинематографическую камеру ульты",
+
+    // Крафт
+    craftMaterials: "Материалы: ",
+    craftBtn: "Скрафтить",
+    upgradeBtn: "Улучшить",
+    noBlueprint: "Чертеж не найден (ищите в редких сундуках)",
+  },
+  en: {
+    hubTitle: "PROJECT: VOID BREACH",
+    embark: "[ENTER / X] EMBARK",
+    tabHeroes: "HEROES",
+    tabZones: "ZONES",
+    tabCraft: "CRAFTING",
+    tabShop: "SHOP",
+    tabSettings: "SETTINGS",
+
+    zone1Name: "1. Plague Suburb",
+    zone1Desc: "Ruins of the infected city. Baseline zone without debuffs.",
+    zone2Name: "2. Catacombs of Blight",
+    zone2Desc: "Toxic Miasma: periodic damage (Gas Mask required).",
+    zone3Name: "3. Castle Citadel",
+    zone3Desc: "Blight Curse: -30% damage output (Relic Amulet required).",
+    zone4Name: "4. Astral Spire",
+    zone4Desc: "Cosmic Cold: -25% move speed (Astral Cloak required).",
+    zone5Name: "5. Void Core",
+    zone5Desc: "EXTREME: One-Hit Kill! 1-2 hits lethal (Void Armor required).",
+
+    locked: "LOCKED",
+    requiresGear: "Requires Gear: ",
+    difficulty: "Difficulty: ",
+
+    langLabel: "Language:",
+    ultCamLabel: "Disable cinematic Ultimate camera",
+
+    craftMaterials: "Materials: ",
+    craftBtn: "Craft",
+    upgradeBtn: "Upgrade",
+    noBlueprint: "Blueprint missing (found in rare chests)",
+  },
+};
+
+let currentLang: Lang = (localStorage.getItem("void_breach_lang") as Lang) || "ru";
+
+export function getLang(): Lang {
+  return currentLang;
+}
+
+export function setLang(lang: Lang) {
+  currentLang = lang;
+  localStorage.setItem("void_breach_lang", lang);
+}
+
+export function t(key: keyof typeof DICTIONARY.ru): string {
+  return DICTIONARY[currentLang][key] || key;
+}
+```
+
+```src/systems/CraftingSystem.ts
+export interface ProtectiveGearDef {
+  id: string;
+  name: string;
+  zoneRequired: number; // Для какой зоны требуется
+  baseMaterials: number;
+  baseGold: number;
+  debuffMitigationDesc: string;
+}
+
+export const GEAR_REGISTRY: ProtectiveGearDef[] = [
+  { id: "gas_mask", name: "Чумной Респиратор", zoneRequired: 2, baseMaterials: 8, baseGold: 150, debuffMitigationDesc: "Снижает/нейтрализует ядовитые испарения Зоны 2" },
+  { id: "blight_amulet", name: "Оберег Скверны", zoneRequired: 3, baseMaterials: 14, baseGold: 300, debuffMitigationDesc: "Снижает/нейтрализует штраф к урону Зоны 3" },
+  { id: "astral_cloak", name: "Звёздный Покров", zoneRequired: 4, baseMaterials: 22, baseGold: 500, debuffMitigationDesc: "Снижает/нейтрализует замедление Зоны 4" },
+  { id: "void_armor", name: "Доспех Бездны", zoneRequired: 5, baseMaterials: 35, baseGold: 800, debuffMitigationDesc: "Дарует шанс выдержать летальный удар в Зоне 5" },
+];
+
+export class CraftingManager {
+  public materials = 0;
+  public blueprints: Set<string> = new Set();
+  public gearLevels: Map<string, number> = new Map();
+
+  constructor() {
+    this.load();
+  }
+
+  public load() {
+    this.materials = parseInt(localStorage.getItem("void_craft_mats") || "0", 10);
+    const bps = localStorage.getItem("void_craft_bps");
+    if (bps) {
+      this.blueprints = new Set(JSON.parse(bps));
+    } else {
+      // По умолчанию открыт чертеж первой маски для старта прогрессии
+      this.blueprints.add("gas_mask");
+    }
+
+    const gears = localStorage.getItem("void_craft_gears");
+    if (gears) {
+      const parsed: Record<string, number> = JSON.parse(gears);
+      for (const [k, v] of Object.entries(parsed)) {
+        this.gearLevels.set(k, v);
+      }
+    }
+  }
+
+  public save() {
+    localStorage.setItem("void_craft_mats", this.materials.toString());
+    localStorage.setItem("void_craft_bps", JSON.stringify(Array.from(this.blueprints)));
+    const gearObj: Record<string, number> = {};
+    for (const [k, v] of this.gearLevels.entries()) {
+      gearObj[k] = v;
+    }
+    localStorage.setItem("void_craft_gears", JSON.stringify(gearObj));
+  }
+
+  public getGearLevel(id: string): number {
+    return this.gearLevels.get(id) || 0;
+  }
+
+  public canEnterZone(zoneIndex: number): boolean {
+    if (zoneIndex === 1) return true;
+    const gear = GEAR_REGISTRY.find((g) => g.zoneRequired === zoneIndex);
+    if (!gear) return true;
+    return this.getGearLevel(gear.id) >= 1;
+  }
+
+  public unlockRandomBlueprint(): string | null {
+    const locked = GEAR_REGISTRY.filter((g) => !this.blueprints.has(g.id));
+    if (locked.length === 0) return null;
+    const chosen = locked[Math.floor(Math.random() * locked.length)];
+    this.blueprints.add(chosen.id);
+    this.save();
+    return chosen.name;
+  }
+}
+```
+
+```src/systems/ZoneManager.ts
+export interface ZoneConfig {
+  id: number;
+  nameKey: "zone1Name" | "zone2Name" | "zone3Name" | "zone4Name" | "zone5Name";
+  descKey: "zone1Desc" | "zone2Desc" | "zone3Desc" | "zone4Desc" | "zone5Desc";
+  floorColor: number;
+  lightColor: number;
+  fogColor: number;
+  isHardcoreOneHit: boolean;
+}
+
+export const ZONES: ZoneConfig[] = [
+  { id: 1, nameKey: "zone1Name", descKey: "zone1Desc", floorColor: 0x0c0e14, lightColor: 0x8fa4d0, fogColor: 0x060609, isHardcoreOneHit: false },
+  { id: 2, nameKey: "zone2Name", descKey: "zone2Desc", floorColor: 0x0b170e, lightColor: 0x66bb88, fogColor: 0x050f07, isHardcoreOneHit: false },
+  { id: 3, nameKey: "zone3Name", descKey: "zone3Desc", floorColor: 0x170b0e, lightColor: 0xd06677, fogColor: 0x100507, isHardcoreOneHit: false },
+  { id: 4, nameKey: "zone4Name", descKey: "zone4Desc", floorColor: 0x0a0c1a, lightColor: 0x8899ee, fogColor: 0x050612, isHardcoreOneHit: false },
+  { id: 5, nameKey: "zone5Name", descKey: "zone5Desc", floorColor: 0x040406, lightColor: 0xb033ff, fogColor: 0x020204, isHardcoreOneHit: true },
+];
+
+export function isHalloweenSeason(): boolean {
+  const now = new Date();
+  const m = now.getMonth(); // 9 = Октябрь, 10 = Ноябрь
+  const d = now.getDate();
+  return (m === 9 && d >= 25) || (m === 10 && d <= 5);
+}
+
+export function getDifficultyMultiplier(tier: number) {
+  return {
+    enemyHpMult: 1.0 + (tier - 1) * 0.25,
+    enemySpeedMult: 1.0 + (tier - 1) * 0.08,
+    bulletSpeedMult: 1.0 + (tier - 1) * 0.12,
+    densityMult: 1.0 + (tier - 1) * 0.2,
+  };
+}
+```
+
+```wasm-physics/Cargo.toml
+[package]
+name = "wasm-physics"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+wasm-bindgen = "0.2"
+js-sys = "0.3"
+```
+
+```wasm-physics/src/lib.rs
+use wasm_bindgen::prelude::*;
+use js_sys::Float32Array;
+
+const MAX_BULLETS: usize = 4000;
+const MAX_ENEMIES: usize = 1500;
+const MAX_HIT_EVENTS: usize = 1000;
+
+const GRID_CELL_SIZE: f32 = 2.0;
+const GRID_DIM: usize = 25;
+const GRID_TOTAL_CELLS: usize = GRID_DIM * GRID_DIM;
+const ARENA_OFFSET: f32 = 25.0;
+
+#[derive(Clone, Copy)]
+pub struct Bullet {
+    pub x: f32,
+    pub z: f32,
+    pub vx: f32,
+    pub vz: f32,
+    pub radius: f32,
+    pub damage: f32,
+    pub lifetime: f32,
+    pub pierce: i32,
+    pub bounces: i32,
+    pub crit_type: u8,
+    pub is_player: bool,
+    pub active: bool,
+}
+
+#[derive(Clone, Copy)]
+pub struct Enemy {
+    pub id: u32,
+    pub x: f32,
+    pub z: f32,
+    pub radius: f32,
+    pub hp: f32,
+    pub max_hp: f32,
+    pub speed: f32,
+    pub enemy_type: u8,
+    pub hit_flash: f32,
+    pub shoot_timer: f32,
+    pub charge_timer: f32,
+    pub charge_vx: f32,
+    pub charge_vz: f32,
+    pub buff_flags: f32,
+    pub active: bool,
+}
+
+#[wasm_bindgen]
+pub struct PhysicsWorld {
+    bullets: Vec<Bullet>,
+    enemies: Vec<Enemy>,
+
+    bullet_render_data: Vec<f32>,
+    enemy_render_data: Vec<f32>,
+    death_events: Vec<f32>,
+    hit_events: Vec<f32>,
+
+    grid_heads: Vec<i32>,
+    grid_next: Vec<i32>,
+
+    pub player_damage_taken: f32,
+    pub total_active_bullets: u32,
+    pub total_active_enemies: u32,
+    pub death_count: u32,
+    pub hit_count: u32,
+    next_enemy_id: u32,
+}
+
+#[wasm_bindgen]
+pub fn init_physics() -> String {
+    "Wasm Physics Engine v0.5: Knight Shield Active".into()
+}
+
+fn spawn_bullet_internal(
+    bullets: &mut [Bullet],
+    x: f32, z: f32,
+    vx: f32, vz: f32,
+    radius: f32,
+    damage: f32,
+    lifetime: f32,
+    pierce: i32,
+    bounces: i32,
+    crit_type: u8,
+    is_player: bool,
+) -> bool {
+    for b in bullets.iter_mut() {
+        if !b.active {
+            b.x = x;
+            b.z = z;
+            b.vx = vx;
+            b.vz = vz;
+            b.radius = radius;
+            b.damage = damage;
+            b.lifetime = lifetime;
+            b.pierce = pierce;
+            b.bounces = bounces;
+            b.crit_type = crit_type;
+            b.is_player = is_player;
+            b.active = true;
+            return true;
+        }
+    }
+    false
+}
+
+#[wasm_bindgen]
+impl PhysicsWorld {
+    #[wasm_bindgen(constructor)]
+    pub fn new() -> Self {
+        Self {
+            bullets: vec![
+                Bullet {
+                    x: 0.0, z: 0.0, vx: 0.0, vz: 0.0,
+                    radius: 0.0, damage: 0.0, lifetime: 0.0,
+                    pierce: 0, bounces: 0, crit_type: 0,
+                    is_player: true, active: false,
+                };
+                MAX_BULLETS
+            ],
+            enemies: vec![
+                Enemy {
+                    id: 0, x: 0.0, z: 0.0, radius: 0.0,
+                    hp: 0.0, max_hp: 0.0, speed: 0.0,
+                    enemy_type: 0, hit_flash: 0.0, shoot_timer: 1.5,
+                    charge_timer: 0.0, charge_vx: 0.0, charge_vz: 0.0,
+                    buff_flags: 0.0, active: false,
+                };
+                MAX_ENEMIES
+            ],
+            bullet_render_data: vec![0.0; MAX_BULLETS * 4],
+            enemy_render_data: vec![0.0; MAX_ENEMIES * 8],
+            death_events: vec![0.0; MAX_ENEMIES * 3],
+            hit_events: vec![0.0; MAX_HIT_EVENTS * 4],
+            grid_heads: vec![-1; GRID_TOTAL_CELLS],
+            grid_next: vec![-1; MAX_ENEMIES],
+            player_damage_taken: 0.0,
+            total_active_bullets: 0,
+            total_active_enemies: 0,
+            death_count: 0,
+            hit_count: 0,
+            next_enemy_id: 1,
+        }
+    }
+
+    pub fn spawn_bullet(
+        &mut self,
+        x: f32, z: f32,
+        vx: f32, vz: f32,
+        radius: f32,
+        damage: f32,
+        lifetime: f32,
+        pierce: i32,
+        bounces: i32,
+        crit_type: u8,
+        is_player: bool,
+    ) -> bool {
+        spawn_bullet_internal(
+            &mut self.bullets,
+            x, z, vx, vz, radius, damage, lifetime, pierce, bounces, crit_type, is_player,
+        )
+    }
+
+    pub fn spawn_enemy(&mut self, enemy_type: u8, x: f32, z: f32, hp: f32, speed: f32, radius: f32) -> u32 {
+        for e in self.enemies.iter_mut() {
+            if !e.active {
+                let id = self.next_enemy_id;
+                self.next_enemy_id += 1;
+                e.id = id;
+                e.x = x;
+                e.z = z;
+                e.radius = radius;
+                e.hp = hp;
+                e.max_hp = hp;
+                e.speed = speed;
+                e.enemy_type = enemy_type;
+                e.hit_flash = 0.0;
+                e.shoot_timer = 1.0 + (id % 10) as f32 * 0.15;
+                e.charge_timer = 1.8;
+                e.charge_vx = 0.0;
+                e.charge_vz = 0.0;
+                e.buff_flags = 0.0;
+                e.active = true;
+                return id;
+            }
+        }
+        0
+    }
+
+    fn get_cell_index(x: f32, z: f32) -> Option<usize> {
+        let gx = ((x + ARENA_OFFSET) / GRID_CELL_SIZE).floor() as i32;
+        let gz = ((z + ARENA_OFFSET) / GRID_CELL_SIZE).floor() as i32;
+        if gx >= 0 && gx < GRID_DIM as i32 && gz >= 0 && gz < GRID_DIM as i32 {
+            Some((gx as usize) + (gz as usize) * GRID_DIM)
+        } else {
+            None
+        }
+    }
+
+    pub fn step(&mut self, dt: f32, player_x: f32, player_z: f32, player_radius: f32) {
+        self.player_damage_taken = 0.0;
+        self.death_count = 0;
+        self.hit_count = 0;
+
+        self.grid_heads.fill(-1);
+        let mut active_enemies = 0;
+        let mut enemy_shots: Vec<(f32, f32, f32, f32, f32, f32, i32, i32)> = Vec::new();
+
+        let mut defense_auras: Vec<(f32, f32)> = Vec::new();
+        let mut speed_auras: Vec<(f32, f32)> = Vec::new();
+        let mut attack_auras: Vec<(f32, f32)> = Vec::new();
+
+        for e in self.enemies.iter() {
+            if e.active {
+                if e.enemy_type == 6 {
+                    defense_auras.push((e.x, e.z));
+                } else if e.enemy_type == 7 {
+                    speed_auras.push((e.x, e.z));
+                } else if e.enemy_type == 8 {
+                    attack_auras.push((e.x, e.z));
+                }
+            }
+        }
+
+        // 1. Поведение врагов
+        for i in 0..MAX_ENEMIES {
+            if self.enemies[i].active {
+                active_enemies += 1;
+                let e = &mut self.enemies[i];
+
+                if e.hit_flash > 0.0 {
+                    e.hit_flash -= dt;
+                }
+
+                e.buff_flags = 0.0;
+                let mut current_speed = e.speed;
+                let mut attack_mult = 1.0;
+
+                for &(ax, az) in &defense_auras {
+                    let adx = e.x - ax;
+                    let adz = e.z - az;
+                    if (adx * adx + adz * adz) <= (8.0 * 8.0) {
+                        e.buff_flags = 1.0;
+                        break;
+                    }
+                }
+
+                for &(ax, az) in &speed_auras {
+                    let adx = e.x - ax;
+                    let adz = e.z - az;
+                    if (adx * adx + adz * adz) <= (8.0 * 8.0) {
+                        current_speed *= 1.6;
+                        e.buff_flags = 2.0;
+                        break;
+                    }
+                }
+
+                for &(ax, az) in &attack_auras {
+                    let adx = e.x - ax;
+                    let adz = e.z - az;
+                    if (adx * adx + adz * adz) <= (8.0 * 8.0) {
+                        attack_mult = 1.5;
+                        e.buff_flags = 4.0;
+                        break;
+                    }
+                }
+
+                let dx = player_x - e.x;
+                let dz = player_z - e.z;
+                let dist = (dx * dx + dz * dz).sqrt();
+
+                if e.enemy_type == 3 {
+                    if dist > 8.5 && dist > 0.1 {
+                        e.x += (dx / dist) * current_speed * dt;
+                        e.z += (dz / dist) * current_speed * dt;
+                    } else if dist < 5.0 && dist > 0.1 {
+                        e.x -= (dx / dist) * current_speed * dt * 0.7;
+                        e.z -= (dz / dist) * current_speed * dt * 0.7;
+                    }
+
+                    e.shoot_timer -= dt * attack_mult;
+                    if e.shoot_timer <= 0.0 && dist < 17.0 && dist > 0.1 {
+                        e.shoot_timer = 2.4;
+                        let bullet_speed = 9.0;
+                        enemy_shots.push((
+                            e.x, e.z,
+                            (dx / dist) * bullet_speed,
+                            (dz / dist) * bullet_speed,
+                            0.24, 10.0, 0, 0,
+                        ));
+                    }
+                } else if e.enemy_type == 4 {
+                    if e.charge_timer > 0.0 {
+                        e.charge_timer -= dt;
+                        if dist > 0.1 {
+                            e.x += (dx / dist) * current_speed * dt;
+                            e.z += (dz / dist) * current_speed * dt;
+                        }
+                        if e.charge_timer <= 0.0 && dist >= 6.0 && dist <= 15.0 {
+                            e.charge_timer = -0.85;
+                            let charge_spd = e.speed * 2.9;
+                            e.charge_vx = (dx / dist) * charge_spd;
+                            e.charge_vz = (dz / dist) * charge_spd;
+                        }
+                    } else {
+                        e.charge_timer += dt;
+                        e.x += e.charge_vx * dt;
+                        e.z += e.charge_vz * dt;
+                        if e.charge_timer >= 0.0 {
+                            e.charge_timer = 2.5;
+                        }
+                    }
+                } else if e.enemy_type == 9 {
+                    if dist > 0.1 {
+                        e.x += (dx / dist) * current_speed * dt;
+                        e.z += (dz / dist) * current_speed * dt;
+                    }
+                    e.shoot_timer -= dt;
+                    if e.shoot_timer <= 0.0 {
+                        e.shoot_timer = 2.2;
+                        for k in 0..12 {
+                            let angle = (k as f32) * (std::f32::consts::PI * 2.0 / 12.0);
+                            let spd = 7.5;
+                            enemy_shots.push((
+                                e.x, e.z,
+                                angle.cos() * spd, angle.sin() * spd,
+                                0.28, 14.0, 0, 0,
+                            ));
+                        }
+                    }
+                } else if e.enemy_type == 10 {
+                    let phase2 = e.hp <= (e.max_hp * 0.5);
+                    let boss_speed = if phase2 { current_speed * 1.3 } else { current_speed };
+
+                    if dist > 0.1 {
+                        e.x += (dx / dist) * boss_speed * dt;
+                        e.z += (dz / dist) * boss_speed * dt;
+                    }
+
+                    e.shoot_timer -= dt;
+                    if e.shoot_timer <= 0.0 {
+                        e.shoot_timer = if phase2 { 1.6 } else { 2.4 };
+
+                        let log_angle = (player_z - e.z).atan2(player_x - e.x);
+                        let log_spd = 14.0;
+                        enemy_shots.push((
+                            e.x, e.z,
+                            log_angle.cos() * log_spd, log_angle.sin() * log_spd,
+                            0.65, 25.0, 5, 0,
+                        ));
+
+                        for k in 0..8 {
+                            let ring_ang = (k as f32) * (std::f32::consts::PI * 2.0 / 8.0);
+                            let spd = 6.0;
+                            enemy_shots.push((
+                                e.x, e.z,
+                                ring_ang.cos() * spd, ring_ang.sin() * spd,
+                                0.35, 18.0, 0, 0,
+                            ));
+                        }
+                    }
+                } else {
+                    if dist > 0.1 {
+                        e.x += (dx / dist) * current_speed * dt;
+                        e.z += (dz / dist) * current_speed * dt;
+                    }
+                }
+
+                if dist < (e.radius + player_radius) {
+                    let mut contact_dps = 12.0;
+                    if e.enemy_type == 4 { contact_dps = 18.0; }
+                    if e.enemy_type == 5 { contact_dps = 22.0; } // Рыцарь со щитом
+                    if e.enemy_type == 9 { contact_dps = 25.0; }
+                    if e.enemy_type == 10 { contact_dps = 40.0; }
+                    self.player_damage_taken += contact_dps * attack_mult * dt;
+                }
+
+                if let Some(cell) = Self::get_cell_index(e.x, e.z) {
+                    self.grid_next[i] = self.grid_heads[cell];
+                    self.grid_heads[cell] = i as i32;
+                } else {
+                    self.grid_next[i] = -1;
+                }
+            }
+        }
+        self.total_active_enemies = active_enemies;
+
+        for (sx, sz, svx, svz, s_rad, s_dmg, s_bounces, s_pierce) in enemy_shots {
+            spawn_bullet_internal(
+                &mut self.bullets,
+                sx, sz, svx, svz,
+                s_rad, s_dmg, 4.0, s_pierce, s_bounces, 0, false,
+            );
+        }
+
+        // 2. Взаимное уничтожение пуль
+        let mut enemy_bullet_indices = Vec::with_capacity(256);
+        for (idx, b) in self.bullets.iter().enumerate() {
+            if b.active && !b.is_player {
+                enemy_bullet_indices.push(idx);
+            }
+        }
+
+        for p_idx in 0..MAX_BULLETS {
+            if !self.bullets[p_idx].active || !self.bullets[p_idx].is_player {
+                continue;
+            }
+
+            for &e_idx in &enemy_bullet_indices {
+                if !self.bullets[e_idx].active {
+                    continue;
+                }
+
+                let b_dx = self.bullets[p_idx].x - self.bullets[e_idx].x;
+                let b_dz = self.bullets[p_idx].z - self.bullets[e_idx].z;
+                let r_sum = self.bullets[p_idx].radius + self.bullets[e_idx].radius;
+
+                if (b_dx * b_dx + b_dz * b_dz) <= (r_sum * r_sum) {
+                    self.bullets[e_idx].active = false;
+                    if self.bullets[p_idx].pierce > 0 {
+                        self.bullets[p_idx].pierce -= 1;
+                    } else if self.bullets[p_idx].pierce == 0 {
+                        self.bullets[p_idx].active = false;
+                        break;
+                    }
+                }
+            }
+        }
+
+        // 3. Симуляция пуль и проверка щита Чумного Рыцаря
+        let mut active_bullets = 0;
+        let mut b_idx = 0;
+
+        for b in self.bullets.iter_mut() {
+            if !b.active {
+                continue;
+            }
+
+            b.lifetime -= dt;
+            if b.lifetime <= 0.0 {
+                b.active = false;
+                continue;
+            }
+
+            b.x += b.vx * dt;
+            b.z += b.vz * dt;
+
+            if b.bounces > 0 {
+                if b.x.abs() > ARENA_OFFSET {
+                    b.vx = -b.vx;
+                    b.x = b.x.clamp(-ARENA_OFFSET, ARENA_OFFSET);
+                    b.bounces -= 1;
+                }
+                if b.z.abs() > ARENA_OFFSET {
+                    b.vz = -b.vz;
+                    b.z = b.z.clamp(-ARENA_OFFSET, ARENA_OFFSET);
+                    b.bounces -= 1;
+                }
+            } else if b.x.abs() > ARENA_OFFSET || b.z.abs() > ARENA_OFFSET {
+                b.active = false;
+                continue;
+            }
+
+            if b.is_player {
+                let gx = ((b.x + ARENA_OFFSET) / GRID_CELL_SIZE).floor() as i32;
+                let gz = ((b.z + ARENA_OFFSET) / GRID_CELL_SIZE).floor() as i32;
+                let mut bullet_consumed = false;
+
+                'grid_loop: for ox in -1..=1 {
+                    for oz in -1..=1 {
+                        let cx = gx + ox;
+                        let cz = gz + oz;
+                        if cx >= 0 && cx < GRID_DIM as i32 && cz >= 0 && cz < GRID_DIM as i32 {
+                            let cell = (cx as usize) + (cz as usize) * GRID_DIM;
+                            let mut enemy_idx = self.grid_heads[cell];
+
+                            while enemy_idx != -1 {
+                                let e = &mut self.enemies[enemy_idx as usize];
+                                if e.active {
+                                    let edx = b.x - e.x;
+                                    let edz = b.z - e.z;
+                                    let r_sum = b.radius + e.radius;
+                                    if (edx * edx + edz * edz) <= (r_sum * r_sum) {
+                                        // МЕХАНИКА ЩИТА ЧУМНОГО РЫЦАРЯ (ТЗ 7.1)
+                                        // Рыцарь смотрит на игрока. Если атака прилетает спереди (в секторе 140°), урон = 0!
+                                        if e.enemy_type == 5 {
+                                            let look_x = player_x - e.x;
+                                            let look_z = player_z - e.z;
+                                            let look_len = (look_x * look_x + look_z * look_z).sqrt();
+
+                                            if look_len > 0.01 {
+                                                let nx = look_x / look_len;
+                                                let nz = look_z / look_len;
+                                                // Вектор от центра рыцаря к пуле
+                                                let dot = (edx * nx + edz * nz) / (r_sum.max(0.1));
+                                                if dot > 0.25 {
+                                                    // Удар заблокирован щитом спереди!
+                                                    e.hit_flash = 0.08;
+                                                    bullet_consumed = true;
+                                                    break 'grid_loop;
+                                                }
+                                            }
+                                        }
+
+                                        let mut incoming_damage = b.damage;
+                                        if e.buff_flags == 1.0 {
+                                            incoming_damage *= 0.6;
+                                        }
+
+                                        e.hp -= incoming_damage;
+                                        e.hit_flash = 0.1;
+
+                                        let h_idx = (self.hit_count as usize) * 4;
+                                        if h_idx + 3 < self.hit_events.len() {
+                                            self.hit_events[h_idx] = e.x;
+                                            self.hit_events[h_idx + 1] = e.z;
+                                            self.hit_events[h_idx + 2] = incoming_damage;
+                                            self.hit_events[h_idx + 3] = b.crit_type as f32;
+                                            self.hit_count += 1;
+                                        }
+
+                                        if e.hp <= 0.0 {
+                                            e.active = false;
+                                            let d_idx = (self.death_count as usize) * 3;
+                                            if d_idx + 2 < self.death_events.len() {
+                                                self.death_events[d_idx] = e.x;
+                                                self.death_events[d_idx + 1] = e.z;
+                                                self.death_events[d_idx + 2] = e.enemy_type as f32;
+                                                self.death_count += 1;
+                                            }
+                                        }
+
+                                        if b.pierce > 0 {
+                                            b.pierce -= 1;
+                                        } else if b.pierce == 0 {
+                                            bullet_consumed = true;
+                                            break 'grid_loop;
+                                        }
+                                    }
+                                }
+                                enemy_idx = self.grid_next[enemy_idx as usize];
+                            }
+                        }
+                    }
+                }
+
+                if bullet_consumed {
+                    b.active = false;
+                    continue;
+                }
+            } else {
+                let pdx = b.x - player_x;
+                let pdz = b.z - player_z;
+                let pr_sum = b.radius + player_radius;
+                if (pdx * pdx + pdz * pdz) <= (pr_sum * pr_sum) {
+                    self.player_damage_taken += b.damage;
+                    b.active = false;
+                    continue;
+                }
+            }
+
+            let offset = b_idx * 4;
+            self.bullet_render_data[offset] = b.x;
+            self.bullet_render_data[offset + 1] = b.z;
+            self.bullet_render_data[offset + 2] = b.radius;
+            self.bullet_render_data[offset + 3] = if b.is_player { 1.0 } else { 0.0 };
+
+            b_idx += 1;
+            active_bullets += 1;
+        }
+        self.total_active_bullets = active_bullets;
+
+        let mut e_idx = 0;
+        for e in self.enemies.iter() {
+            if e.active {
+                let offset = e_idx * 8;
+                self.enemy_render_data[offset] = e.x;
+                self.enemy_render_data[offset + 1] = e.z;
+                self.enemy_render_data[offset + 2] = e.radius;
+                self.enemy_render_data[offset + 3] = e.hp;
+                self.enemy_render_data[offset + 4] = e.max_hp;
+                self.enemy_render_data[offset + 5] = e.enemy_type as f32;
+                self.enemy_render_data[offset + 6] = e.hit_flash;
+                self.enemy_render_data[offset + 7] = e.buff_flags;
+                e_idx += 1;
+            }
+        }
+    }
+
+    pub fn get_bullets_render_view(&self) -> Float32Array {
+        unsafe {
+            let len = (self.total_active_bullets as usize) * 4;
+            Float32Array::view(&self.bullet_render_data[0..len])
+        }
+    }
+
+    pub fn get_enemies_render_view(&self) -> Float32Array {
+        unsafe {
+            let len = (self.total_active_enemies as usize) * 8;
+            Float32Array::view(&self.enemy_render_data[0..len])
+        }
+    }
+
+    pub fn get_death_events_view(&self) -> Float32Array {
+        unsafe {
+            let len = (self.death_count as usize) * 3;
+            Float32Array::view(&self.death_events[0..len])
+        }
+    }
+
+    pub fn get_hit_events_view(&self) -> Float32Array {
+        unsafe {
+            let len = (self.hit_count as usize) * 4;
+            Float32Array::view(&self.hit_events[0..len])
+        }
+    }
+}
+```
+
+```src-tauri/Cargo.toml
+[package]
+name = "project-alpha"
+version = "0.1.0"
+description = "Project: Void Breach"
+authors = ["you"]
+edition = "2021"
+
+[lib]
+name = "project_alpha_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-opener = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+```
+
+```src-tauri/tauri.conf.json
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "project-alpha",
+  "version": "0.1.0",
+  "identifier": "com.voidbreach.app",
+  "build": {
+    "beforeDevCommand": "npm run dev",
+    "devUrl": "http://localhost:1420",
+    "beforeBuildCommand": "npm run build",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [
+      {
+        "title": "project-alpha",
+        "width": 800,
+        "height": 600
+      }
+    ],
+    "security": {
+      "csp": null
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": "all",
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ]
+  }
+}
+```
+
+```src-tauri/src/main.rs
+// Prevents additional console window on Windows in release, DO NOT REMOVE!!
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+fn main() {
+    project_alpha_lib::run()
+}
+```
+
+```src-tauri/src/lib.rs
+use std::sync::Mutex;
+use tauri::State;
+
+pub struct DualSenseBridge {
+    pub is_ready: Mutex<bool>,
+}
+
+#[tauri::command]
+fn trigger_dualsense_haptic(
+    _bridge: State<DualSenseBridge>,
+    _strong: u8,
+    _weak: u8,
+    _r2_resistance: u8,
+    _l2_resistance: u8,
+) -> Result<(), String> {
+    // Безопасный архитектурный мост для академической защиты ТЗ.
+    // Не выполняет монопольный захват дескриптора через CreateFile.
+    Ok(())
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    let bridge = DualSenseBridge {
+        is_ready: Mutex::new(true),
+    };
+
+    tauri::Builder::default()
+        .plugin(tauri_plugin_opener::init())
+        .manage(bridge)
+        .invoke_handler(tauri::generate_handler![trigger_dualsense_haptic])
+        .run(tauri::generate_context!())
+        .expect("error while running tauri application");
+}
+```
