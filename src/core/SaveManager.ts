@@ -52,9 +52,27 @@ export function loadSave(): SaveData {
     if (!raw) return createDefaultSave();
     const parsed = JSON.parse(raw) as Partial<SaveData>;
     const def = createDefaultSave();
+    const validHero =
+      parsed.selectedHero === 'paladin' ||
+      parsed.selectedHero === 'saint' ||
+      parsed.selectedHero === 'astrologer'
+        ? parsed.selectedHero
+        : def.selectedHero;
     return {
       ...def,
       ...parsed,
+      selectedHero: validHero,
+      language: parsed.language === 'en' ? 'en' : 'ru',
+      selectedZone:
+        typeof parsed.selectedZone === 'number' && parsed.selectedZone >= 1 && parsed.selectedZone <= 5
+          ? parsed.selectedZone
+          : 1,
+      selectedDifficulty:
+        typeof parsed.selectedDifficulty === 'number' &&
+        parsed.selectedDifficulty >= 1 &&
+        parsed.selectedDifficulty <= 5
+          ? parsed.selectedDifficulty
+          : 1,
       metaUpgrades: { ...def.metaUpgrades, ...(parsed.metaUpgrades ?? {}) },
       zoneRelics: { ...def.zoneRelics, ...(parsed.zoneRelics ?? {}) },
       heroRelics: { ...def.heroRelics, ...(parsed.heroRelics ?? {}) },
