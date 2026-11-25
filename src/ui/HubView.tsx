@@ -1,9 +1,31 @@
-import React, { useState } from 'react';
-import { ChevronDown, ChevronUp, Gamepad2, Shield, Sparkles, Swords, Wrench, Sliders, Play } from 'lucide-react';
-import type { HeroId, Language, SaveData } from '../core/types';
-import { HERO_DEFINITIONS } from '../core/Stats';
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  ArrowLeft,
+  ChevronLeft,
+  ChevronRight,
+  Compass,
+  FolderDown,
+  Gamepad2,
+  Lock,
+  Play,
+  Shield,
+  Sliders,
+  Sparkles,
+  Store,
+  Swords,
+  Trash2,
+  UserCheck,
+  Volume2,
+  VolumeX,
+} from 'lucide-react';
+import type { HeroId, Language, SaveData, SaveSlotMeta } from '../core/types';
+import { deleteSaveSlot, hasExistingSave, listSaveSlots, loadFromSlot } from '../core/SaveManager';
+import type { HubScreenMode } from '../game/GameEngine';
+import type { ShowcaseWeaponKey } from '../models/WeaponShowcaseModels';
+import { computePlayerStats } from '../core/Stats';
 import { t } from '../i18n/translations';
 import { DIFFICULTIES, ZONES } from '../systems/ZoneManager';
+import { SECONDARY_WEAPONS } from '../systems/UpgradeSystem';
 import { tauriBridge } from '../systems/TauriBridge';
 import {
   GEAR_RECIPES,
@@ -13,23 +35,203 @@ import {
   getZoneRelicMaterial,
 } from '../systems/CraftingSystem';
 
-type HubTab = 'heroes' | 'zones' | 'craft' | 'shop' | 'settings';
+import merchantDukeImg from '../assets/images/shop_merchant_duke_1795534404616.jpg';
+import zoneImg1 from '../assets/images/zone_plague_outskirts_1795534397808.jpg';
+import zoneImg2 from '../assets/images/zone_shattered_abbey_1795534398075.jpg';
+import zoneImg3 from '../assets/images/zone_ash_catacombs_1795534398066.jpg';
+import zoneImg4 from '../assets/images/zone_blighted_bastion_1795534399013.jpg';
+import zoneImg5 from '../assets/images/zone_void_core_1795534399433.jpg';
+
+const ZONE_PREVIEWS: Record<number, string> = {
+  1: zoneImg1,
+  2: zoneImg2,
+  3: zoneImg3,
+  4: zoneImg4,
+  5: zoneImg5,
+};
+
+type HubScreen =
+  | 'main_menu'
+  | 'prep_hub'
+  | 'character_inspect'
+  | 'weapon_viewer'
+  | 'party_setup'
+  | 'zone_select'
+  | 'load_menu'
+  | 'shop'
+  | 'settings';
+
+type CharInspectTab = 'attributes' | 'weapon' | 'constellation' | 'lore';
 
 interface HubViewProps {
   save: SaveData;
   onUpdateSave: (updater: (prev: SaveData) => SaveData) => void;
+  onNewGame: () => void;
   onStartRun: () => void;
+  onScreenModeChange: (mode: HubScreenMode) => void;
+  onSetConstellationMode: (active: boolean) => void;
+  onSetInspectWeapon: (key: ShowcaseWeaponKey) => void;
+  onRotatePreview: (deltaRad: number) => void;
+  onZoomPreview: (delta: number) => void;
+  onUiClick: () => void;
+  onUiHover: () => void;
+  onForgeSound: () => void;
 }
 
-export const HubView: React.FC<HubViewProps> = ({ save, onUpdateSave, onStartRun }) => {
-  const [tab, setTab] = useState<HubTab>('heroes');
-  const [collapsed, setCollapsed] = useState(false);
-  const [hapticStatus, setHapticStatus] = useState<string | null>(null);
-  const lang: Language = save.language;
+const HeroCrestSvg: React.FC<{ heroId: HeroId; className?: string }> = ({ heroId, className = 'h-6 w-6' }) => {
+  if (heroId === 'paladin') {
+    return (
+      <svg viewBox="0 0 32 32" className={className} fill="none" stroke="currentColor" strokeWidth="1.8">
+        <path d="M16 3L26 7V15C26 22 21.5 26.8 16 29C10.5 26.8 6 22 6 15V7L16 3Z" />
+        <path d="M16 8V23M12 13H20" strokeLinecap="round" />
+      </svg>
+    );
+  }
+  if (heroId === 'saint') {
+    return (
+      <svg viewBox="0 0 32 32" className={className} fill="none" stroke="currentColor" strokeWidth="1.8">
+        <circle cx="16" cy="11" r="6" />
+        <path d="M16 3V29M9 17H23" strokeLinecap="round" />
+        <path d="M11 7L16 3L21 7" strokeLinecap="round" strokeLinejoin="round" />
+      </svg>
+    );
+  }
+  return (
+    <svg viewBox="0 0 32 32" className={className} fill="none" stroke="currentColor" strokeWidth="1.8">
+      <circle cx="16" cy="16" r="10" strokeDasharray="3 2" />
+      <path d="M16 4L18.6 13.4L28 16L18.6 18.6L16 28L13.4 18.6L4 16L13.4 13.4L16 4Z" />
+    </svg>
+  );
+};
 
+const HERO_THEME: Record<HeroId, { accent: string; border: string; glowBg: string; starHex: string }> = {
+  paladin: {
+    accent: 'text-[#8fd3e0]',
+    border: 'border-[#6eb4c2]/55',
+    glowBg: 'bg-[#6eb4c2]/12',
+    starHex: '#7ad4e6',
+  },
+  saint: {
+    accent: 'text-[#ebca7a]',
+    border: 'border-[#c89d54]/60',
+    glowBg: 'bg-[#c89d54]/12',
+    starHex: '#f0cc75',
+  },
+  astrologer: {
+    accent: 'text-[#a8b6f0]',
+    border: 'border-[#7c8ee0]/55',
+    glowBg: 'bg-[#7c8ee0]/12',
+    starHex: '#95a7f5',
+  },
+};
+
+const WEAPON_CATALOG: Array<{
+  key: ShowcaseWeaponKey;
+  kind: 'primary' | 'secondary';
+  titleKey: string;
+  descKey: string;
+  pairKey?: string;
+}> = [
+  { key: 'hero_paladin', kind: 'primary', titleKey: 'hero_paladin_weapon', descKey: 'hero_paladin_weapon_desc' },
+  { key: 'hero_saint', kind: 'primary', titleKey: 'hero_saint_weapon', descKey: 'hero_saint_weapon_desc' },
+  { key: 'hero_astrologer', kind: 'primary', titleKey: 'hero_astrologer_weapon', descKey: 'hero_astrologer_weapon_desc' },
+  ...SECONDARY_WEAPONS.map((w) => ({
+    key: w.id as ShowcaseWeaponKey,
+    kind: 'secondary' as const,
+    titleKey: `wpn_${w.id}`,
+    descKey: `wpn_${w.id}_desc`,
+    pairKey: `pas_${w.pairedPassive}`,
+  })),
+];
+
+export const HubView: React.FC<HubViewProps> = ({
+  save,
+  onUpdateSave,
+  onNewGame,
+  onStartRun,
+  onScreenModeChange,
+  onSetConstellationMode,
+  onSetInspectWeapon,
+  onRotatePreview,
+  onZoomPreview,
+  onUiClick,
+  onUiHover,
+  onForgeSound,
+}) => {
+  const [screen, setScreen] = useState<HubScreen>('main_menu');
+  const [charTab, setCharTab] = useState<CharInspectTab>('attributes');
+  const [selectedWeapon, setSelectedWeapon] = useState<ShowcaseWeaponKey>('hero_paladin');
+  const [shopTab, setShopTab] = useState<'gear' | 'talents'>('gear');
+  const [expeditionFlow, setExpeditionFlow] = useState(false);
+  const [slots, setSlots] = useState<SaveSlotMeta[]>(() => listSaveSlots());
+  const [slotNotice, setSlotNotice] = useState<string | null>(null);
+  const [exitNotice, setExitNotice] = useState<string | null>(null);
+  const [hapticStatus, setHapticStatus] = useState<string | null>(null);
+  const [selectedConstellationNode, setSelectedConstellationNode] = useState(0);
+  const [merchantImgErr, setMerchantImgErr] = useState(false);
+  const [zoneImgErr, setZoneImgErr] = useState(false);
+
+  const dragRef = useRef<{ active: boolean; lastX: number }>({ active: false, lastX: 0 });
+
+  const lang: Language = save.language;
   const heroIds: HeroId[] = ['paladin', 'saint', 'astrologer'];
-  const selectedHeroDef = HERO_DEFINITIONS[save.selectedHero];
+  const computedHeroStats = computePlayerStats(save.selectedHero, save, {});
   const heroRelicLvl = save.heroRelics[save.selectedHero] ?? 0;
+  const activeTheme = HERO_THEME[save.selectedHero];
+  const saveExists = hasExistingSave();
+
+  useEffect(() => {
+    if (screen === 'character_inspect') {
+      onScreenModeChange('character_inspect');
+      onSetConstellationMode(charTab === 'constellation');
+    } else if (screen === 'weapon_viewer') {
+      onSetConstellationMode(false);
+      onScreenModeChange('weapon_viewer');
+    } else if (screen === 'party_setup') {
+      onSetConstellationMode(false);
+      onScreenModeChange('party_setup');
+    } else {
+      onSetConstellationMode(false);
+      onScreenModeChange('none');
+    }
+  }, [screen, charTab, onScreenModeChange, onSetConstellationMode]);
+
+  // Arrow keys for Party Setup switching
+  useEffect(() => {
+    if (screen !== 'party_setup') return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'ArrowLeft') {
+        const idx = heroIds.indexOf(save.selectedHero);
+        const next = heroIds[(idx - 1 + heroIds.length) % heroIds.length];
+        onUpdateSave((p) => ({ ...p, selectedHero: next }));
+      } else if (e.key === 'ArrowRight') {
+        const idx = heroIds.indexOf(save.selectedHero);
+        const next = heroIds[(idx + 1) % heroIds.length];
+        onUpdateSave((p) => ({ ...p, selectedHero: next }));
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [screen, save.selectedHero, onUpdateSave]);
+
+  const navigate = (next: HubScreen) => {
+    onUiClick();
+    setExitNotice(null);
+    if (next === 'load_menu') {
+      setSlots(listSaveSlots());
+      setSlotNotice(null);
+    }
+    if (next === 'weapon_viewer') {
+      onSetInspectWeapon(selectedWeapon);
+    }
+    setScreen(next);
+  };
+
+  const stepPartyHero = (dir: -1 | 1) => {
+    const idx = heroIds.indexOf(save.selectedHero);
+    const next = heroIds[(idx + dir + heroIds.length) % heroIds.length];
+    onUpdateSave((p) => ({ ...p, selectedHero: next }));
+  };
 
   const metaKeys: Array<{ key: keyof SaveData['metaUpgrades']; labelRu: string; labelEn: string; bonus: string }> = [
     { key: 'hp', labelRu: 'Здоровье', labelEn: 'Max HP', bonus: '+20 HP' },
@@ -45,6 +247,7 @@ export const HubView: React.FC<HubViewProps> = ({ save, onUpdateSave, onStartRun
     if (lvl >= 5) return;
     const cost = getDoublingCost(50, lvl);
     if (save.gold < cost) return;
+    onForgeSound();
     onUpdateSave((prev) => ({
       ...prev,
       gold: prev.gold - cost,
@@ -58,6 +261,7 @@ export const HubView: React.FC<HubViewProps> = ({ save, onUpdateSave, onStartRun
     const goldCost = getDoublingCost(80, lvl);
     const matKey = getZoneRelicMaterial(zoneId);
     const matCost = lvl + 1;
+    onForgeSound();
     onUpdateSave((prev) => ({
       ...prev,
       gold: prev.gold - goldCost,
@@ -70,6 +274,7 @@ export const HubView: React.FC<HubViewProps> = ({ save, onUpdateSave, onStartRun
     if (!canUpgradeHeroRelic(save, heroId)) return;
     const lvl = save.heroRelics[heroId] ?? 0;
     const cost = getDoublingCost(100, lvl);
+    onForgeSound();
     onUpdateSave((prev) => ({
       ...prev,
       gold: prev.gold - cost,
@@ -80,6 +285,7 @@ export const HubView: React.FC<HubViewProps> = ({ save, onUpdateSave, onStartRun
   const handleCraftOrEquip = (recipeId: string) => {
     const owned = save.craftedGear.includes(recipeId);
     if (owned) {
+      onUiClick();
       const equipped = save.equippedGear.includes(recipeId);
       onUpdateSave((prev) => ({
         ...prev,
@@ -96,6 +302,7 @@ export const HubView: React.FC<HubViewProps> = ({ save, onUpdateSave, onStartRun
       if ((save.materials[mKey as keyof SaveData['materials']] ?? 0) < (req ?? 0)) return;
     }
 
+    onForgeSound();
     onUpdateSave((prev) => {
       const nextMats = { ...prev.materials };
       for (const [mKey, req] of Object.entries(recipe.materials)) {
@@ -111,244 +318,1061 @@ export const HubView: React.FC<HubViewProps> = ({ save, onUpdateSave, onStartRun
     });
   };
 
-  return (
-    <div className="pointer-events-none fixed inset-0 z-10 flex flex-col justify-between p-4 md:p-6">
-      {/* Top 3-Zone Bar: Title | Nav Links | Primary Action */}
-      <header className="pointer-events-auto mx-auto flex w-full max-w-[1280px] items-center justify-between gap-6 rounded-xl border border-white/10 bg-[#0d0e14]/90 px-5 py-3">
-        <div className="flex items-center gap-4 shrink-0">
-          <span className="font-display text-lg md:text-xl font-bold tracking-wide text-[#f0e6d2] whitespace-nowrap">
-            {t(lang, 'gameTitle')}
-          </span>
-          <span className="hidden lg:inline text-xs text-[#9c9488] whitespace-nowrap">
-            {t(lang, `zone_${save.selectedZone}`)} · {t(lang, `diff_${save.selectedDifficulty}`)}
-          </span>
-        </div>
+  // ==========================================================================
+  // 1. MAIN MENU (Pure Minimalism — Zero 3D Scenes, Zero Characters)
+  // ==========================================================================
+  if (screen === 'main_menu') {
+    return (
+      <div className="fixed inset-0 z-10 flex flex-col items-center justify-center bg-[#08090d] px-6 text-[#ebe3d3]">
+        <div
+          className="pointer-events-none absolute inset-0"
+          style={{
+            background:
+              'radial-gradient(circle at 50% 35%, rgba(184, 140, 70, 0.08) 0%, rgba(12, 14, 22, 0.92) 58%, #07080c 100%)',
+          }}
+        />
 
-        <nav className="flex items-center gap-1 md:gap-4 overflow-x-auto">
-          {(
-            [
-              { id: 'heroes', label: t(lang, 'tabHeroes'), icon: Swords },
-              { id: 'zones', label: t(lang, 'tabZones'), icon: Shield },
-              { id: 'craft', label: t(lang, 'tabCraft'), icon: Wrench },
-              { id: 'shop', label: t(lang, 'tabShop'), icon: Sparkles },
-              { id: 'settings', label: t(lang, 'tabSettings'), icon: Sliders },
-            ] as const
-          ).map(({ id, label, icon: Icon }) => (
-            <button
-              key={id}
-              onClick={() => {
-                setTab(id);
-                setCollapsed(false);
-              }}
-              className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs md:text-sm font-medium whitespace-nowrap shrink-0 transition-colors ${
-                tab === id
-                  ? 'bg-[#c9953b]/20 text-[#f3c978] border border-[#c9953b]/40'
-                  : 'text-[#a8a196] hover:text-[#f0e6d2]'
-              }`}
-            >
-              <Icon className="h-3.5 w-3.5" />
-              <span>{label}</span>
-            </button>
-          ))}
-        </nav>
-
-        <div className="flex items-center gap-4 shrink-0">
-          <div className="text-right text-xs md:text-sm whitespace-nowrap">
-            <span className="text-[#9c9488]">{t(lang, 'gold')}: </span>
-            <span className="font-mono-num font-semibold text-[#f3c978]">{save.gold}</span>
+        <div className="relative z-10 w-full max-w-[380px] text-center">
+          <div className="text-[11px] uppercase tracking-[0.3em] text-[#b88f4c] font-semibold">
+            {t(lang, 'menuTagline')}
           </div>
-          <button
-            onClick={onStartRun}
-            className="flex items-center gap-2 rounded-lg bg-[#c9953b] px-4 py-2 text-xs md:text-sm font-semibold text-[#0b0b0f] hover:bg-[#dba74b] transition-colors whitespace-nowrap shrink-0"
-          >
-            <Play className="h-4 w-4 fill-current" />
-            <span>{t(lang, 'startRun')}</span>
-          </button>
-        </div>
-      </header>
+          <h1 className="mt-3 font-display text-4xl md:text-5xl font-bold tracking-wider text-[#f3ead8] text-balance">
+            {t(lang, 'gameTitle')}
+          </h1>
+          <div className="mx-auto mt-5 h-px w-32 bg-gradient-to-r from-transparent via-[#b88f4c] to-transparent" />
 
-      {/* Center 3D Viewport stays completely open and unobstructed! */}
+          <nav className="mt-9 flex flex-col gap-2.5">
+            <button
+              onMouseEnter={onUiHover}
+              onClick={() => navigate('prep_hub')}
+              disabled={!saveExists}
+              className="rounded-lg border border-[#c89d54]/70 bg-[#b88c46] px-6 py-3 text-sm font-bold tracking-wide text-[#0b0b0f] hover:bg-[#cfa35c] disabled:opacity-40 transition-colors"
+            >
+              {t(lang, 'menuContinue')}
+            </button>
 
-      {/* Bottom Collapsible Control Dock */}
-      <div className="pointer-events-auto mx-auto flex w-full max-w-[1060px] flex-col items-center">
-        <div className="pointer-events-none mb-1.5 text-[11px] text-[#c7bfb2]/75">
-          {t(lang, 'hubHeroClickHint')}
+            <button
+              onMouseEnter={onUiHover}
+              onClick={() => {
+                onUiClick();
+                onNewGame();
+                setScreen('prep_hub');
+              }}
+              className="rounded-lg border border-white/14 bg-[#10121a] px-6 py-2.5 text-sm font-medium text-[#e4dccb] hover:border-[#b88f4c]/60 hover:bg-[#171a25] transition-colors"
+            >
+              {t(lang, 'menuNewGame')}
+            </button>
+
+            <button
+              onMouseEnter={onUiHover}
+              onClick={() => navigate('load_menu')}
+              className="rounded-lg border border-white/14 bg-[#10121a] px-6 py-2.5 text-sm font-medium text-[#e4dccb] hover:border-[#b88f4c]/60 hover:bg-[#171a25] transition-colors"
+            >
+              {t(lang, 'menuLoad')}
+            </button>
+
+            <button
+              onMouseEnter={onUiHover}
+              onClick={() => navigate('shop')}
+              className="rounded-lg border border-white/14 bg-[#10121a] px-6 py-2.5 text-sm font-medium text-[#e4dccb] hover:border-[#b88f4c]/60 hover:bg-[#171a25] transition-colors"
+            >
+              {t(lang, 'menuShop')}
+            </button>
+
+            <button
+              onMouseEnter={onUiHover}
+              onClick={() => navigate('settings')}
+              className="rounded-lg border border-white/14 bg-[#10121a] px-6 py-2.5 text-sm font-medium text-[#e4dccb] hover:border-[#b88f4c]/60 hover:bg-[#171a25] transition-colors"
+            >
+              {t(lang, 'menuSettings')}
+            </button>
+
+            <div className="my-1 h-px w-full bg-white/10" />
+
+            <button
+              onMouseEnter={onUiHover}
+              onClick={() => {
+                onUiClick();
+                const closed = tauriBridge.exitApp();
+                if (!closed) {
+                  setExitNotice(t(lang, 'menuExitNotice'));
+                }
+              }}
+              className="rounded-lg border border-white/10 bg-transparent px-6 py-2.5 text-sm font-medium text-[#9e9689] hover:border-[#9e2a36]/60 hover:text-[#e3868f] transition-colors"
+            >
+              {t(lang, 'menuExit')}
+            </button>
+          </nav>
+
+          {exitNotice && (
+            <p className="mt-4 text-xs text-[#9c9488] leading-relaxed">{exitNotice}</p>
+          )}
         </div>
-        <button
-          onClick={() => setCollapsed((v) => !v)}
-          className="mb-1.5 flex items-center gap-1.5 rounded-t-lg border border-b-0 border-white/10 bg-[#0d0e14]/90 px-4 py-1 text-xs font-medium text-[#b5ada0] hover:text-[#f0e6d2] transition-colors"
+      </div>
+    );
+  }
+
+  // ==========================================================================
+  // 2. PREP HUB / ARCHIVE EQUIPMENT SCREEN (Ref: Genshin Archive/Equipment)
+  // ==========================================================================
+  if (screen === 'prep_hub') {
+    const hubSections = [
+      {
+        id: 'characters',
+        label: t(lang, 'prepChars'),
+        icon: UserCheck,
+        onClick: () => navigate('character_inspect'),
+      },
+      {
+        id: 'weapons',
+        label: t(lang, 'prepWeapons'),
+        icon: Swords,
+        onClick: () => navigate('weapon_viewer'),
+      },
+      {
+        id: 'zones',
+        label: t(lang, 'prepZones'),
+        icon: Compass,
+        onClick: () => {
+          setExpeditionFlow(false);
+          navigate('zone_select');
+        },
+      },
+      {
+        id: 'shop',
+        label: t(lang, 'prepShop'),
+        icon: Store,
+        onClick: () => navigate('shop'),
+      },
+    ];
+
+    return (
+      <div
+        className="fixed inset-0 z-10 flex flex-col justify-between overflow-hidden p-6 md:p-10 text-[#ebe3d3]"
+        style={{
+          background:
+            'radial-gradient(ellipse at 50% 42%, #1d2848 0%, #101628 55%, #090c14 100%)',
+        }}
+      >
+        {/* Subtle Celestial Arc Lines matching Archive Equipment Screenshot */}
+        <svg
+          className="pointer-events-none absolute inset-0 h-full w-full opacity-25"
+          viewBox="0 0 1200 720"
+          preserveAspectRatio="xMidYMid slice"
+          fill="none"
         >
-          {collapsed ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
-          <span>{collapsed ? t(lang, `tab${tab.charAt(0).toUpperCase() + tab.slice(1)}`) : (lang === 'ru' ? 'Скрыть панель' : 'Collapse Dock')}</span>
-        </button>
+          <circle cx="600" cy="760" r="460" stroke="#9cb5e0" strokeWidth="0.9" />
+          <circle cx="600" cy="760" r="590" stroke="#9cb5e0" strokeWidth="0.6" strokeDasharray="4 6" />
+          <circle cx="600" cy="760" r="720" stroke="#9cb5e0" strokeWidth="0.6" />
+          <circle cx="240" cy="180" r="2.2" fill="#e8effc" />
+          <circle cx="430" cy="130" r="1.8" fill="#e8effc" />
+          <circle cx="770" cy="150" r="2.4" fill="#e8effc" />
+          <circle cx="960" cy="210" r="1.8" fill="#e8effc" />
+          <circle cx="320" cy="360" r="1.6" fill="#e8effc" />
+          <circle cx="880" cy="340" r="1.6" fill="#e8effc" />
+        </svg>
 
-        {!collapsed && (
-          <div className="w-full rounded-xl border border-white/10 bg-[#0d0e14]/92 p-4 md:p-5">
-            {tab === 'heroes' && (
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-center">
-                <div className="flex gap-2">
-                  {heroIds.map((hId) => {
-                    const active = save.selectedHero === hId;
-                    return (
-                      <button
-                        key={hId}
-                        onClick={() => onUpdateSave((p) => ({ ...p, selectedHero: hId }))}
-                        className={`flex-1 rounded-lg border px-3 py-2.5 text-left transition-colors ${
-                          active
-                            ? 'border-[#c9953b] bg-[#c9953b]/15 text-[#f7eedc]'
-                            : 'border-white/10 bg-white/[0.03] text-[#a39b8e] hover:border-white/25'
-                        }`}
-                      >
-                        <div className="font-display text-sm font-bold">{t(lang, `hero_${hId}`)}</div>
-                        <div className="mt-0.5 text-[11px] text-[#9c9488] truncate">
-                          {t(lang, `hero_${hId}_weapon`)}
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
+        {/* Top Bar */}
+        <header className="relative z-10 flex items-center justify-between">
+          <div className="flex items-center gap-4">
+            <button
+              onMouseEnter={onUiHover}
+              onClick={() => navigate('main_menu')}
+              className="flex items-center gap-2 rounded-lg border border-white/15 bg-[#0d1220]/85 px-4 py-2 text-xs md:text-sm font-medium text-[#e7dfd1] hover:border-[#c89d54]/60 transition-colors"
+            >
+              <ArrowLeft className="h-4 w-4 text-[#c89d54]" />
+              <span>{t(lang, 'backToMenu')}</span>
+            </button>
+            <h2 className="font-display text-lg md:text-2xl font-bold tracking-wide text-[#f0e6d4]">
+              {t(lang, 'prepHubTitle')}
+            </h2>
+          </div>
 
-                <div className="text-xs text-[#cfc7ba] leading-relaxed">
-                  <div className="font-semibold text-[#f3c978] mb-1">
-                    {t(lang, `hero_${save.selectedHero}`)} · {t(lang, `hero_${save.selectedHero}_ult`)}
+          <div className="flex items-center gap-4 text-xs md:text-sm">
+            <span className="text-[#a8b2c6]">
+              {t(lang, `hero_${save.selectedHero}`)} · {t(lang, `zone_${save.selectedZone}`)}
+            </span>
+            <span className="font-mono-num font-bold text-[#e6be72]">{save.gold}g</span>
+            <button
+              onMouseEnter={onUiHover}
+              onClick={() => {
+                onUiClick();
+                onUpdateSave((p) => ({ ...p, soundVolume: p.soundVolume > 0.05 ? 0 : 0.55 }));
+              }}
+              className="rounded-lg border border-white/12 bg-[#0d1220]/80 p-2 text-[#d8cfc0] hover:text-[#e6be72]"
+              aria-label="Toggle Sound"
+            >
+              {save.soundVolume > 0.05 ? <Volume2 className="h-4 w-4" /> : <VolumeX className="h-4 w-4" />}
+            </button>
+          </div>
+        </header>
+
+        {/* Center Arched Emblems Row (Ref: Archive Equipment screen) */}
+        <main className="relative z-10 my-auto flex flex-col items-center justify-center gap-12">
+          <div className="flex flex-wrap items-center justify-center gap-8 md:gap-14">
+            {hubSections.map((sec, i) => {
+              const Icon = sec.icon;
+              const arcOffset = i === 1 || i === 2 ? '-translate-y-4' : 'translate-y-1';
+              return (
+                <button
+                  key={sec.id}
+                  onMouseEnter={onUiHover}
+                  onClick={sec.onClick}
+                  className={`group flex flex-col items-center gap-3.5 transition-transform hover:-translate-y-2 ${arcOffset}`}
+                >
+                  <div className="flex h-24 w-24 md:h-28 md:w-28 items-center justify-center rounded-full border border-[#c5d2eb]/30 bg-[#141c33]/75 text-[#dce5f7] shadow-[0_0_28px_rgba(120,152,220,0.18)] group-hover:border-[#e6be72] group-hover:text-[#f3d999] group-hover:shadow-[0_0_36px_rgba(230,190,114,0.32)] transition-all">
+                    <Icon className="h-10 w-10 md:h-11 md:w-11 stroke-[1.5]" />
                   </div>
-                  <p className="text-[#a8a095] line-clamp-2">{t(lang, `hero_${save.selectedHero}_lore`)}</p>
-                  <div className="mt-1.5 font-mono-num text-[11px] text-[#9c9488]">
-                    HP {selectedHeroDef.baseStats.maxHp} · SPD {selectedHeroDef.baseStats.moveSpeed} · ARM{' '}
-                    {selectedHeroDef.baseStats.armor} · CRIT {Math.round(selectedHeroDef.baseStats.critChance * 100)}%
-                  </div>
-                </div>
+                  <span className="font-display text-sm md:text-base font-semibold tracking-wide text-[#e5ebf7] group-hover:text-[#f3d999] transition-colors">
+                    {sec.label}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
 
-                <div className="flex flex-wrap items-center justify-end gap-2">
+          {/* Primary Expedition Flow Button ("Начать" -> Party Setup -> Location -> Combat) */}
+          <div className="flex flex-col items-center gap-2.5">
+            <button
+              onMouseEnter={onUiHover}
+              onClick={() => {
+                setExpeditionFlow(true);
+                navigate('party_setup');
+              }}
+              className="flex items-center gap-3 rounded-lg border border-[#e0b86e] bg-[#c89d54] px-12 py-3.5 font-display text-lg font-bold tracking-wider text-[#0b0c12] shadow-[0_0_32px_rgba(200,157,84,0.35)] hover:bg-[#dab168] transition-all"
+            >
+              <Play className="h-5 w-5 fill-current" />
+              <span>{t(lang, 'prepBegin')}</span>
+            </button>
+            <div className="text-xs text-[#9ca9c4]">{t(lang, 'prepBeginHint')}</div>
+          </div>
+        </main>
+
+        {/* Bottom Open Astral Book Motif */}
+        <footer className="relative z-10 flex justify-center pb-1">
+          <svg width="160" height="44" viewBox="0 0 160 44" fill="none" className="opacity-75">
+            <path d="M16 32 C42 22, 68 24, 80 34 C92 24, 118 22, 144 32 L134 10 C112 4, 92 8, 80 18 C68 8, 48 4, 26 10 Z" stroke="#9cb8e8" strokeWidth="1.5" fill="rgba(45,68,120,0.38)" />
+            <line x1="80" y1="18" x2="80" y2="35" stroke="#d9b872" strokeWidth="1.4" />
+          </svg>
+        </footer>
+      </div>
+    );
+  }
+
+  // ==========================================================================
+  // 2Б. CHARACTER INSPECT SCREEN (Genshin Attributes / Weapon / Constellations)
+  // ==========================================================================
+  if (screen === 'character_inspect') {
+    const statRows = [
+      { label: t(lang, 'stat_maxHp'), val: `${computedHeroStats.maxHp}` },
+      { label: t(lang, 'stat_damage'), val: `x${computedHeroStats.damageMult.toFixed(2)}` },
+      { label: t(lang, 'stat_armor'), val: `${computedHeroStats.armor}` },
+      { label: t(lang, 'stat_critChance'), val: `${Math.round(computedHeroStats.critChance * 100)}%` },
+      { label: t(lang, 'stat_moveSpeed'), val: `${computedHeroStats.moveSpeed.toFixed(1)} m/s` },
+      { label: t(lang, 'stat_pickupRadius'), val: `${computedHeroStats.pickupRadius.toFixed(1)} m` },
+    ];
+
+    const constellationNodes = [
+      { x: 50, y: 16, nameRu: 'Пробуждение клинка', nameEn: 'Awakened Edge' },
+      { x: 38, y: 38, nameRu: 'Несокрушимый дух', nameEn: 'Unbroken Spirit' },
+      { x: 64, y: 46, nameRu: 'Резонанс эфира', nameEn: 'Aether Resonance' },
+      { x: 35, y: 66, nameRu: 'Зов реликвии', nameEn: 'Relic Calling' },
+      { x: 58, y: 74, nameRu: 'Печать возвышения', nameEn: 'Seal of Ascension' },
+      { x: 48, y: 88, nameRu: 'Истинная форма', nameEn: 'True Manifestation' },
+    ];
+
+    return (
+      <div className="pointer-events-none fixed inset-0 z-10 flex flex-col justify-between p-4 md:p-7">
+        {/* Top Bar */}
+        <header className="pointer-events-auto flex items-center justify-between">
+          <div className="flex items-center gap-3">
+            <button
+              onMouseEnter={onUiHover}
+              onClick={() => navigate('prep_hub')}
+              className="flex items-center gap-2 rounded-lg border border-white/15 bg-[#0b0e15]/85 px-3.5 py-2 text-xs md:text-sm font-medium text-[#ebe3d3] hover:border-[#c89d54]/60 transition-colors"
+            >
+              <ArrowLeft className="h-4 w-4 text-[#c89d54]" />
+              <span>{t(lang, 'backToHub')}</span>
+            </button>
+            <div className="text-xs md:text-sm text-[#cfc7ba]">
+              <span className={activeTheme.accent}>{t(lang, `element_${save.selectedHero}`)}</span>
+              <span className="mx-2 text-white/30">/</span>
+              <span className="font-display font-bold text-[#f3ead8]">{t(lang, `hero_${save.selectedHero}`)}</span>
+            </div>
+          </div>
+
+          <div className="font-mono-num text-sm font-bold text-[#e6be72]">{save.gold}g</div>
+        </header>
+
+        {/* Main 3-Zone Layout: Left Rail + Tabs | Center 3D Hero or Constellation | Right Details */}
+        <div className="my-auto flex flex-1 flex-col md:flex-row items-stretch justify-between gap-4 py-4 min-h-0">
+          {/* Left Character Switcher + Genshin Menu Tabs */}
+          <div className="pointer-events-auto flex gap-4">
+            {/* Vertical Character Portraits/Crests Rail */}
+            <div className="flex flex-col gap-2.5 justify-center">
+              {heroIds.map((hId) => {
+                const active = save.selectedHero === hId;
+                const theme = HERO_THEME[hId];
+                return (
                   <button
-                    onClick={() =>
-                      onUpdateSave((p) => ({
-                        ...p,
-                        selectedSkin: p.selectedSkin === 'default' ? 'halloween' : 'default',
-                      }))
-                    }
-                    className="rounded-lg border border-white/15 bg-white/[0.04] px-3 py-2 text-xs font-medium text-[#e5ddd0] hover:bg-white/[0.08]"
+                    key={hId}
+                    onMouseEnter={onUiHover}
+                    onClick={() => onUpdateSave((p) => ({ ...p, selectedHero: hId }))}
+                    title={t(lang, `hero_${hId}`)}
+                    className={`flex h-12 w-12 items-center justify-center rounded-full border transition-all ${
+                      active
+                        ? `${theme.border} ${theme.glowBg} ${theme.accent} scale-110 shadow-lg`
+                        : 'border-white/15 bg-[#0b0e15]/75 text-[#9c9488] hover:border-white/35'
+                    }`}
                   >
-                    {save.selectedSkin === 'default' ? t(lang, 'skinDefault') : t(lang, 'skinHalloween')}
+                    <HeroCrestSvg heroId={hId} className="h-5 w-5" />
                   </button>
+                );
+              })}
+            </div>
+
+            {/* Clean Typographic Section Tabs (matching Image 1 & 2 left nav) */}
+            <nav className="flex flex-col justify-center gap-2 text-sm">
+              {(
+                [
+                  { id: 'attributes', label: t(lang, 'charTabAttributes') },
+                  { id: 'weapon', label: t(lang, 'charTabWeapon') },
+                  { id: 'constellation', label: t(lang, 'charTabConstellation') },
+                  { id: 'lore', label: t(lang, 'charTabLore') },
+                ] as const
+              ).map((item) => {
+                const active = charTab === item.id;
+                return (
                   <button
-                    onClick={() => handleUpgradeHeroRelic(save.selectedHero)}
-                    disabled={!canUpgradeHeroRelic(save, save.selectedHero)}
-                    className="rounded-lg border border-[#c9953b]/50 bg-[#c9953b]/15 px-3 py-2 text-xs font-medium text-[#f3c978] disabled:opacity-40"
+                    key={item.id}
+                    onMouseEnter={onUiHover}
+                    onClick={() => {
+                      onUiClick();
+                      setCharTab(item.id);
+                    }}
+                    className={`flex items-center gap-2.5 px-3 py-2 text-left transition-colors ${
+                      active
+                        ? 'font-semibold text-[#f5ecda]'
+                        : 'text-[#9ea7b8] hover:text-[#ebe3d3]'
+                    }`}
                   >
-                    {t(lang, 'heroRelicLevel')} {heroRelicLvl}/5 ·{' '}
-                    {heroRelicLvl >= 5 ? 'MAX' : `${getDoublingCost(100, heroRelicLvl)}g`}
+                    <span
+                      className={`h-2 w-2 rotate-45 transition-colors ${
+                        active ? 'bg-[#e6be72]' : 'bg-white/25'
+                      }`}
+                    />
+                    <span>{item.label}</span>
                   </button>
-                </div>
-              </div>
-            )}
+                );
+              })}
+            </nav>
+          </div>
 
-            {tab === 'zones' && (
-              <div className="space-y-3">
-                <div className="grid grid-cols-2 md:grid-cols-5 gap-2">
-                  {ZONES.map((z) => {
-                    const active = save.selectedZone === z.id;
-                    const relicLvl = save.zoneRelics[z.id] ?? 0;
-                    return (
-                      <button
-                        key={z.id}
-                        onClick={() => onUpdateSave((p) => ({ ...p, selectedZone: z.id }))}
-                        className={`rounded-lg border p-2.5 text-left transition-colors ${
-                          active
-                            ? 'border-[#c9953b] bg-[#c9953b]/15'
-                            : 'border-white/10 bg-white/[0.02] hover:border-white/25'
-                        }`}
-                      >
-                        <div className="text-xs font-semibold text-[#f0e6d2] truncate">
-                          {z.id}. {t(lang, z.key)}
-                        </div>
-                        <div className="mt-1 text-[11px] text-[#9c9488] font-mono-num">
-                          {z.id > 1 ? `Ward Lv.${relicLvl}/5` : 'Safe Zone'}
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
-                <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-                  <p className="text-xs text-[#a8a095] max-w-xl">
-                    {t(lang, `zone_${save.selectedZone}_desc`)}
-                  </p>
-                  <div className="flex items-center gap-1.5">
-                    {DIFFICULTIES.map((d) => (
-                      <button
-                        key={d.level}
-                        onClick={() => onUpdateSave((p) => ({ ...p, selectedDifficulty: d.level }))}
-                        className={`rounded-md px-2.5 py-1.5 text-xs font-medium whitespace-nowrap ${
-                          save.selectedDifficulty === d.level
-                            ? 'bg-[#c9953b] text-[#0b0b0f] font-semibold'
-                            : 'bg-white/[0.05] text-[#b3aba0] hover:bg-white/[0.1]'
-                        }`}
-                      >
-                        {t(lang, d.key)}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              </div>
-            )}
+          {/* Center Interactive Stage (3D Hero Drag OR Weapon Constellation Diagram matching Image 2!) */}
+          {charTab === 'constellation' ? (
+            <div className="pointer-events-auto relative flex-1 flex items-center justify-center min-h-[260px]">
+              <svg viewBox="0 0 100 100" className="h-[320px] w-[320px] md:h-[400px] md:w-[400px] overflow-visible">
+                <circle
+                  cx="50"
+                  cy="52"
+                  r="38"
+                  fill="none"
+                  stroke={activeTheme.starHex}
+                  strokeWidth="0.45"
+                  strokeOpacity="0.35"
+                />
+                <circle
+                  cx="50"
+                  cy="52"
+                  r="27"
+                  fill="none"
+                  stroke={activeTheme.starHex}
+                  strokeWidth="0.35"
+                  strokeDasharray="2 2"
+                  strokeOpacity="0.3"
+                />
+                {constellationNodes.map((n, idx) => {
+                  if (idx === 0) return null;
+                  const prev = constellationNodes[idx - 1];
+                  const unlocked = heroRelicLvl >= idx;
+                  return (
+                    <line
+                      key={`line_${idx}`}
+                      x1={prev.x}
+                      y1={prev.y}
+                      x2={n.x}
+                      y2={n.y}
+                      stroke={activeTheme.starHex}
+                      strokeWidth={unlocked ? '0.9' : '0.45'}
+                      strokeOpacity={unlocked ? 0.9 : 0.28}
+                    />
+                  );
+                })}
+                {constellationNodes.map((n, idx) => {
+                  const unlocked = heroRelicLvl >= idx;
+                  const focused = selectedConstellationNode === idx;
+                  return (
+                    <g
+                      key={`node_${idx}`}
+                      className="cursor-pointer"
+                      onClick={() => {
+                        onUiClick();
+                        setSelectedConstellationNode(idx);
+                      }}
+                    >
+                      <circle
+                        cx={n.x}
+                        cy={n.y}
+                        r={focused ? 4.4 : 3.2}
+                        fill={unlocked ? activeTheme.starHex : '#1b2434'}
+                        fillOpacity={unlocked ? 0.95 : 0.75}
+                        stroke={focused ? '#ffffff' : activeTheme.starHex}
+                        strokeWidth={focused ? '0.9' : '0.5'}
+                      />
+                    </g>
+                  );
+                })}
+              </svg>
+            </div>
+          ) : (
+            <div
+              className="pointer-events-auto flex-1 min-h-[240px] cursor-grab active:cursor-grabbing"
+              onPointerDown={(e) => {
+                dragRef.current = { active: true, lastX: e.clientX };
+                e.currentTarget.setPointerCapture(e.pointerId);
+              }}
+              onPointerMove={(e) => {
+                if (!dragRef.current.active) return;
+                const dx = e.clientX - dragRef.current.lastX;
+                dragRef.current.lastX = e.clientX;
+                onRotatePreview(-dx * 0.011);
+              }}
+              onPointerUp={(e) => {
+                dragRef.current.active = false;
+                if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+                  e.currentTarget.releasePointerCapture(e.pointerId);
+                }
+              }}
+            />
+          )}
 
-            {tab === 'craft' && (
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          {/* Right Details Column (Matching Image 1 & 2 Right Panel) */}
+          <aside className="pointer-events-auto flex w-full md:w-[370px] flex-col justify-between rounded-xl border border-white/12 bg-[#0b0e15]/86 p-5 shadow-2xl overflow-y-auto max-h-[72vh] md:max-h-full">
+            {charTab === 'constellation' ? (
+              <div className="space-y-4">
                 <div>
-                  <div className="text-xs font-semibold text-[#f3c978] mb-2">
-                    {t(lang, 'craftZoneProt')} · {t(lang, 'materialsTitle')}:{' '}
-                    <span className="font-mono-num text-[#d8d0c3]">
-                      {t(lang, 'mat_plague_bone')} {save.materials.plague_bone} ·{' '}
-                      {t(lang, 'mat_cursed_iron')} {save.materials.cursed_iron} ·{' '}
-                      {t(lang, 'mat_astral_dust')} {save.materials.astral_dust} ·{' '}
-                      {t(lang, 'mat_void_shard')} {save.materials.void_shard}
+                  <div className={`text-[11px] uppercase tracking-wider font-semibold ${activeTheme.accent}`}>
+                    {t(lang, 'constellationTitle')}
+                  </div>
+                  <h3 className="mt-1 font-display text-2xl font-bold text-[#f5ecda]">
+                    {t(lang, `hero_${save.selectedHero}_weapon`)}
+                  </h3>
+                  <p className="mt-1.5 text-xs text-[#b5becf] leading-relaxed">
+                    {t(lang, 'constellationDesc')}
+                  </p>
+                </div>
+
+                {/* 6 Constellation Nodes List along right panel */}
+                <div className="space-y-2">
+                  {constellationNodes.map((node, idx) => {
+                    const unlocked = heroRelicLvl >= idx;
+                    const isNext = heroRelicLvl === idx;
+                    const focused = selectedConstellationNode === idx;
+                    return (
+                      <button
+                        key={node.nameEn}
+                        onMouseEnter={onUiHover}
+                        onClick={() => {
+                          onUiClick();
+                          setSelectedConstellationNode(idx);
+                        }}
+                        className={`w-full flex items-center justify-between rounded-lg border px-3.5 py-2.5 text-left text-xs transition-colors ${
+                          focused
+                            ? `${activeTheme.border} ${activeTheme.glowBg}`
+                            : 'border-white/10 bg-white/[0.03] hover:border-white/25'
+                        }`}
+                      >
+                        <div className="flex items-center gap-2.5">
+                          <Sparkles
+                            className={`h-4 w-4 ${unlocked ? activeTheme.accent : 'text-[#6c7484]'}`}
+                          />
+                          <div>
+                            <div className="font-semibold text-[#f0e6d2]">
+                              {idx + 1}. {lang === 'ru' ? node.nameRu : node.nameEn}
+                            </div>
+                            <div className="text-[11px] text-[#98a2b3]">
+                              {idx === 0
+                                ? lang === 'ru'
+                                  ? 'Базовая форма оружия'
+                                  : 'Base weapon form'
+                                : idx === 1
+                                ? lang === 'ru'
+                                  ? 'Открывает эволюцию свыше 8 ур.'
+                                  : 'Unlocks evolution past Lv.8'
+                                : `+6% ${t(lang, 'stat_damage')}`}
+                            </div>
+                          </div>
+                        </div>
+                        {!unlocked && !isNext && <Lock className="h-3.5 w-3.5 text-[#6c7484]" />}
+                        {unlocked && (
+                          <span className={`font-mono-num text-[11px] ${activeTheme.accent}`}>ACTIVE</span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <button
+                  onMouseEnter={onUiHover}
+                  onClick={() => handleUpgradeHeroRelic(save.selectedHero)}
+                  disabled={!canUpgradeHeroRelic(save, save.selectedHero)}
+                  className="w-full rounded-lg bg-[#c89d54] py-2.5 text-sm font-bold text-[#0b0c12] hover:bg-[#dab168] disabled:opacity-40 transition-colors"
+                >
+                  {heroRelicLvl >= 5
+                    ? 'MAX (6/6)'
+                    : `${t(lang, 'upgradeRelic')} · ${getDoublingCost(100, heroRelicLvl)}g`}
+                </button>
+              </div>
+            ) : (
+              <div className="space-y-4">
+                <div className="border-b border-white/10 pb-3">
+                  <div className="flex items-center justify-between">
+                    <h2 className="font-display text-2xl font-bold text-[#f5ecda]">
+                      {t(lang, `hero_${save.selectedHero}`)}
+                    </h2>
+                    <span className="font-mono-num text-xs text-[#e6be72]">
+                      {t(lang, 'heroRelicLevel')} {heroRelicLvl}/5
                     </span>
                   </div>
-                  <div className="grid grid-cols-2 gap-2">
-                    {[2, 3, 4, 5].map((zId) => {
-                      const lvl = save.zoneRelics[zId] ?? 0;
-                      const cost = getDoublingCost(80, lvl);
-                      const canBuy = canUpgradeZoneRelic(save, zId);
-                      return (
-                        <button
-                          key={zId}
-                          onClick={() => handleUpgradeZoneRelic(zId)}
-                          disabled={!canBuy}
-                          className="rounded-lg border border-white/10 bg-white/[0.03] px-3 py-2 text-left text-xs hover:border-[#c9953b]/50 disabled:opacity-45"
-                        >
-                          <div className="font-medium text-[#f0e6d2] truncate">{t(lang, `zone_${zId}`)}</div>
-                          <div className="font-mono-num text-[11px] text-[#f3c978]">
-                            Lv.{lvl}/5 · {lvl >= 5 ? 'MAX' : `${cost}g + ${lvl + 1} mat`}
-                          </div>
-                        </button>
-                      );
-                    })}
+                  <div className="mt-1 text-xs text-[#9ea7b8]">
+                    {t(lang, `hero_${save.selectedHero}_title`)}
                   </div>
                 </div>
 
+                {charTab === 'attributes' && (
+                  <>
+                    <div className="divide-y divide-white/8 text-xs">
+                      {statRows.map((row) => (
+                        <div key={row.label} className="flex items-center justify-between py-2">
+                          <span className="text-[#9ea7b8]">{row.label}</span>
+                          <span className="font-mono-num font-semibold text-[#f0e6d2]">{row.val}</span>
+                        </div>
+                      ))}
+                    </div>
+                    <p className="text-xs leading-relaxed text-[#b9c0cf]">
+                      {t(lang, `hero_${save.selectedHero}_lore`)}
+                    </p>
+                  </>
+                )}
+
+                {charTab === 'weapon' && (
+                  <div className="space-y-3 text-xs">
+                    <div className="rounded-lg border border-white/10 bg-white/[0.03] p-3.5">
+                      <div className="font-display text-sm font-bold text-[#e6be72]">
+                        {t(lang, `hero_${save.selectedHero}_weapon`)}
+                      </div>
+                      <p className="mt-1.5 text-[#c7cfde] leading-relaxed">
+                        {t(lang, `hero_${save.selectedHero}_weapon_desc`)}
+                      </p>
+                    </div>
+                    <button
+                      onMouseEnter={onUiHover}
+                      onClick={() => {
+                        const wk = `hero_${save.selectedHero}` as ShowcaseWeaponKey;
+                        setSelectedWeapon(wk);
+                        onSetInspectWeapon(wk);
+                        navigate('weapon_viewer');
+                      }}
+                      className="w-full rounded-lg border border-[#c89d54]/50 bg-[#c89d54]/15 py-2.5 text-xs font-semibold text-[#f0d08a] hover:bg-[#c89d54]/25 transition-colors"
+                    >
+                      {t(lang, 'weaponViewerTitle')} →
+                    </button>
+                  </div>
+                )}
+
+                {charTab === 'lore' && (
+                  <div className="space-y-3 text-xs">
+                    <p className="leading-relaxed text-[#c9d1df]">
+                      {t(lang, `hero_${save.selectedHero}_lore`)}
+                    </p>
+                    <p className="leading-relaxed text-[#9aa4b8]">
+                      {t(lang, `story_${save.selectedHero}`)}
+                    </p>
+                    <div className="pt-2 border-t border-white/10">
+                      <div className="text-[#9ea7b8] mb-2">
+                        {lang === 'ru' ? 'Облик персонажа' : 'Character Attire'}
+                      </div>
+                      <div className="grid grid-cols-2 gap-2">
+                        {(['default', 'halloween'] as const).map((sk) => (
+                          <button
+                            key={sk}
+                            onMouseEnter={onUiHover}
+                            onClick={() => {
+                              onUiClick();
+                              onUpdateSave((p) => ({ ...p, selectedSkin: sk }));
+                            }}
+                            className={`rounded-lg border py-2 px-3 font-medium transition-colors ${
+                              save.selectedSkin === sk
+                                ? 'border-[#c89d54] bg-[#c89d54]/20 text-[#f3d48e]'
+                                : 'border-white/10 bg-white/[0.02] text-[#a5aebf]'
+                            }`}
+                          >
+                            {t(lang, sk === 'default' ? 'skinDefault' : 'skinHalloween')}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            <div className="mt-4 pt-3 border-t border-white/10 text-[11px] text-[#8f98a9]">
+              {t(lang, 'dragToRotateHint')}
+            </div>
+          </aside>
+        </div>
+      </div>
+    );
+  }
+
+  // ==========================================================================
+  // 2В. WEAPON VIEWER SCREEN (Smooth Rotating 3D Weapon in Astral Space)
+  // ==========================================================================
+  if (screen === 'weapon_viewer') {
+    const curWeapon = WEAPON_CATALOG.find((w) => w.key === selectedWeapon) ?? WEAPON_CATALOG[0];
+
+    return (
+      <div className="pointer-events-none fixed inset-0 z-10 flex flex-col justify-between p-4 md:p-7">
+        <header className="pointer-events-auto flex items-center justify-between">
+          <div className="flex items-center gap-3">
+            <button
+              onMouseEnter={onUiHover}
+              onClick={() => navigate('prep_hub')}
+              className="flex items-center gap-2 rounded-lg border border-white/15 bg-[#0b0e15]/85 px-3.5 py-2 text-xs md:text-sm font-medium text-[#ebe3d3] hover:border-[#c89d54]/60 transition-colors"
+            >
+              <ArrowLeft className="h-4 w-4 text-[#c89d54]" />
+              <span>{t(lang, 'backToHub')}</span>
+            </button>
+            <h2 className="font-display text-lg md:text-xl font-bold text-[#f3ead8]">
+              {t(lang, 'weaponViewerTitle')}
+            </h2>
+          </div>
+        </header>
+
+        <div className="my-auto flex flex-1 flex-col md:flex-row items-stretch justify-between gap-4 py-4 min-h-0">
+          {/* Left Weapon List */}
+          <aside className="pointer-events-auto w-full md:w-[270px] overflow-y-auto rounded-xl border border-white/12 bg-[#0b0e15]/86 p-3 space-y-1.5 max-h-[68vh] md:max-h-full">
+            {WEAPON_CATALOG.map((w) => {
+              const active = selectedWeapon === w.key;
+              return (
+                <button
+                  key={w.key}
+                  onMouseEnter={onUiHover}
+                  onClick={() => {
+                    onUiClick();
+                    setSelectedWeapon(w.key);
+                    onSetInspectWeapon(w.key);
+                  }}
+                  className={`w-full flex items-center justify-between rounded-lg border px-3 py-2 text-left text-xs transition-colors ${
+                    active
+                      ? 'border-[#c89d54] bg-[#c89d54]/18 text-[#f5ecda] font-semibold'
+                      : 'border-white/8 bg-white/[0.02] text-[#abb3c2] hover:border-white/25'
+                  }`}
+                >
+                  <span className="truncate">{t(lang, w.titleKey)}</span>
+                  <span className="text-[10px] text-[#8d96a6]">
+                    {w.kind === 'primary' ? 'CORE' : 'AUX'}
+                  </span>
+                </button>
+              );
+            })}
+          </aside>
+
+          {/* Center Drag-to-Rotate 3D Weapon Stage */}
+          <div
+            className="pointer-events-auto flex-1 min-h-[240px] cursor-grab active:cursor-grabbing"
+            onPointerDown={(e) => {
+              dragRef.current = { active: true, lastX: e.clientX };
+              e.currentTarget.setPointerCapture(e.pointerId);
+            }}
+            onPointerMove={(e) => {
+              if (!dragRef.current.active) return;
+              const dx = e.clientX - dragRef.current.lastX;
+              dragRef.current.lastX = e.clientX;
+              onRotatePreview(-dx * 0.012);
+            }}
+            onPointerUp={(e) => {
+              dragRef.current.active = false;
+              if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+                e.currentTarget.releasePointerCapture(e.pointerId);
+              }
+            }}
+          />
+
+          {/* Right Weapon Stats & Evolution Synergy */}
+          <aside className="pointer-events-auto w-full md:w-[340px] flex flex-col justify-between rounded-xl border border-white/12 bg-[#0b0e15]/86 p-5 space-y-4">
+            <div className="space-y-3">
+              <div className="text-[11px] uppercase tracking-wider text-[#c89d54] font-semibold">
+                {curWeapon.kind === 'primary'
+                  ? lang === 'ru'
+                    ? 'Сигнатурное оружие'
+                    : 'Signature Weapon'
+                  : lang === 'ru'
+                  ? 'Арсенал вылазки'
+                  : 'Arsenal Weapon'}
+              </div>
+              <h3 className="font-display text-2xl font-bold text-[#f5ecda]">
+                {t(lang, curWeapon.titleKey)}
+              </h3>
+              <p className="text-xs leading-relaxed text-[#c6cedd]">{t(lang, curWeapon.descKey)}</p>
+
+              {curWeapon.pairKey && (
+                <div className="rounded-lg border border-white/10 bg-white/[0.03] p-3 text-xs">
+                  <div className="text-[#949db0]">{t(lang, 'evolutionPair')}</div>
+                  <div className="mt-1 font-semibold text-[#e6be72]">{t(lang, curWeapon.pairKey)}</div>
+                </div>
+              )}
+            </div>
+
+            <div className="text-[11px] text-[#8f98a9]">{t(lang, 'dragToRotateHint')}</div>
+          </aside>
+        </div>
+      </div>
+    );
+  }
+
+  // ==========================================================================
+  // 3. PARTY SETUP SCREEN (3 Heroes in Astral Space, Arrow Switch, In/Idle/Out)
+  // ==========================================================================
+  if (screen === 'party_setup') {
+    return (
+      <div className="pointer-events-none fixed inset-0 z-10 flex flex-col justify-between p-4 md:p-7">
+        {/* Top Bar */}
+        <header className="pointer-events-auto flex items-center justify-between">
+          <button
+            onMouseEnter={onUiHover}
+            onClick={() => navigate('prep_hub')}
+            className="flex items-center gap-2 rounded-lg border border-white/15 bg-[#0b0e15]/85 px-4 py-2 text-xs md:text-sm font-medium text-[#ebe3d3] hover:border-[#c89d54]/60 transition-colors"
+          >
+            <ArrowLeft className="h-4 w-4 text-[#c89d54]" />
+            <span>{t(lang, 'backToHub')}</span>
+          </button>
+
+          <div className="text-center">
+            <div className="text-[10px] uppercase tracking-[0.24em] text-[#c89d54]">
+              {t(lang, 'partySelectTitle')}
+            </div>
+            <div className="font-display text-lg md:text-xl font-bold text-[#f5ecda]">
+              {t(lang, `hero_${save.selectedHero}`)}
+            </div>
+          </div>
+
+          <div className="font-mono-num text-sm font-bold text-[#e6be72]">{save.gold}g</div>
+        </header>
+
+        {/* Middle Left/Right Arrow Controls over the 3-Hero Astral Stage */}
+        <div className="my-auto flex items-center justify-between px-2 md:px-6">
+          <button
+            onMouseEnter={onUiHover}
+            onClick={() => stepPartyHero(-1)}
+            aria-label="Previous Hero"
+            className="pointer-events-auto flex h-12 w-12 items-center justify-center rounded-full border border-white/20 bg-[#0b0e15]/80 text-[#ebe3d3] hover:border-[#c89d54] hover:text-[#e6be72] transition-all"
+          >
+            <ChevronLeft className="h-6 w-6" />
+          </button>
+
+          <button
+            onMouseEnter={onUiHover}
+            onClick={() => stepPartyHero(1)}
+            aria-label="Next Hero"
+            className="pointer-events-auto flex h-12 w-12 items-center justify-center rounded-full border border-white/20 bg-[#0b0e15]/80 text-[#ebe3d3] hover:border-[#c89d54] hover:text-[#e6be72] transition-all"
+          >
+            <ChevronRight className="h-6 w-6" />
+          </button>
+        </div>
+
+        {/* Bottom Summary & Expedition Next Step */}
+        <footer className="pointer-events-auto mx-auto flex w-full max-w-[820px] flex-col md:flex-row items-center justify-between gap-4 rounded-xl border border-white/12 bg-[#0b0e15]/90 px-6 py-4">
+          <div className="space-y-1 text-center md:text-left">
+            <div className={`text-xs font-semibold ${activeTheme.accent}`}>
+              {t(lang, `element_${save.selectedHero}`)} · {t(lang, `hero_${save.selectedHero}_weapon`)}
+            </div>
+            <div className="text-xs text-[#b9c0cf] max-w-md">
+              {t(lang, `hero_${save.selectedHero}_lore`)}
+            </div>
+          </div>
+
+          <button
+            onMouseEnter={onUiHover}
+            onClick={() => navigate('zone_select')}
+            className="shrink-0 flex items-center gap-2 rounded-lg bg-[#c89d54] px-7 py-3 text-sm font-bold text-[#0b0c12] hover:bg-[#dab168] transition-colors whitespace-nowrap"
+          >
+            <span>{expeditionFlow ? t(lang, 'proceedToZone') : t(lang, 'menuZones')}</span>
+            <ChevronRight className="h-4 w-4" />
+          </button>
+        </footer>
+      </div>
+    );
+  }
+
+  // ==========================================================================
+  // 2А. LOCATION SELECT SCREEN (Preview Image + Description + Difficulty + Start)
+  // ==========================================================================
+  if (screen === 'zone_select') {
+    const activeZone = ZONES[save.selectedZone - 1] ?? ZONES[0];
+    const zoneImg = ZONE_PREVIEWS[save.selectedZone];
+    const zoneWard = save.zoneRelics[save.selectedZone] ?? 0;
+
+    return (
+      <div className="fixed inset-0 z-10 flex flex-col justify-between bg-[#08090e] p-5 md:p-8 text-[#ebe3d3]">
+        <header className="mx-auto flex w-full max-w-[1160px] items-center justify-between">
+          <div className="flex items-center gap-3">
+            <button
+              onMouseEnter={onUiHover}
+              onClick={() => navigate(expeditionFlow ? 'party_setup' : 'prep_hub')}
+              className="flex items-center gap-2 rounded-lg border border-white/15 bg-[#10131c] px-3.5 py-2 text-xs md:text-sm font-medium text-[#e7dfd1] hover:border-[#c89d54]/60 transition-colors"
+            >
+              <ArrowLeft className="h-4 w-4 text-[#c89d54]" />
+              <span>{expeditionFlow ? t(lang, 'partySelectTitle') : t(lang, 'backToHub')}</span>
+            </button>
+            <h2 className="font-display text-xl md:text-2xl font-bold text-[#f3ead8]">
+              {t(lang, 'menuZones')}
+            </h2>
+          </div>
+
+          <div className="text-xs md:text-sm text-[#9ea7b8]">
+            {t(lang, `hero_${save.selectedHero}`)} ·{' '}
+            <span className="font-mono-num font-bold text-[#e6be72]">{save.gold}g</span>
+          </div>
+        </header>
+
+        <main className="mx-auto my-auto grid w-full max-w-[1160px] grid-cols-1 lg:grid-cols-12 gap-6 py-4 items-stretch">
+          {/* Left Zone List (5 Locations) */}
+          <div className="lg:col-span-4 flex flex-col justify-between gap-2.5">
+            {ZONES.map((z) => {
+              const active = save.selectedZone === z.id;
+              const ward = save.zoneRelics[z.id] ?? 0;
+              return (
+                <button
+                  key={z.id}
+                  onMouseEnter={onUiHover}
+                  onClick={() => {
+                    onUiClick();
+                    setZoneImgErr(false);
+                    onUpdateSave((p) => ({ ...p, selectedZone: z.id }));
+                  }}
+                  className={`rounded-xl border p-4 text-left transition-all ${
+                    active
+                      ? 'border-[#c89d54] bg-[#c89d54]/14'
+                      : 'border-white/10 bg-[#10131c] hover:border-white/25'
+                  }`}
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="font-display text-base font-bold text-[#f3ead8]">
+                      {z.id}. {t(lang, z.key)}
+                    </span>
+                    <span className="font-mono-num text-[11px] text-[#9ea7b8]">
+                      {z.id > 1 ? `Ward Lv.${ward}/5` : lang === 'ru' ? 'Без дебаффа' : 'Clear'}
+                    </span>
+                  </div>
+                  <div className="mt-1 text-xs text-[#c89d54]">{t(lang, `boss_${z.finalBoss}`)}</div>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Right Zone Preview Artwork + Description + Difficulty + Start CTA */}
+          <div className="lg:col-span-8 flex flex-col justify-between rounded-xl border border-white/12 bg-[#10131c] overflow-hidden">
+            <div className="relative h-[240px] md:h-[310px] w-full bg-[#0c0e16]">
+              {!zoneImgErr ? (
+                <img
+                  src={zoneImg}
+                  alt={t(lang, activeZone.key)}
+                  referrerPolicy="no-referrer"
+                  onError={() => setZoneImgErr(true)}
+                  className="h-full w-full object-cover"
+                />
+              ) : (
+                <div className="flex h-full w-full items-center justify-center bg-[#141824]">
+                  <Compass className="h-12 w-12 text-[#c89d54]/60" />
+                </div>
+              )}
+              <div className="absolute inset-0 bg-gradient-to-t from-[#10131c] via-[#10131c]/35 to-transparent" />
+              <div className="absolute bottom-4 left-6 right-6">
+                <div className="text-xs uppercase tracking-wider text-[#e6be72] font-semibold">
+                  {t(lang, `boss_${activeZone.finalBoss}`)}
+                </div>
+                <h3 className="mt-0.5 font-display text-2xl md:text-3xl font-bold text-[#f5ecda]">
+                  {t(lang, activeZone.key)}
+                </h3>
+              </div>
+            </div>
+
+            <div className="flex flex-1 flex-col justify-between gap-5 p-6">
+              <div className="space-y-2">
+                <p className="text-sm leading-relaxed text-[#cfd6e3]">
+                  {t(lang, `zone_${save.selectedZone}_desc`)}
+                </p>
+                <div className="text-xs text-[#95a0b3]">
+                  {activeZone.mobPool.map((m) => t(lang, `enemy_${m}`)).join(' · ')}
+                  {save.selectedZone > 1 && ` · Ward Lv.${zoneWard}/5`}
+                </div>
+              </div>
+
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-t border-white/10 pt-4">
+                <div className="flex flex-wrap gap-1.5">
+                  {DIFFICULTIES.map((d) => (
+                    <button
+                      key={d.level}
+                      onMouseEnter={onUiHover}
+                      onClick={() => {
+                        onUiClick();
+                        onUpdateSave((p) => ({ ...p, selectedDifficulty: d.level }));
+                      }}
+                      className={`rounded-lg px-3 py-2 text-xs font-medium whitespace-nowrap transition-colors ${
+                        save.selectedDifficulty === d.level
+                          ? 'bg-[#c89d54] text-[#0b0c12] font-bold'
+                          : 'border border-white/12 bg-white/[0.04] text-[#b9c0cf] hover:border-white/25'
+                      }`}
+                    >
+                      {t(lang, d.key)}
+                    </button>
+                  ))}
+                </div>
+
+                <button
+                  onMouseEnter={onUiHover}
+                  onClick={() => {
+                    onUiClick();
+                    onStartRun();
+                  }}
+                  className="shrink-0 flex items-center justify-center gap-2 rounded-lg bg-[#c89d54] px-8 py-3 text-sm font-bold text-[#0b0c12] hover:bg-[#dab168] transition-colors"
+                >
+                  <Play className="h-4 w-4 fill-current" />
+                  <span>{t(lang, 'prepBegin')}</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </main>
+        <div />
+      </div>
+    );
+  }
+
+  // ==========================================================================
+  // 4. SHOP SCREEN (Duke-Inspired 2D Merchant Artwork + Gear / Wards / Talents)
+  // ==========================================================================
+  if (screen === 'shop') {
+    return (
+      <div className="fixed inset-0 z-10 flex flex-col justify-between bg-[#08090e] p-5 md:p-8 text-[#ebe3d3]">
+        <header className="mx-auto flex w-full max-w-[1160px] items-center justify-between">
+          <div className="flex items-center gap-3">
+            <button
+              onMouseEnter={onUiHover}
+              onClick={() => navigate('main_menu')}
+              className="flex items-center gap-2 rounded-lg border border-white/15 bg-[#10131c] px-3.5 py-2 text-xs md:text-sm font-medium text-[#e7dfd1] hover:border-[#c89d54]/60 transition-colors"
+            >
+              <ArrowLeft className="h-4 w-4 text-[#c89d54]" />
+              <span>{t(lang, 'backToMenu')}</span>
+            </button>
+            <h2 className="font-display text-xl md:text-2xl font-bold text-[#f3ead8]">
+              {t(lang, 'shopMerchantTitle')}
+            </h2>
+          </div>
+
+          <div className="font-mono-num text-sm font-bold text-[#e6be72]">{save.gold}g</div>
+        </header>
+
+        <main className="mx-auto my-auto grid w-full max-w-[1160px] grid-cols-1 lg:grid-cols-12 gap-6 py-4 items-stretch max-h-[82vh]">
+          {/* Left 2D Merchant Portrait */}
+          <div className="lg:col-span-4 relative flex flex-col justify-end overflow-hidden rounded-xl border border-white/12 bg-[#11131b] min-h-[260px]">
+            {!merchantImgErr ? (
+              <img
+                src={merchantDukeImg}
+                alt={t(lang, 'shopMerchantTitle')}
+                referrerPolicy="no-referrer"
+                onError={() => setMerchantImgErr(true)}
+                className="absolute inset-0 h-full w-full object-cover"
+              />
+            ) : (
+              <div className="absolute inset-0 flex items-center justify-center bg-[#161822]">
+                <Store className="h-14 w-14 text-[#c89d54]/50" />
+              </div>
+            )}
+            <div className="relative z-10 bg-gradient-to-t from-[#0b0c12] via-[#0b0c12]/80 to-transparent p-5 pt-16">
+              <p className="text-xs italic leading-relaxed text-[#e5dcc9]">
+                {t(lang, 'shopMerchantLine')}
+              </p>
+            </div>
+          </div>
+
+          {/* Right Wares & Upgrades */}
+          <div className="lg:col-span-8 flex flex-col rounded-xl border border-white/12 bg-[#10131c] p-5 md:p-6 overflow-y-auto">
+            <div className="flex items-center justify-between border-b border-white/10 pb-3 mb-4">
+              <div className="flex gap-2 rounded-lg border border-white/10 bg-white/[0.03] p-1 text-xs">
+                <button
+                  onMouseEnter={onUiHover}
+                  onClick={() => {
+                    onUiClick();
+                    setShopTab('gear');
+                  }}
+                  className={`rounded-md px-4 py-1.5 font-semibold transition-colors ${
+                    shopTab === 'gear' ? 'bg-[#c89d54] text-[#0b0c12]' : 'text-[#a5aebf] hover:text-[#ebe3d3]'
+                  }`}
+                >
+                  {t(lang, 'shopGearTab')}
+                </button>
+                <button
+                  onMouseEnter={onUiHover}
+                  onClick={() => {
+                    onUiClick();
+                    setShopTab('talents');
+                  }}
+                  className={`rounded-md px-4 py-1.5 font-semibold transition-colors ${
+                    shopTab === 'talents' ? 'bg-[#c89d54] text-[#0b0c12]' : 'text-[#a5aebf] hover:text-[#ebe3d3]'
+                  }`}
+                >
+                  {t(lang, 'shopTalentsTab')}
+                </button>
+              </div>
+              <div className="text-[11px] font-mono-num text-[#9ca5b7]">
+                {t(lang, 'mat_plague_bone')} {save.materials.plague_bone} ·{' '}
+                {t(lang, 'mat_cursed_iron')} {save.materials.cursed_iron} ·{' '}
+                {t(lang, 'mat_astral_dust')} {save.materials.astral_dust} ·{' '}
+                {t(lang, 'mat_void_shard')} {save.materials.void_shard}
+              </div>
+            </div>
+
+            {shopTab === 'gear' ? (
+              <div className="space-y-5">
                 <div>
-                  <div className="text-xs font-semibold text-[#f3c978] mb-2">{t(lang, 'craftGear')}</div>
-                  <div className="grid grid-cols-2 gap-2">
+                  <div className="text-xs font-semibold uppercase tracking-wider text-[#d9b26a] mb-2.5">
+                    {t(lang, 'craftGear')}
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                     {GEAR_RECIPES.map((rec) => {
                       const owned = save.craftedGear.includes(rec.id);
                       const eq = save.equippedGear.includes(rec.id);
                       return (
                         <button
                           key={rec.id}
+                          onMouseEnter={onUiHover}
                           onClick={() => handleCraftOrEquip(rec.id)}
-                          className={`rounded-lg border px-3 py-2 text-left text-xs ${
+                          className={`rounded-lg border px-3.5 py-3 text-left text-xs transition-colors ${
                             eq
-                              ? 'border-[#c9953b] bg-[#c9953b]/15'
+                              ? 'border-[#c89d54] bg-[#c89d54]/15'
                               : 'border-white/10 bg-white/[0.03] hover:border-white/25'
                           }`}
                         >
-                          <div className="flex justify-between font-medium text-[#f0e6d2]">
+                          <div className="flex justify-between font-semibold text-[#ebe3d3]">
                             <span>{lang === 'ru' ? rec.nameRu : rec.nameEn}</span>
-                            <span className="text-[#f3c978]">
+                            <span className="text-[#d9b26a]">
                               {owned ? (eq ? t(lang, 'equipped') : t(lang, 'equipBtn')) : `${rec.goldCost}g`}
                             </span>
                           </div>
-                          <div className="text-[11px] text-[#9c9488] truncate">
+                          <div className="mt-1 text-[11px] text-[#9c9488]">
                             {lang === 'ru' ? rec.descRu : rec.descEn}
                           </div>
                         </button>
@@ -356,139 +1380,334 @@ export const HubView: React.FC<HubViewProps> = ({ save, onUpdateSave, onStartRun
                     })}
                   </div>
                 </div>
-              </div>
-            )}
 
-            {tab === 'shop' && (
-              <div>
-                <div className="text-xs font-semibold text-[#f3c978] mb-2">{t(lang, 'metaShopTitle')}</div>
-                <div className="grid grid-cols-2 md:grid-cols-6 gap-2">
-                  {metaKeys.map((m) => {
-                    const lvl = save.metaUpgrades[m.key];
-                    const cost = getDoublingCost(50, lvl);
-                    return (
-                      <button
-                        key={m.key}
-                        onClick={() => handleBuyMeta(m.key)}
-                        disabled={lvl >= 5 || save.gold < cost}
-                        className="rounded-lg border border-white/10 bg-white/[0.03] p-2.5 text-left hover:border-[#c9953b]/50 disabled:opacity-45"
-                      >
-                        <div className="text-xs font-medium text-[#f0e6d2]">
-                          {lang === 'ru' ? m.labelRu : m.labelEn}
-                        </div>
-                        <div className="text-[11px] text-[#8ee3a6] font-mono-num">{m.bonus}/lvl</div>
-                        <div className="mt-1 text-[11px] font-mono-num text-[#f3c978]">
-                          Lv.{lvl}/5 · {lvl >= 5 ? 'MAX' : `${cost}g`}
-                        </div>
-                      </button>
-                    );
-                  })}
+                <div>
+                  <div className="text-xs font-semibold uppercase tracking-wider text-[#d9b26a] mb-2.5">
+                    {t(lang, 'craftZoneProt')}
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                    {[2, 3, 4, 5].map((zId) => {
+                      const lvl = save.zoneRelics[zId] ?? 0;
+                      const cost = getDoublingCost(80, lvl);
+                      const canBuy = canUpgradeZoneRelic(save, zId);
+                      return (
+                        <button
+                          key={zId}
+                          onMouseEnter={onUiHover}
+                          onClick={() => handleUpgradeZoneRelic(zId)}
+                          disabled={!canBuy}
+                          className="rounded-lg border border-white/10 bg-white/[0.03] px-3 py-2.5 text-left text-xs hover:border-[#c89d54]/50 disabled:opacity-45 transition-colors"
+                        >
+                          <div className="font-semibold text-[#ebe3d3] truncate">{t(lang, `zone_${zId}`)}</div>
+                          <div className="mt-1 font-mono-num text-[11px] text-[#d9b26a]">
+                            Lv.{lvl}/5 · {lvl >= 5 ? 'MAX' : `${cost}g + ${lvl + 1}`}
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
               </div>
-            )}
-
-            {tab === 'settings' && (
-              <div className="space-y-3">
-                <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-5 gap-3 text-xs">
-                  <button
-                    onClick={() =>
-                      onUpdateSave((p) => ({ ...p, language: p.language === 'ru' ? 'en' : 'ru' }))
-                    }
-                    className="rounded-lg border border-white/10 bg-white/[0.03] px-3 py-2.5 text-left hover:border-white/25 transition-colors"
-                  >
-                    <div className="text-[#9c9488]">{t(lang, 'settingLanguage')}</div>
-                    <div className="mt-0.5 font-semibold text-[#f0e6d2]">
-                      {save.language === 'ru' ? 'Русский (RU)' : 'English (EN)'}
-                    </div>
-                  </button>
-
-                  <button
-                    onClick={() => onUpdateSave((p) => ({ ...p, invulnerable: !p.invulnerable }))}
-                    className={`rounded-lg border px-3 py-2.5 text-left transition-colors ${
-                      save.invulnerable
-                        ? 'border-[#52e38c]/50 bg-[#52e38c]/10'
-                        : 'border-white/10 bg-white/[0.03] hover:border-white/25'
-                    }`}
-                  >
-                    <div className="text-[#9c9488]">{t(lang, 'settingInvuln')}</div>
-                    <div className="mt-0.5 font-semibold text-[#f0e6d2]">
-                      {save.invulnerable ? t(lang, 'invulnOn') : t(lang, 'invulnOff')}
-                    </div>
-                  </button>
-
-                  <button
-                    onClick={() =>
-                      onUpdateSave((p) => ({ ...p, ultCutsceneEnabled: !p.ultCutsceneEnabled }))
-                    }
-                    className="rounded-lg border border-white/10 bg-white/[0.03] px-3 py-2.5 text-left hover:border-white/25 transition-colors"
-                  >
-                    <div className="text-[#9c9488]">{t(lang, 'settingCutscene')}</div>
-                    <div className="mt-0.5 font-semibold text-[#f0e6d2]">
-                      {save.ultCutsceneEnabled ? 'ON' : 'OFF'}
-                    </div>
-                  </button>
-
-                  <button
-                    onClick={() =>
-                      onUpdateSave((p) => ({
-                        ...p,
-                        halloweenOverride:
-                          p.halloweenOverride === 'auto'
-                            ? 'on'
-                            : p.halloweenOverride === 'on'
-                            ? 'off'
-                            : 'auto',
-                      }))
-                    }
-                    className="rounded-lg border border-white/10 bg-white/[0.03] px-3 py-2.5 text-left hover:border-white/25 transition-colors"
-                  >
-                    <div className="text-[#9c9488]">{t(lang, 'settingHalloween')}</div>
-                    <div className="mt-0.5 font-semibold text-[#f0e6d2]">
-                      {save.halloweenOverride === 'auto'
-                        ? t(lang, 'halloweenAuto')
-                        : save.halloweenOverride === 'on'
-                        ? t(lang, 'halloweenOn')
-                        : t(lang, 'halloweenOff')}
-                    </div>
-                  </button>
-
-                  <button
-                    onClick={() =>
-                      onUpdateSave((p) => ({
-                        ...p,
-                        fpsLimit:
-                          p.fpsLimit === 240 ? 0 : p.fpsLimit === 0 ? 60 : p.fpsLimit === 60 ? 120 : 240,
-                      }))
-                    }
-                    className="rounded-lg border border-white/10 bg-white/[0.03] px-3 py-2.5 text-left hover:border-white/25 transition-colors"
-                  >
-                    <div className="text-[#9c9488]">{t(lang, 'fpsLimitSetting')}</div>
-                    <div className="mt-0.5 font-mono-num font-semibold text-[#8be8ff]">
-                      {save.fpsLimit === 0 ? t(lang, 'fpsUncapped') : `${save.fpsLimit} FPS`}
-                    </div>
-                  </button>
-                </div>
-
-                <div className="flex flex-wrap items-center justify-between gap-3 pt-1 text-xs">
-                  <button
-                    onClick={async () => {
-                      const res = await tauriBridge.testHapticsDiagnostic();
-                      setHapticStatus(res);
-                    }}
-                    className="flex items-center gap-2 rounded-lg border border-[#c9953b]/40 bg-[#c9953b]/15 px-3 py-2 font-medium text-[#f3c978] hover:bg-[#c9953b]/25 transition-colors"
-                  >
-                    <Gamepad2 className="h-3.5 w-3.5" />
-                    <span>{t(lang, 'testHapticsBtn')}</span>
-                  </button>
-                  {hapticStatus && (
-                    <span className="font-mono-num text-[11px] text-[#8be8ff]">{hapticStatus}</span>
-                  )}
-                </div>
+            ) : (
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+                {metaKeys.map((m) => {
+                  const lvl = save.metaUpgrades[m.key];
+                  const cost = getDoublingCost(50, lvl);
+                  return (
+                    <button
+                      key={m.key}
+                      onMouseEnter={onUiHover}
+                      onClick={() => handleBuyMeta(m.key)}
+                      disabled={lvl >= 5 || save.gold < cost}
+                      className="rounded-xl border border-white/10 bg-white/[0.03] p-4 text-left hover:border-[#c89d54]/50 disabled:opacity-45 transition-colors"
+                    >
+                      <div className="text-xs font-semibold text-[#ebe3d3]">
+                        {lang === 'ru' ? m.labelRu : m.labelEn}
+                      </div>
+                      <div className="mt-1 text-[11px] text-[#9ab89c] font-mono-num">{m.bonus}/lvl</div>
+                      <div className="mt-2 text-xs font-mono-num font-bold text-[#d9b26a]">
+                        Lv.{lvl}/5 · {lvl >= 5 ? 'MAX' : `${cost}g`}
+                      </div>
+                    </button>
+                  );
+                })}
               </div>
             )}
           </div>
-        )}
+        </main>
+        <div />
       </div>
+    );
+  }
+
+  // ==========================================================================
+  // 5. LOAD GAME & SETTINGS SUBSCREENS (Clean Minimal Obsidian Panels)
+  // ==========================================================================
+  return (
+    <div className="fixed inset-0 z-10 flex flex-col justify-between bg-[#08090e] p-5 md:p-8 text-[#ebe3d3]">
+      <header className="mx-auto flex w-full max-w-[960px] items-center justify-between">
+        <div className="flex items-center gap-3">
+          <button
+            onMouseEnter={onUiHover}
+            onClick={() => navigate('main_menu')}
+            className="flex items-center gap-2 rounded-lg border border-white/15 bg-[#10131c] px-3.5 py-2 text-xs md:text-sm font-medium text-[#e7dfd1] hover:border-[#c89d54]/60 transition-colors"
+          >
+            <ArrowLeft className="h-4 w-4 text-[#c89d54]" />
+            <span>{t(lang, 'backToMenu')}</span>
+          </button>
+          <h2 className="font-display text-xl font-bold text-[#f3ead8]">
+            {screen === 'load_menu' ? t(lang, 'menuLoad') : t(lang, 'menuSettings')}
+          </h2>
+        </div>
+
+        <Sliders className="h-5 w-5 text-[#c89d54]" />
+      </header>
+
+      <main className="mx-auto my-auto w-full max-w-[960px] rounded-xl border border-white/12 bg-[#10131c] p-6 shadow-2xl">
+        {screen === 'load_menu' ? (
+          <div className="space-y-4">
+            {slotNotice && <div className="text-xs font-medium text-[#d9b26a]">{slotNotice}</div>}
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+              {slots.map((slot) => (
+                <div
+                  key={slot.slotId}
+                  className="flex flex-col justify-between rounded-xl border border-white/10 bg-white/[0.03] p-4"
+                >
+                  <div>
+                    <div className="flex items-center justify-between border-b border-white/10 pb-2">
+                      <span className="font-display text-sm font-bold text-[#ebe3d3]">
+                        {t(lang, 'saveSlotLabel')} {slot.slotId}
+                      </span>
+                      {!slot.empty && slot.savedAt && (
+                        <span className="font-mono-num text-[11px] text-[#9c9488]">
+                          {new Date(slot.savedAt).toLocaleTimeString([], {
+                            hour: '2-digit',
+                            minute: '2-digit',
+                          })}
+                        </span>
+                      )}
+                    </div>
+
+                    {slot.empty ? (
+                      <div className="py-6 text-center text-xs text-[#8a8275]">{t(lang, 'emptySlot')}</div>
+                    ) : (
+                      <div className="mt-3 space-y-1.5 text-xs">
+                        <div className="font-semibold text-[#d9b26a]">
+                          {t(lang, `hero_${slot.heroId}`)} · {t(lang, `zone_${slot.zoneId}`)}
+                        </div>
+                        <div className="font-mono-num text-[#cfc7ba]">
+                          {t(lang, 'gold')}: {slot.gold}g · {t(lang, 'slotMetaUpgrades')}: {slot.totalUpgrades}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="mt-4 flex gap-2">
+                    <button
+                      disabled={slot.empty}
+                      onMouseEnter={onUiHover}
+                      onClick={() => {
+                        const loaded = loadFromSlot(slot.slotId);
+                        if (loaded) {
+                          onUiClick();
+                          onUpdateSave(() => loaded);
+                          setScreen('prep_hub');
+                        }
+                      }}
+                      className="flex-1 flex items-center justify-center gap-1.5 rounded-lg bg-[#c89d54] py-2 text-xs font-semibold text-[#0b0b0f] hover:bg-[#dab168] disabled:opacity-35 transition-colors"
+                    >
+                      <FolderDown className="h-3.5 w-3.5" />
+                      <span>{t(lang, 'loadBtn')}</span>
+                    </button>
+
+                    {!slot.empty && (
+                      <button
+                        onMouseEnter={onUiHover}
+                        onClick={() => {
+                          onUiClick();
+                          deleteSaveSlot(slot.slotId);
+                          setSlots(listSaveSlots());
+                        }}
+                        className="rounded-lg border border-white/15 bg-white/[0.04] px-2.5 py-2 text-[#a89f92] hover:text-[#d9626e] transition-colors"
+                        aria-label={t(lang, 'deleteBtn')}
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        ) : (
+          <div className="space-y-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3 text-xs">
+              <button
+                onMouseEnter={onUiHover}
+                onClick={() => {
+                  onUiClick();
+                  onUpdateSave((p) => ({ ...p, language: p.language === 'ru' ? 'en' : 'ru' }));
+                }}
+                className="rounded-xl border border-white/10 bg-white/[0.03] px-4 py-3 text-left hover:border-white/25 transition-colors"
+              >
+                <div className="text-[#9c9488]">{t(lang, 'settingLanguage')}</div>
+                <div className="mt-1 font-semibold text-sm text-[#f0e6d2]">
+                  {save.language === 'ru' ? 'Русский (RU)' : 'English (EN)'}
+                </div>
+              </button>
+
+              <div className="rounded-xl border border-white/10 bg-white/[0.03] px-4 py-3">
+                <div className="flex items-center justify-between text-[#9c9488]">
+                  <span>{t(lang, 'settingVolume')}</span>
+                  <span className="font-mono-num font-semibold text-[#e6be72]">
+                    {Math.round(save.soundVolume * 100)}%
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={100}
+                  value={Math.round(save.soundVolume * 100)}
+                  onChange={(e) =>
+                    onUpdateSave((p) => ({ ...p, soundVolume: Number(e.target.value) / 100 }))
+                  }
+                  className="mt-2.5 w-full accent-[#c89d54] cursor-pointer"
+                />
+              </div>
+
+              <button
+                onMouseEnter={onUiHover}
+                onClick={() => {
+                  onUiClick();
+                  onUpdateSave((p) => ({
+                    ...p,
+                    fpsLimit:
+                      p.fpsLimit === 240 ? 0 : p.fpsLimit === 0 ? 60 : p.fpsLimit === 60 ? 120 : 240,
+                  }));
+                }}
+                className="rounded-xl border border-white/10 bg-white/[0.03] px-4 py-3 text-left hover:border-white/25 transition-colors"
+              >
+                <div className="text-[#9c9488]">{t(lang, 'fpsLimitSetting')}</div>
+                <div className="mt-1 font-mono-num font-semibold text-sm text-[#9cb5c4]">
+                  {save.fpsLimit === 0 ? t(lang, 'fpsUncapped') : `${save.fpsLimit} FPS`}
+                </div>
+              </button>
+
+              <button
+                onMouseEnter={onUiHover}
+                onClick={() => {
+                  onUiClick();
+                  onUpdateSave((p) => ({ ...p, ultCutsceneEnabled: !p.ultCutsceneEnabled }));
+                }}
+                className="rounded-xl border border-white/10 bg-white/[0.03] px-4 py-3 text-left hover:border-white/25 transition-colors"
+              >
+                <div className="text-[#9c9488]">{t(lang, 'settingCutscene')}</div>
+                <div className="mt-1 font-semibold text-sm text-[#f0e6d2]">
+                  {save.ultCutsceneEnabled ? 'ON' : 'OFF'}
+                </div>
+              </button>
+
+              <button
+                onMouseEnter={onUiHover}
+                onClick={() => {
+                  onUiClick();
+                  onUpdateSave((p) => ({
+                    ...p,
+                    halloweenOverride:
+                      p.halloweenOverride === 'auto'
+                        ? 'on'
+                        : p.halloweenOverride === 'on'
+                        ? 'off'
+                        : 'auto',
+                  }));
+                }}
+                className="rounded-xl border border-white/10 bg-white/[0.03] px-4 py-3 text-left hover:border-white/25 transition-colors"
+              >
+                <div className="text-[#9c9488]">{t(lang, 'settingHalloween')}</div>
+                <div className="mt-1 font-semibold text-sm text-[#f0e6d2]">
+                  {save.halloweenOverride === 'auto'
+                    ? t(lang, 'halloweenAuto')
+                    : save.halloweenOverride === 'on'
+                    ? t(lang, 'halloweenOn')
+                    : t(lang, 'halloweenOff')}
+                </div>
+              </button>
+
+              <button
+                onMouseEnter={onUiHover}
+                onClick={() => {
+                  onUiClick();
+                  onUpdateSave((p) => ({ ...p, invulnerable: !p.invulnerable }));
+                }}
+                className={`rounded-xl border px-4 py-3 text-left transition-colors ${
+                  save.invulnerable
+                    ? 'border-[#8aa88e]/55 bg-[#8aa88e]/10'
+                    : 'border-white/10 bg-white/[0.03] hover:border-white/25'
+                }`}
+              >
+                <div className="text-[#9c9488] flex items-center gap-1.5">
+                  <Shield className="h-3.5 w-3.5" />
+                  {t(lang, 'settingInvuln')}
+                </div>
+                <div className="mt-1 font-semibold text-sm text-[#f0e6d2]">
+                  {save.invulnerable ? t(lang, 'invulnOn') : t(lang, 'invulnOff')}
+                </div>
+              </button>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-white/10 bg-white/[0.02] p-4 text-xs">
+              <button
+                onMouseEnter={onUiHover}
+                onClick={() => {
+                  onUiClick();
+                  onUpdateSave((p) => ({ ...p, showDebugControls: !p.showDebugControls }));
+                }}
+                className="flex items-center gap-3 text-left"
+              >
+                <div
+                  className={`h-5 w-9 rounded-md border p-0.5 transition-colors ${
+                    save.showDebugControls
+                      ? 'border-[#c89d54] bg-[#c89d54]/30'
+                      : 'border-white/20 bg-white/[0.05]'
+                  }`}
+                >
+                  <div
+                    className={`h-3.5 w-3.5 rounded-sm bg-[#e6be72] transition-transform ${
+                      save.showDebugControls ? 'translate-x-4' : 'translate-x-0'
+                    }`}
+                  />
+                </div>
+                <div>
+                  <div className="font-semibold text-[#f0e6d2]">
+                    {t(lang, 'devModeSetting')}:{' '}
+                    {save.showDebugControls ? t(lang, 'devModeOn') : t(lang, 'devModeOff')}
+                  </div>
+                  <div className="text-[11px] text-[#9c9488]">{t(lang, 'devModeDesc')}</div>
+                </div>
+              </button>
+
+              <div className="flex items-center gap-3">
+                {hapticStatus && (
+                  <span className="font-mono-num text-[11px] text-[#9cb5c4]">{hapticStatus}</span>
+                )}
+                <button
+                  onMouseEnter={onUiHover}
+                  onClick={async () => {
+                    onUiClick();
+                    const res = await tauriBridge.testHapticsDiagnostic();
+                    setHapticStatus(res);
+                  }}
+                  className="flex items-center gap-2 rounded-lg border border-[#c89d54]/40 bg-[#c89d54]/15 px-3 py-2 font-medium text-[#e6be72] hover:bg-[#c89d54]/25 transition-colors"
+                >
+                  <Gamepad2 className="h-3.5 w-3.5" />
+                  <span>{t(lang, 'testHapticsBtn')}</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+      </main>
+      <div />
     </div>
   );
 };

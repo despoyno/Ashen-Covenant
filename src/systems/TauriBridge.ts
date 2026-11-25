@@ -119,6 +119,20 @@ class TauriBridge {
     const nativePart = tauri ? 'Tauri HID: Active' : 'Web Preview Mode';
     return `${gpPart} · ${audioPart} · ${nativePart}`;
   }
+
+  exitApp(): boolean {
+    const win = window as TauriInternalsWindow;
+    if (win.__TAURI_INTERNALS__?.invoke) {
+      win.__TAURI_INTERNALS__.invoke('exit_app').catch(() => {});
+      return true;
+    }
+    try {
+      window.close();
+    } catch {
+      // Browser tab may block script window.close()
+    }
+    return false;
+  }
 }
 
 export const tauriBridge = new TauriBridge();

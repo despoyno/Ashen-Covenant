@@ -32,14 +32,20 @@ export function buildEnemyModel(
   const hitMeshes: THREE.Mesh[] = [];
 
   // Ground shadow disc
-  const shadowRadius =
-    type === 'sahur' || type === 'plague_doctor'
-      ? 1.35
-      : type === 'mini_boss_1' || type === 'mini_boss_2'
-      ? 1.25
-      : type === 'plague_knight'
-      ? 0.82
-      : 0.5;
+  const isFinalBoss =
+    type === 'sahur' ||
+    type === 'plague_doctor' ||
+    type === 'blight_matriarch' ||
+    type === 'ashen_behemoth' ||
+    type === 'blight_archon' ||
+    type === 'void_sovereign';
+  const shadowRadius = isFinalBoss
+    ? 1.45
+    : type === 'mini_boss_1' || type === 'mini_boss_2'
+    ? 1.25
+    : type === 'plague_knight' || type === 'gargoyle'
+    ? 0.85
+    : 0.52;
   const shadow = new THREE.Mesh(
     new THREE.CircleGeometry(shadowRadius, 18),
     new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.44, depthWrite: false })
@@ -419,6 +425,561 @@ export function buildEnemyModel(
     };
   }
 
+  if (type === 'mire_crawler') {
+    const shellMat = new THREE.MeshStandardMaterial({ color: 0x2f422b, roughness: 0.72, metalness: 0.14 });
+    const sacMat = new THREE.MeshStandardMaterial({
+      color: 0x76e053,
+      emissive: 0x3ba822,
+      emissiveIntensity: 1.4,
+      roughness: 0.35,
+    });
+    const fangMat = new THREE.MeshStandardMaterial({ color: 0xd9d2b8, roughness: 0.45 });
+
+    body.position.y = 0.34;
+    const carapace = track(new THREE.Mesh(new THREE.SphereGeometry(0.38, 10, 8), shellMat));
+    carapace.scale.set(1.15, 0.7, 1.45);
+    body.add(carapace);
+
+    // Glowing dorsal plague sacs
+    for (let s = 0; s < 3; s++) {
+      const sac = track(new THREE.Mesh(new THREE.SphereGeometry(0.14 - s * 0.02, 8, 8), sacMat));
+      sac.position.set(s === 1 ? 0.12 : -0.08 * s, 0.24, 0.12 - s * 0.22);
+      body.add(sac);
+    }
+
+    head.position.set(0, 0.05, 0.48);
+    const mandL = track(new THREE.Mesh(new THREE.ConeGeometry(0.06, 0.28, 6), fangMat));
+    mandL.rotation.x = Math.PI / 2.2;
+    mandL.rotation.z = 0.28;
+    mandL.position.set(-0.12, -0.02, 0.12);
+    const mandR = mandL.clone();
+    mandR.rotation.z = -0.28;
+    mandR.position.x = 0.12;
+    head.add(mandL, mandR);
+    body.add(head);
+
+    const makeCrawlerLeg = (x: number, z: number) => {
+      const g = new THREE.Group();
+      g.position.set(x, -0.02, z);
+      const limb = track(new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.025, 0.36, 6), shellMat));
+      limb.position.set(x > 0 ? 0.1 : -0.1, -0.14, 0);
+      limb.rotation.z = x > 0 ? -0.45 : 0.45;
+      g.add(limb);
+      body.add(g);
+      return g;
+    };
+    const leftLeg = makeCrawlerLeg(-0.34, 0.22);
+    const rightLeg = makeCrawlerLeg(0.34, 0.22);
+    const backLeftLeg = makeCrawlerLeg(-0.34, -0.2);
+    const backRightLeg = makeCrawlerLeg(0.34, -0.2);
+
+    return {
+      group: root,
+      rig: { root, body, head, leftLeg, rightLeg, backLeftLeg, backRightLeg, hitMeshes },
+      radius: 0.58,
+    };
+  }
+
+  if (type === 'ash_wraith') {
+    const shroudMat = new THREE.MeshStandardMaterial({ color: 0x2a2426, roughness: 0.88, metalness: 0.1 });
+    const emberMat = new THREE.MeshStandardMaterial({
+      color: 0xff6b2b,
+      emissive: 0xff3c12,
+      emissiveIntensity: 1.75,
+    });
+    const boneMat = new THREE.MeshStandardMaterial({ color: 0x9c8c82, roughness: 0.6 });
+
+    body.position.y = 0.92;
+    const cloak = track(new THREE.Mesh(new THREE.ConeGeometry(0.36, 1.18, 9), shroudMat));
+    cloak.position.y = 0.12;
+    const core = new THREE.Mesh(new THREE.OctahedronGeometry(0.16, 0), emberMat);
+    core.position.set(0, 0.36, 0.12);
+    body.add(cloak, core);
+
+    head.position.set(0, 0.78, 0);
+    const cowl = track(new THREE.Mesh(new THREE.ConeGeometry(0.24, 0.44, 8), shroudMat));
+    cowl.position.y = 0.16;
+    const visage = track(new THREE.Mesh(new THREE.SphereGeometry(0.14, 8, 8), boneMat));
+    visage.position.set(0, 0.08, 0.06);
+    const eyeL = new THREE.Mesh(new THREE.SphereGeometry(0.03, 6, 6), emberMat);
+    eyeL.position.set(-0.05, 0.1, 0.17);
+    const eyeR = eyeL.clone();
+    eyeR.position.x = 0.05;
+    head.add(cowl, visage, eyeL, eyeR);
+    body.add(head);
+
+    const leftArm = new THREE.Group();
+    leftArm.position.set(-0.28, 0.56, 0);
+    leftArm.add(track(new THREE.Mesh(new THREE.ConeGeometry(0.07, 0.55, 6), shroudMat)).translateY(-0.24));
+    const rightArm = new THREE.Group();
+    rightArm.position.set(0.28, 0.56, 0);
+    rightArm.add(track(new THREE.Mesh(new THREE.ConeGeometry(0.07, 0.55, 6), shroudMat)).translateY(-0.24));
+    body.add(leftArm, rightArm);
+
+    return {
+      group: root,
+      rig: { root, body, head, leftArm, rightArm, hitMeshes },
+      radius: 0.54,
+    };
+  }
+
+  if (type === 'cinder_imp') {
+    const skinMat = new THREE.MeshStandardMaterial({ color: 0x5c2019, roughness: 0.72, metalness: 0.12 });
+    const hornMat = new THREE.MeshStandardMaterial({ color: 0x1e1818, roughness: 0.5 });
+    const fireMat = new THREE.MeshStandardMaterial({
+      color: 0xff8c2b,
+      emissive: 0xff5214,
+      emissiveIntensity: 1.7,
+    });
+
+    body.position.y = 0.52;
+    const torso = track(new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.22, 0.52, 8), skinMat));
+    torso.position.y = 0.24;
+    const sigil = new THREE.Mesh(new THREE.OctahedronGeometry(0.11, 0), fireMat);
+    sigil.position.set(0, 0.28, 0.18);
+    body.add(torso, sigil);
+
+    head.position.set(0, 0.56, 0.04);
+    const cranium = track(new THREE.Mesh(new THREE.SphereGeometry(0.18, 9, 8), skinMat));
+    cranium.position.y = 0.12;
+    const hornL = track(new THREE.Mesh(new THREE.ConeGeometry(0.05, 0.3, 6), hornMat));
+    hornL.position.set(-0.13, 0.28, -0.02);
+    hornL.rotation.z = 0.45;
+    hornL.rotation.x = -0.25;
+    const hornR = hornL.clone();
+    hornR.position.x = 0.13;
+    hornR.rotation.z = -0.45;
+    const eyeL = new THREE.Mesh(new THREE.SphereGeometry(0.032, 6, 6), fireMat);
+    eyeL.position.set(-0.06, 0.13, 0.15);
+    const eyeR = eyeL.clone();
+    eyeR.position.x = 0.06;
+    head.add(cranium, hornL, hornR, eyeL, eyeR);
+    body.add(head);
+
+    const makeImpLimb = (x: number, y: number, len: number) => {
+      const g = new THREE.Group();
+      g.position.set(x, y, 0);
+      g.add(track(new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.035, len, 6), skinMat)).translateY(-len / 2));
+      body.add(g);
+      return g;
+    };
+    const leftLeg = makeImpLimb(-0.12, 0.04, 0.52);
+    const rightLeg = makeImpLimb(0.12, 0.04, 0.52);
+    const leftArm = makeImpLimb(-0.24, 0.44, 0.44);
+    const rightArm = makeImpLimb(0.24, 0.44, 0.44);
+    const tail = new THREE.Group();
+    tail.position.set(0, 0.08, -0.18);
+    const tSpike = track(new THREE.Mesh(new THREE.ConeGeometry(0.04, 0.52, 6), hornMat));
+    tSpike.rotation.x = -Math.PI / 2.4;
+    tSpike.position.z = -0.22;
+    tail.add(tSpike);
+    body.add(tail);
+
+    return {
+      group: root,
+      rig: { root, body, head, leftArm, rightArm, leftLeg, rightLeg, tail, hitMeshes },
+      radius: 0.48,
+    };
+  }
+
+  if (type === 'gargoyle') {
+    const stoneMat = new THREE.MeshStandardMaterial({
+      color: 0x3b384d,
+      map: textures.carvedStone,
+      roughness: 0.65,
+      metalness: 0.25,
+    });
+    const runeMat = new THREE.MeshStandardMaterial({
+      color: 0xb17bff,
+      emissive: 0x8544f0,
+      emissiveIntensity: 1.5,
+    });
+
+    body.position.y = 0.86;
+    const torso = track(new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.72, 0.42), stoneMat));
+    torso.position.y = 0.36;
+    body.add(torso);
+
+    // Chiseled gargoyle wings
+    const wingL = track(new THREE.Mesh(new THREE.BoxGeometry(0.88, 0.62, 0.08), stoneMat));
+    wingL.position.set(-0.56, 0.56, -0.24);
+    wingL.rotation.set(0.15, -0.35, 0.35);
+    const wingR = track(new THREE.Mesh(new THREE.BoxGeometry(0.88, 0.62, 0.08), stoneMat));
+    wingR.position.set(0.56, 0.56, -0.24);
+    wingR.rotation.set(0.15, 0.35, -0.35);
+    body.add(wingL, wingR);
+
+    head.position.set(0, 0.82, 0.06);
+    const headMesh = track(new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.3, 0.32), stoneMat));
+    headMesh.position.y = 0.14;
+    const hornL = track(new THREE.Mesh(new THREE.ConeGeometry(0.055, 0.34, 6), stoneMat));
+    hornL.position.set(-0.14, 0.34, -0.04);
+    hornL.rotation.z = 0.35;
+    const hornR = hornL.clone();
+    hornR.position.x = 0.14;
+    hornR.rotation.z = -0.35;
+    const eyeL = new THREE.Mesh(new THREE.SphereGeometry(0.036, 6, 6), runeMat);
+    eyeL.position.set(-0.07, 0.16, 0.17);
+    const eyeR = eyeL.clone();
+    eyeR.position.x = 0.07;
+    head.add(headMesh, hornL, hornR, eyeL, eyeR);
+    body.add(head);
+
+    const makeStoneLimb = (x: number, y: number, len: number) => {
+      const g = new THREE.Group();
+      g.position.set(x, y, 0);
+      g.add(track(new THREE.Mesh(new THREE.BoxGeometry(0.15, len, 0.16), stoneMat)).translateY(-len / 2));
+      body.add(g);
+      return g;
+    };
+    const leftLeg = makeStoneLimb(-0.17, 0, 0.82);
+    const rightLeg = makeStoneLimb(0.17, 0, 0.82);
+    const leftArm = makeStoneLimb(-0.36, 0.6, 0.62);
+    const rightArm = makeStoneLimb(0.36, 0.6, 0.62);
+
+    return {
+      group: root,
+      rig: { root, body, head, leftArm, rightArm, leftLeg, rightLeg, hitMeshes },
+      radius: 0.72,
+    };
+  }
+
+  if (type === 'void_stalker') {
+    const obsidianMat = new THREE.MeshStandardMaterial({ color: 0x191324, roughness: 0.32, metalness: 0.68 });
+    const bladeMat = new THREE.MeshStandardMaterial({
+      color: 0xf2466e,
+      emissive: 0xc81e48,
+      emissiveIntensity: 1.55,
+      roughness: 0.25,
+    });
+
+    body.position.y = 0.72;
+    const torso = track(new THREE.Mesh(new THREE.ConeGeometry(0.28, 0.92, 6), obsidianMat));
+    torso.rotation.x = Math.PI;
+    torso.position.y = 0.38;
+    body.add(torso);
+
+    for (let sp = 0; sp < 3; sp++) {
+      const spine = track(new THREE.Mesh(new THREE.ConeGeometry(0.06, 0.38, 5), bladeMat));
+      spine.position.set(0, 0.26 + sp * 0.22, -0.2);
+      spine.rotation.x = -0.75;
+      body.add(spine);
+    }
+
+    head.position.set(0, 0.86, 0.1);
+    const helm = track(new THREE.Mesh(new THREE.ConeGeometry(0.18, 0.44, 6), obsidianMat));
+    helm.rotation.x = Math.PI / 2.6;
+    const visor = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.05, 0.08), bladeMat);
+    visor.position.set(0, 0.02, 0.16);
+    head.add(helm, visor);
+    body.add(head);
+
+    const makeStalkerLeg = (x: number) => {
+      const g = new THREE.Group();
+      g.position.set(x, 0, 0);
+      g.add(track(new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.04, 0.72, 6), obsidianMat)).translateY(-0.36));
+      body.add(g);
+      return g;
+    };
+    const leftLeg = makeStalkerLeg(-0.14);
+    const rightLeg = makeStalkerLeg(0.14);
+
+    const leftArm = new THREE.Group();
+    leftArm.position.set(-0.3, 0.64, 0);
+    leftArm.add(track(new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.65, 0.14), bladeMat)).translateY(-0.3).translateZ(0.14));
+    const rightArm = new THREE.Group();
+    rightArm.position.set(0.3, 0.64, 0);
+    rightArm.add(track(new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.65, 0.14), bladeMat)).translateY(-0.3).translateZ(0.14));
+    body.add(leftArm, rightArm);
+
+    return {
+      group: root,
+      rig: { root, body, head, leftArm, rightArm, leftLeg, rightLeg, hitMeshes },
+      radius: 0.58,
+    };
+  }
+
+  if (type === 'astral_sentinel') {
+    const brassMat = new THREE.MeshStandardMaterial({ color: 0x38344c, roughness: 0.3, metalness: 0.86 });
+    const crystalMat = new THREE.MeshStandardMaterial({
+      color: 0x8ad0ff,
+      emissive: 0x458cff,
+      emissiveIntensity: 1.6,
+      roughness: 0.18,
+    });
+
+    body.position.y = 1.05;
+    const core = track(new THREE.Mesh(new THREE.OctahedronGeometry(0.36, 0), crystalMat));
+    body.add(core);
+    head.position.set(0, 0.54, 0);
+    const crown = track(new THREE.Mesh(new THREE.ConeGeometry(0.18, 0.34, 4), brassMat));
+    head.add(crown);
+    body.add(head);
+
+    const orbitGroup = new THREE.Group();
+    orbitGroup.position.y = 1.05;
+    const ring1 = track(new THREE.Mesh(new THREE.TorusGeometry(0.62, 0.045, 6, 20), brassMat));
+    ring1.rotation.x = Math.PI / 3;
+    const ring2 = track(new THREE.Mesh(new THREE.TorusGeometry(0.76, 0.035, 6, 20), crystalMat));
+    ring2.rotation.y = Math.PI / 4;
+    orbitGroup.add(ring1, ring2);
+    root.add(orbitGroup);
+
+    return {
+      group: root,
+      rig: { root, body, head, orbitGroup, hitMeshes },
+      radius: 0.68,
+    };
+  }
+
+  if (type === 'blight_matriarch') {
+    const vestMat = new THREE.MeshStandardMaterial({ color: 0x1b2c22, roughness: 0.72, metalness: 0.18 });
+    const blightMat = new THREE.MeshStandardMaterial({
+      color: 0x7df264,
+      emissive: 0x3eb828,
+      emissiveIntensity: 1.55,
+    });
+    const boneMat = new THREE.MeshStandardMaterial({ color: 0xdfd8c6, roughness: 0.45 });
+
+    body.position.y = 1.15;
+    const robe = track(new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.86, 2.05, 12), vestMat));
+    robe.position.y = 0.32;
+    const chestSigil = new THREE.Mesh(new THREE.OctahedronGeometry(0.24, 0), blightMat);
+    chestSigil.position.set(0, 0.82, 0.36);
+    body.add(robe, chestSigil);
+
+    // 4 tattered plague wings
+    for (const side of [-1, 1]) {
+      const upperWing = track(new THREE.Mesh(new THREE.BoxGeometry(1.45, 0.55, 0.08), vestMat));
+      upperWing.position.set(side * 0.92, 1.05, -0.32);
+      upperWing.rotation.set(0.15, side * 0.3, side * -0.4);
+      const lowerWing = track(new THREE.Mesh(new THREE.BoxGeometry(1.05, 0.4, 0.08), blightMat));
+      lowerWing.position.set(side * 0.74, 0.55, -0.34);
+      lowerWing.rotation.set(0.1, side * 0.25, side * 0.25);
+      body.add(upperWing, lowerWing);
+    }
+
+    head.position.set(0, 1.48, 0);
+    const skull = track(new THREE.Mesh(new THREE.SphereGeometry(0.26, 10, 10), boneMat));
+    skull.position.y = 0.14;
+    const crownHalo = new THREE.Mesh(new THREE.TorusGeometry(0.46, 0.045, 8, 24), blightMat);
+    crownHalo.position.set(0, 0.26, -0.14);
+    head.add(skull, crownHalo);
+    body.add(head);
+
+    const leftArm = new THREE.Group();
+    leftArm.position.set(-0.48, 1.02, 0);
+    leftArm.add(track(new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.08, 0.82, 8), vestMat)).translateY(-0.36));
+    const rightArm = new THREE.Group();
+    rightArm.position.set(0.48, 1.02, 0);
+    rightArm.add(track(new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.08, 0.82, 8), vestMat)).translateY(-0.36));
+    const censerStaff = track(new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 2.35, 8), boneMat));
+    censerStaff.position.set(0, -0.25, 0.34);
+    const censerOrb = new THREE.Mesh(new THREE.OctahedronGeometry(0.22, 0), blightMat);
+    censerOrb.position.set(0, 0.95, 0.34);
+    rightArm.add(censerStaff, censerOrb);
+    body.add(leftArm, rightArm);
+
+    const orbitGroup = new THREE.Group();
+    orbitGroup.position.y = 1.65;
+    for (let i = 0; i < 6; i++) {
+      const spore = new THREE.Mesh(new THREE.SphereGeometry(0.14, 8, 8), blightMat);
+      const ang = (i * Math.PI * 2) / 6;
+      spore.position.set(Math.cos(ang) * 1.55, 0, Math.sin(ang) * 1.55);
+      orbitGroup.add(spore);
+    }
+    root.add(orbitGroup);
+
+    return {
+      group: root,
+      rig: { root, body, head, leftArm, rightArm, orbitGroup, hitMeshes },
+      radius: 1.32,
+    };
+  }
+
+  if (type === 'ashen_behemoth') {
+    const basaltMat = new THREE.MeshStandardMaterial({
+      color: 0x2c2220,
+      map: textures.carvedStone,
+      roughness: 0.7,
+      metalness: 0.3,
+    });
+    const magmaMat = new THREE.MeshStandardMaterial({
+      color: 0xff7029,
+      emissive: 0xff3b10,
+      emissiveIntensity: 1.7,
+    });
+
+    body.position.y = 1.25;
+    const torso = track(new THREE.Mesh(new THREE.BoxGeometry(1.45, 1.48, 0.96), basaltMat));
+    torso.position.y = 0.68;
+    const core = new THREE.Mesh(new THREE.SphereGeometry(0.42, 10, 10), magmaMat);
+    core.position.set(0, 0.72, 0.35);
+    body.add(torso, core);
+
+    head.position.set(0, 1.52, 0.08);
+    const skull = track(new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.46, 0.5), basaltMat));
+    skull.position.y = 0.22;
+    const hornL = track(new THREE.Mesh(new THREE.ConeGeometry(0.12, 0.76, 8), magmaMat));
+    hornL.position.set(-0.38, 0.42, 0.08);
+    hornL.rotation.z = 0.65;
+    hornL.rotation.x = 0.28;
+    const hornR = hornL.clone();
+    hornR.position.x = 0.38;
+    hornR.rotation.z = -0.65;
+    head.add(skull, hornL, hornR);
+    body.add(head);
+
+    const makeLeg = (x: number) => {
+      const g = new THREE.Group();
+      g.position.set(x, 0, 0);
+      g.add(track(new THREE.Mesh(new THREE.BoxGeometry(0.38, 1.24, 0.42), basaltMat)).translateY(-0.62));
+      body.add(g);
+      return g;
+    };
+    const leftLeg = makeLeg(-0.42);
+    const rightLeg = makeLeg(0.42);
+
+    const leftArm = new THREE.Group();
+    leftArm.position.set(-0.92, 1.22, 0);
+    leftArm.add(track(new THREE.Mesh(new THREE.BoxGeometry(0.32, 1.15, 0.32), basaltMat)).translateY(-0.56));
+    const rightArm = new THREE.Group();
+    rightArm.position.set(0.92, 1.22, 0);
+    rightArm.add(track(new THREE.Mesh(new THREE.BoxGeometry(0.32, 1.15, 0.32), basaltMat)).translateY(-0.56));
+    const maulHead = track(new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.54, 1.15), magmaMat));
+    maulHead.position.set(0, -1.12, 0.45);
+    rightArm.add(maulHead);
+    body.add(leftArm, rightArm);
+
+    return {
+      group: root,
+      rig: { root, body, head, leftArm, rightArm, leftLeg, rightLeg, hitMeshes },
+      radius: 1.4,
+    };
+  }
+
+  if (type === 'blight_archon') {
+    const armorMat = new THREE.MeshStandardMaterial({
+      color: 0x2d2444,
+      map: textures.metalBrushed,
+      roughness: 0.3,
+      metalness: 0.8,
+    });
+    const runeMat = new THREE.MeshStandardMaterial({
+      color: 0xb17bff,
+      emissive: 0x7e3df2,
+      emissiveIntensity: 1.65,
+    });
+
+    body.position.y = 1.22;
+    const torso = track(new THREE.Mesh(new THREE.ConeGeometry(0.75, 1.85, 8), armorMat));
+    torso.position.y = 0.55;
+    const sigil = new THREE.Mesh(new THREE.OctahedronGeometry(0.3, 0), runeMat);
+    sigil.position.set(0, 0.85, 0.42);
+    body.add(torso, sigil);
+
+    head.position.set(0, 1.58, 0);
+    const mitre = track(new THREE.Mesh(new THREE.ConeGeometry(0.34, 0.72, 6), armorMat));
+    mitre.position.y = 0.34;
+    const visor = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.08, 0.14), runeMat);
+    visor.position.set(0, 0.14, 0.22);
+    head.add(mitre, visor);
+    body.add(head);
+
+    const leftArm = new THREE.Group();
+    leftArm.position.set(-0.66, 1.12, 0);
+    leftArm.add(track(new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.1, 0.9, 8), armorMat)).translateY(-0.42));
+    const rightArm = new THREE.Group();
+    rightArm.position.set(0.66, 1.12, 0);
+    rightArm.add(track(new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.1, 0.9, 8), armorMat)).translateY(-0.42));
+    const spear = track(new THREE.Mesh(new THREE.ConeGeometry(0.12, 2.1, 6), runeMat));
+    spear.rotation.x = Math.PI / 2.2;
+    spear.position.set(0, -0.6, 0.7);
+    rightArm.add(spear);
+    body.add(leftArm, rightArm);
+
+    const orbitGroup = new THREE.Group();
+    orbitGroup.position.y = 1.75;
+    for (let r = 0; r < 2; r++) {
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(1.35 + r * 0.35, 0.04, 8, 28), runeMat);
+      ring.rotation.x = r === 0 ? Math.PI / 3 : -Math.PI / 4;
+      orbitGroup.add(ring);
+    }
+    root.add(orbitGroup);
+
+    return {
+      group: root,
+      rig: { root, body, head, leftArm, rightArm, orbitGroup, hitMeshes },
+      radius: 1.32,
+    };
+  }
+
+  if (type === 'void_sovereign') {
+    const abyssMat = new THREE.MeshStandardMaterial({
+      color: 0x160f20,
+      map: textures.metalBrushed,
+      roughness: 0.28,
+      metalness: 0.85,
+    });
+    const crimsonMat = new THREE.MeshStandardMaterial({
+      color: 0xff4668,
+      emissive: 0xd91a46,
+      emissiveIntensity: 1.8,
+    });
+    const goldMat = new THREE.MeshStandardMaterial({ color: 0xd8a852, roughness: 0.25, metalness: 0.9 });
+
+    body.position.y = 1.35;
+    const torso = track(new THREE.Mesh(new THREE.BoxGeometry(1.02, 1.48, 0.68), abyssMat));
+    torso.position.y = 0.7;
+    const singularity = new THREE.Mesh(new THREE.SphereGeometry(0.32, 14, 12), crimsonMat);
+    singularity.position.set(0, 0.82, 0.36);
+    body.add(torso, singularity);
+
+    head.position.set(0, 1.65, 0);
+    const helm = track(new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.34, 0.48, 8), abyssMat));
+    helm.position.y = 0.2;
+    const crown = track(new THREE.Mesh(new THREE.ConeGeometry(0.38, 0.56, 6), goldMat));
+    crown.position.y = 0.55;
+    const eyeBand = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.07, 0.14), crimsonMat);
+    eyeBand.position.set(0, 0.22, 0.26);
+    head.add(helm, crown, eyeBand);
+    body.add(head);
+
+    const leftLeg = new THREE.Group();
+    leftLeg.position.set(-0.32, 0, 0);
+    leftLeg.add(track(new THREE.Mesh(new THREE.BoxGeometry(0.3, 1.32, 0.34), abyssMat)).translateY(-0.66));
+    const rightLeg = new THREE.Group();
+    rightLeg.position.set(0.32, 0, 0);
+    rightLeg.add(track(new THREE.Mesh(new THREE.BoxGeometry(0.3, 1.32, 0.34), abyssMat)).translateY(-0.66));
+    body.add(leftLeg, rightLeg);
+
+    const leftArm = new THREE.Group();
+    leftArm.position.set(-0.74, 1.24, 0);
+    leftArm.add(track(new THREE.Mesh(new THREE.BoxGeometry(0.22, 1.05, 0.22), abyssMat)).translateY(-0.48));
+    const rightArm = new THREE.Group();
+    rightArm.position.set(0.74, 1.24, 0);
+    rightArm.add(track(new THREE.Mesh(new THREE.BoxGeometry(0.22, 1.05, 0.22), abyssMat)).translateY(-0.48));
+    const voidBlade = track(new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.08, 2.55), crimsonMat));
+    voidBlade.position.set(0, -0.95, 1.05);
+    rightArm.add(voidBlade);
+    body.add(leftArm, rightArm);
+
+    const orbitGroup = new THREE.Group();
+    orbitGroup.position.y = 1.95;
+    const ringOuter = new THREE.Mesh(new THREE.TorusGeometry(1.85, 0.05, 8, 32), goldMat);
+    ringOuter.rotation.x = Math.PI / 2.6;
+    const ringInner = new THREE.Mesh(new THREE.TorusGeometry(1.42, 0.045, 8, 28), crimsonMat);
+    ringInner.rotation.y = Math.PI / 3;
+    orbitGroup.add(ringOuter, ringInner);
+    root.add(orbitGroup);
+
+    return {
+      group: root,
+      rig: { root, body, head, leftArm, rightArm, leftLeg, rightLeg, orbitGroup, hitMeshes },
+      radius: 1.42,
+    };
+  }
+
   // FINAL ANOMALY BOSS: TUNG TUNG TUNG SAHUR
   const woodMat = new THREE.MeshStandardMaterial({
     color: 0xb07042,
@@ -508,23 +1069,29 @@ export function animateEnemyRig(
   actionState: 'chase' | 'windup' | 'strike' | 'spin' | 'point' = 'chase'
 ): void {
   const spdFactor = Math.min(1.5, Math.max(0.45, speed / 3.2));
-  const cycle = time * (type === 'rat' ? 18 : type === 'sahur' ? 11 : 9) * spdFactor;
+  const cycle =
+    time *
+    (type === 'rat' || type === 'mire_crawler'
+      ? 18
+      : type === 'sahur' || type === 'void_sovereign'
+      ? 11
+      : 9) *
+    spdFactor;
   const swing = Math.sin(cycle) * 0.65;
 
-  if (type === 'rat') {
+  if (type === 'rat' || type === 'mire_crawler') {
     if (rig.leftLeg) rig.leftLeg.rotation.x = swing;
     if (rig.rightLeg) rig.rightLeg.rotation.x = -swing;
     if (rig.backLeftLeg) rig.backLeftLeg.rotation.x = -swing;
     if (rig.backRightLeg) rig.backRightLeg.rotation.x = swing;
     if (rig.tail) rig.tail.rotation.y = Math.sin(time * 14) * 0.55;
-    rig.body.position.y = 0.26 + Math.abs(Math.sin(cycle)) * 0.06;
+    rig.body.position.y = (type === 'mire_crawler' ? 0.34 : 0.26) + Math.abs(Math.sin(cycle)) * 0.06;
     rig.head.rotation.y = Math.sin(time * 9) * 0.16;
     return;
   }
 
-  // Bipedal walk & idle animations
+  // Bipedal & floating animations
   if (type === 'plague_doctor') {
-    // Cutscene orator gesturing!
     if (rig.leftArm) rig.leftArm.rotation.x = -0.35 + Math.sin(time * 4.5) * 0.25;
     if (rig.rightArm) rig.rightArm.rotation.x = -0.6 + Math.cos(time * 5.2) * 0.35;
     rig.head.rotation.y = Math.sin(time * 2.5) * 0.22;
@@ -535,10 +1102,11 @@ export function animateEnemyRig(
   if (rig.leftLeg) rig.leftLeg.rotation.x = swing;
   if (rig.rightLeg) rig.rightLeg.rotation.x = -swing;
   if (rig.jaw) rig.jaw.position.y = Math.sin(time * 12) * 0.02;
+  if (rig.tail) rig.tail.rotation.y = Math.sin(time * 10) * 0.42;
 
   if (rig.leftArm) {
     if (actionState === 'point') {
-      rig.leftArm.rotation.x = -1.45; // Points toward player during Stick Rain
+      rig.leftArm.rotation.x = -1.45;
     } else if (type === 'plague_knight') {
       rig.leftArm.rotation.x = -0.42 + Math.sin(time * 3) * 0.08;
     } else {
@@ -557,23 +1125,46 @@ export function animateEnemyRig(
       rig.rightArm.rotation.x = -Math.PI / 2;
       rig.rightArm.rotation.z = 0;
     } else {
-      rig.rightArm.rotation.x = swing * 0.65 - (type === 'fanatic' ? 0.35 : 0.1);
+      rig.rightArm.rotation.x = swing * 0.65 - (type === 'fanatic' || type === 'blight_matriarch' ? 0.35 : 0.1);
       rig.rightArm.rotation.z = 0;
     }
   }
 
   const baseBodyY =
-    type === 'skeleton'
+    type === 'cinder_imp'
+      ? 0.52
+      : type === 'skeleton'
       ? 0.68
       : type === 'fanatic'
       ? 0.64
+      : type === 'void_stalker'
+      ? 0.72
       : type === 'plague_knight'
       ? 0.82
-      : type === 'mini_boss_1' || type === 'mini_boss_2'
+      : type === 'gargoyle'
+      ? 0.86
+      : type === 'ash_wraith'
+      ? 0.92
+      : type === 'astral_sentinel'
+      ? 1.05
+      : type === 'blight_matriarch'
+      ? 1.15
+      : type === 'blight_archon'
+      ? 1.22
+      : type === 'mini_boss_1' || type === 'mini_boss_2' || type === 'ashen_behemoth'
       ? 1.25
+      : type === 'void_sovereign'
+      ? 1.35
       : 1.05;
 
-  if (type === 'mini_boss_2') {
+  const isFloater =
+    type === 'mini_boss_2' ||
+    type === 'ash_wraith' ||
+    type === 'astral_sentinel' ||
+    type === 'blight_matriarch' ||
+    type === 'blight_archon';
+
+  if (isFloater) {
     rig.body.position.y = baseBodyY + Math.sin(time * 3.5) * 0.22;
   } else {
     rig.body.position.y = baseBodyY + Math.abs(Math.sin(cycle)) * 0.08;
@@ -587,6 +1178,9 @@ export function animateEnemyRig(
 
   if (rig.orbitGroup) {
     rig.orbitGroup.rotation.y = time * 2.4;
+    if (type === 'astral_sentinel' || type === 'blight_archon' || type === 'void_sovereign') {
+      rig.orbitGroup.rotation.x = Math.sin(time * 1.3) * 0.18;
+    }
   }
   if (rig.auraRing) {
     rig.auraRing.rotation.z = time * 1.4;

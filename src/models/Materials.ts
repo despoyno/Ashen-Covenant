@@ -5,6 +5,9 @@ export interface ProceduralTexturePack {
   carvedStone: THREE.CanvasTexture;
   woodGrain: THREE.CanvasTexture;
   metalBrushed: THREE.CanvasTexture;
+  runeDisc: THREE.CanvasTexture;
+  radialGlow: THREE.CanvasTexture;
+  beamGradient: THREE.CanvasTexture;
   dispose: () => void;
 }
 
@@ -26,7 +29,6 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
       const shade = 36 + Math.floor(Math.random() * 18);
       fctx.fillStyle = `rgb(${shade}, ${shade + 1}, ${shade + 7})`;
       fctx.fillRect(x + 2, y + 2, tileSize - 4, tileSize - 4);
-      // Subtle weathered specks
       fctx.fillStyle = 'rgba(0,0,0,0.22)';
       for (let s = 0; s < 5; s++) {
         fctx.fillRect(
@@ -69,7 +71,7 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
   carvedStone.wrapT = THREE.RepeatWrapping;
   carvedStone.anisotropy = maxAnisotropy;
 
-  // 3. Wood grain texture (crates, chests, Sahur wooden body!)
+  // 3. Wood grain texture
   const woodCanvas = document.createElement('canvas');
   woodCanvas.width = 256;
   woodCanvas.height = 256;
@@ -104,16 +106,103 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
   metalBrushed.wrapT = THREE.RepeatWrapping;
   metalBrushed.anisotropy = maxAnisotropy;
 
+  // 5. Arcane Rune Disc Texture (etched magic circle for levitating pedestal underglow)
+  const runeCanvas = document.createElement('canvas');
+  runeCanvas.width = 512;
+  runeCanvas.height = 512;
+  const rctx = runeCanvas.getContext('2d')!;
+  rctx.clearRect(0, 0, 512, 512);
+  rctx.translate(256, 256);
+  rctx.strokeStyle = 'rgba(255, 255, 255, 0.92)';
+  rctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
+
+  // Concentric geometric rings
+  [235, 212, 178, 134, 82].forEach((rad, i) => {
+    rctx.lineWidth = i % 2 === 0 ? 4 : 2;
+    rctx.beginPath();
+    rctx.arc(0, 0, rad, 0, Math.PI * 2);
+    rctx.stroke();
+  });
+
+  // Octagonal star & radial notches
+  for (let k = 0; k < 2; k++) {
+    rctx.save();
+    rctx.rotate((k * Math.PI) / 4);
+    rctx.lineWidth = 2.5;
+    rctx.strokeRect(-148, -148, 296, 296);
+    rctx.restore();
+  }
+  for (let i = 0; i < 24; i++) {
+    const a = (i * Math.PI * 2) / 24;
+    rctx.save();
+    rctx.rotate(a);
+    rctx.lineWidth = i % 3 === 0 ? 3.5 : 1.5;
+    rctx.beginPath();
+    rctx.moveTo(0, -182);
+    rctx.lineTo(0, i % 3 === 0 ? -208 : -196);
+    rctx.stroke();
+    if (i % 2 === 0) {
+      // Small stylized rune glyphs between rings
+      rctx.beginPath();
+      rctx.moveTo(-6, -155);
+      rctx.lineTo(0, -168);
+      rctx.lineTo(6, -155);
+      rctx.moveTo(0, -168);
+      rctx.lineTo(0, -146);
+      rctx.stroke();
+    }
+    rctx.restore();
+  }
+  const runeDisc = new THREE.CanvasTexture(runeCanvas);
+  runeDisc.colorSpace = THREE.SRGBColorSpace;
+  runeDisc.anisotropy = maxAnisotropy;
+
+  // 6. Soft Radial Glow Texture (for levitation underglow pool)
+  const glowCanvas = document.createElement('canvas');
+  glowCanvas.width = 256;
+  glowCanvas.height = 256;
+  const gctx = glowCanvas.getContext('2d')!;
+  const grad = gctx.createRadialGradient(128, 128, 6, 128, 128, 126);
+  grad.addColorStop(0, 'rgba(255,255,255,1.0)');
+  grad.addColorStop(0.28, 'rgba(255,255,255,0.72)');
+  grad.addColorStop(0.62, 'rgba(255,255,255,0.22)');
+  grad.addColorStop(1, 'rgba(255,255,255,0.0)');
+  gctx.fillStyle = grad;
+  gctx.fillRect(0, 0, 256, 256);
+  const radialGlow = new THREE.CanvasTexture(glowCanvas);
+  radialGlow.colorSpace = THREE.SRGBColorSpace;
+
+  // 7. Vertical Light Cone Gradient Texture (bright at base underneath platform, fading upward)
+  const beamCanvas = document.createElement('canvas');
+  beamCanvas.width = 64;
+  beamCanvas.height = 256;
+  const bctx = beamCanvas.getContext('2d')!;
+  const bGrad = bctx.createLinearGradient(0, 256, 0, 0);
+  bGrad.addColorStop(0, 'rgba(255,255,255,0.75)');
+  bGrad.addColorStop(0.25, 'rgba(255,255,255,0.38)');
+  bGrad.addColorStop(0.7, 'rgba(255,255,255,0.09)');
+  bGrad.addColorStop(1, 'rgba(255,255,255,0.0)');
+  bctx.fillStyle = bGrad;
+  bctx.fillRect(0, 0, 64, 256);
+  const beamGradient = new THREE.CanvasTexture(beamCanvas);
+  beamGradient.colorSpace = THREE.SRGBColorSpace;
+
   return {
     stoneFloor,
     carvedStone,
     woodGrain,
     metalBrushed,
+    runeDisc,
+    radialGlow,
+    beamGradient,
     dispose: () => {
       stoneFloor.dispose();
       carvedStone.dispose();
       woodGrain.dispose();
       metalBrushed.dispose();
+      runeDisc.dispose();
+      radialGlow.dispose();
+      beamGradient.dispose();
     },
   };
 }

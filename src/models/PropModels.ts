@@ -19,25 +19,41 @@ export interface AnimatedProp {
 export function buildObstacleMesh(
   obs: ArenaObstacle,
   textures: ProceduralTexturePack,
-  accentColor: number
+  accentColor: number,
+  zoneId = 1
 ): { group: THREE.Group; animProp?: AnimatedProp } {
   const group = new THREE.Group();
   group.position.set(obs.x, 0, obs.z);
 
+  const zoneStonePalette: Record<number, number> = {
+    1: 0x5c5b63, // weathered borderland stone
+    2: 0x3b4d3e, // mossy abbey limestone
+    3: 0x342826, // scorched ash basalt
+    4: 0x38324c, // dark amethyst bastion slate
+    5: 0x1e1629, // void obsidian glass
+  };
+  const zoneFlameColor: Record<number, number> = {
+    1: 0xff6b24,
+    2: 0x52d669,
+    3: 0xff451a,
+    4: 0xa25eff,
+    5: 0xe6355e,
+  };
+
   const stoneMat = new THREE.MeshStandardMaterial({
-    color: 0x565b69,
+    color: zoneStonePalette[zoneId] ?? 0x565b69,
     map: textures.carvedStone,
-    roughness: 0.85,
-    metalness: 0.08,
+    roughness: zoneId === 5 ? 0.35 : 0.85,
+    metalness: zoneId === 5 ? 0.45 : 0.08,
   });
   const ironMat = new THREE.MeshStandardMaterial({
-    color: 0x3b404c,
+    color: zoneId === 3 ? 0x2a1f1e : zoneId === 5 ? 0x241d30 : 0x3b404c,
     map: textures.metalBrushed,
-    roughness: 0.35,
-    metalness: 0.82,
+    roughness: 0.34,
+    metalness: 0.84,
   });
   const woodMat = new THREE.MeshStandardMaterial({
-    color: 0x744a2c,
+    color: zoneId === 2 ? 0x4c5838 : zoneId === 3 ? 0x4a2f22 : 0x744a2c,
     map: textures.woodGrain,
     roughness: 0.78,
     metalness: 0.06,
@@ -47,7 +63,7 @@ export function buildObstacleMesh(
   const hoverRing = new THREE.Mesh(
     new THREE.RingGeometry(obs.radius + 0.14, obs.radius + 0.32, 24),
     new THREE.MeshBasicMaterial({
-      color: obs.kind === 'brazier' ? 0xff8c2b : obs.kind === 'obelisk' ? accentColor : 0xf3c978,
+      color: obs.kind === 'brazier' ? zoneFlameColor[zoneId] ?? 0xff8c2b : obs.kind === 'obelisk' ? accentColor : 0xd9b266,
       transparent: true,
       opacity: 0,
       side: THREE.DoubleSide,
@@ -64,8 +80,9 @@ export function buildObstacleMesh(
     plinth.castShadow = true;
     plinth.receiveShadow = true;
 
+    const sides = zoneId === 5 ? 6 : zoneId === 4 ? 4 : 10;
     const shaft = new THREE.Mesh(
-      new THREE.CylinderGeometry(obs.radius * 0.75, obs.radius * 0.85, obs.height - 0.8, 10),
+      new THREE.CylinderGeometry(obs.radius * (zoneId === 5 ? 0.55 : 0.75), obs.radius * 0.88, obs.height - 0.8, sides),
       stoneMat
     );
     shaft.position.y = 0.55 + (obs.height - 0.8) / 2;
@@ -78,6 +95,20 @@ export function buildObstacleMesh(
     capital.castShadow = true;
 
     group.add(plinth, shaft, capital);
+
+    if (zoneId === 3 || zoneId === 5) {
+      const band = new THREE.Mesh(
+        new THREE.TorusGeometry(obs.radius * 0.82, 0.06, 6, 16),
+        new THREE.MeshStandardMaterial({
+          color: accentColor,
+          emissive: new THREE.Color(accentColor),
+          emissiveIntensity: 1.5,
+        })
+      );
+      band.rotation.x = Math.PI / 2;
+      band.position.y = obs.height * 0.52;
+      group.add(band);
+    }
     return { group };
   }
 
@@ -87,7 +118,7 @@ export function buildObstacleMesh(
     base.castShadow = true;
 
     const spire = new THREE.Mesh(
-      new THREE.CylinderGeometry(obs.radius * 0.25, obs.radius * 0.78, obs.height - 0.45, 4),
+      new THREE.CylinderGeometry(obs.radius * 0.25, obs.radius * 0.78, obs.height - 0.45, zoneId === 5 ? 6 : 4),
       stoneMat
     );
     spire.position.y = 0.45 + (obs.height - 0.45) / 2;
@@ -99,7 +130,7 @@ export function buildObstacleMesh(
       new THREE.MeshStandardMaterial({
         color: accentColor,
         emissive: new THREE.Color(accentColor),
-        emissiveIntensity: 1.35,
+        emissiveIntensity: 1.45,
         roughness: 0.25,
       })
     );
@@ -114,6 +145,7 @@ export function buildObstacleMesh(
   }
 
   if (obs.kind === 'brazier') {
+    const fCol = zoneFlameColor[zoneId] ?? 0xff6b24;
     const bowl = new THREE.Mesh(new THREE.CylinderGeometry(obs.radius * 0.9, obs.radius * 0.45, 0.75, 10), ironMat);
     bowl.position.y = 0.65;
     bowl.castShadow = true;
@@ -122,9 +154,9 @@ export function buildObstacleMesh(
     const flame = new THREE.Mesh(
       new THREE.ConeGeometry(obs.radius * 0.58, 0.98, 8),
       new THREE.MeshStandardMaterial({
-        color: 0xffa838,
-        emissive: 0xff5a1f,
-        emissiveIntensity: 2.0,
+        color: fCol,
+        emissive: fCol,
+        emissiveIntensity: 2.1,
         roughness: 0.3,
       })
     );
@@ -169,14 +201,30 @@ export function buildObstacleMesh(
     };
   }
 
-  // Destructible Wooden Crate
-  const crate = new THREE.Mesh(new THREE.BoxGeometry(obs.radius * 1.5, obs.height, obs.radius * 1.5), woodMat);
+  // Destructible Crate / Ossuary Coffer / Void Cluster
+  const crate = new THREE.Mesh(
+    zoneId === 5
+      ? new THREE.OctahedronGeometry(obs.radius * 0.95, 0)
+      : new THREE.BoxGeometry(obs.radius * 1.5, obs.height, obs.radius * 1.5),
+    zoneId === 5
+      ? new THREE.MeshStandardMaterial({
+          color: 0x5c2642,
+          emissive: 0xb8285c,
+          emissiveIntensity: 0.55,
+          roughness: 0.25,
+          metalness: 0.6,
+        })
+      : woodMat
+  );
   crate.position.y = obs.height / 2;
   crate.castShadow = true;
   crate.receiveShadow = true;
-  const strap = new THREE.Mesh(new THREE.BoxGeometry(obs.radius * 1.56, 0.14, obs.radius * 1.56), ironMat);
-  strap.position.y = obs.height * 0.72;
-  group.add(crate, strap);
+  if (zoneId !== 5) {
+    const strap = new THREE.Mesh(new THREE.BoxGeometry(obs.radius * 1.56, 0.14, obs.radius * 1.56), ironMat);
+    strap.position.y = obs.height * 0.72;
+    group.add(strap);
+  }
+  group.add(crate);
   return {
     group,
     animProp: { obsId: obs.id, mesh: group, kind: 'crate', hoverRing, shakeTimer: 0 },

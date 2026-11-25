@@ -32,10 +32,20 @@ export type EnemyType =
   | 'skeleton'
   | 'fanatic'
   | 'plague_knight'
+  | 'mire_crawler'
+  | 'ash_wraith'
+  | 'cinder_imp'
+  | 'gargoyle'
+  | 'void_stalker'
+  | 'astral_sentinel'
   | 'mini_boss_1'
   | 'mini_boss_2'
   | 'plague_doctor'
-  | 'sahur';
+  | 'sahur'
+  | 'blight_matriarch'
+  | 'ashen_behemoth'
+  | 'blight_archon'
+  | 'void_sovereign';
 
 export type ObstacleKind = 'pillar' | 'obelisk' | 'brazier' | 'crate' | 'pumpkin';
 
@@ -91,6 +101,10 @@ export interface ZoneDefinition {
   requiredRelicLevel: number;
   debuffType: 'none' | 'miasma' | 'curse' | 'corrosion' | 'void_one_hit';
   debuffStrength: number;
+  mobPool: [EnemyType, EnemyType, EnemyType];
+  miniBoss1: EnemyType;
+  miniBoss2: EnemyType;
+  finalBoss: EnemyType;
 }
 
 export interface DifficultyDefinition {
@@ -114,6 +128,7 @@ export interface UpgradeChoice {
 }
 
 export type PauseEmoteKind = 'idle' | 'check_boot' | 'inspect_weapon' | 'pray' | 'cast_runes';
+export type PartyAnimState = 'idle' | 'in' | 'pose' | 'out';
 
 export interface SaveData {
   gold: number;
@@ -123,6 +138,7 @@ export interface SaveData {
   selectedZone: number;
   selectedDifficulty: number;
   invulnerable: boolean;
+  showDebugControls: boolean;
   ultCutsceneEnabled: boolean;
   halloweenOverride: 'auto' | 'on' | 'off';
   soundVolume: number;
@@ -135,6 +151,17 @@ export interface SaveData {
   equippedGear: string[];
   clearedZonesBulletHell: number[];
   unlockedZones: number[];
+}
+
+export interface SaveSlotMeta {
+  slotId: number;
+  empty: boolean;
+  savedAt?: number;
+  heroId?: HeroId;
+  zoneId?: number;
+  gold?: number;
+  totalUpgrades?: number;
+  data?: SaveData;
 }
 
 export interface PauseStatsSummary {
@@ -176,6 +203,7 @@ export interface HudSnapshot {
   runGold: number;
   activeInput: InputDevice;
   invulnerable: boolean;
+  showDebugControls: boolean;
   isHalloween: boolean;
   zoneId: number;
   difficulty: number;

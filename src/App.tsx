@@ -1,7 +1,8 @@
-import React, { Component, useEffect, useRef, useState } from 'react';
+import React, { Component, useCallback, useEffect, useRef, useState } from 'react';
 import type { HudSnapshot, SaveData, UpgradeChoice } from './core/types';
-import { loadSave, persistSave } from './core/SaveManager';
-import { GameEngine } from './game/GameEngine';
+import { createNewGameSave, loadSave, persistSave } from './core/SaveManager';
+import { GameEngine, type HubScreenMode } from './game/GameEngine';
+import type { ShowcaseWeaponKey } from './models/WeaponShowcaseModels';
 import { HubView } from './ui/HubView';
 import { HudView } from './ui/HudView';
 import { Modals } from './ui/Modals';
@@ -70,30 +71,70 @@ function GameShell() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const handleUpdateSave = (updater: (prev: SaveData) => SaveData) => {
+  const handleUpdateSave = useCallback((updater: (prev: SaveData) => SaveData) => {
     setSave((prev) => {
       const next = updater(prev);
       persistSave(next);
       engineRef.current?.syncSave(next);
       return next;
     });
-  };
+  }, []);
 
-  const handleStartRun = () => {
+  const handleNewGame = useCallback(() => {
+    setSave((prev) => {
+      const fresh = createNewGameSave(prev);
+      engineRef.current?.syncSave(fresh);
+      return fresh;
+    });
+  }, []);
+
+  const handleStartRun = useCallback(() => {
     engineRef.current?.startRun();
-  };
+  }, []);
 
-  const handleToggleInvuln = () => {
+  const handleToggleInvuln = useCallback(() => {
     handleUpdateSave((prev) => ({ ...prev, invulnerable: !prev.invulnerable }));
-  };
+  }, [handleUpdateSave]);
 
-  const handleSelectDraft = (choice: UpgradeChoice) => {
+  const handleSelectDraft = useCallback((choice: UpgradeChoice) => {
     engineRef.current?.selectDraftChoice(choice);
-  };
+  }, []);
+
+  const handleScreenModeChange = useCallback((mode: HubScreenMode) => {
+    engineRef.current?.setHubScreen(mode);
+  }, []);
+
+  const handleSetConstellationMode = useCallback((active: boolean) => {
+    engineRef.current?.setInspectConstellationMode(active);
+  }, []);
+
+  const handleSetInspectWeapon = useCallback((key: ShowcaseWeaponKey) => {
+    engineRef.current?.setInspectWeapon(key);
+  }, []);
+
+  const handleRotatePreview = useCallback((deltaRad: number) => {
+    engineRef.current?.rotateHubPreview(deltaRad);
+  }, []);
+
+  const handleZoomPreview = useCallback((delta: number) => {
+    engineRef.current?.zoomHubPreview(delta);
+  }, []);
+
+  const handleUiClick = useCallback(() => {
+    engineRef.current?.playUiClick();
+  }, []);
+
+  const handleUiHover = useCallback(() => {
+    engineRef.current?.playUiHover();
+  }, []);
+
+  const handleForgeSound = useCallback(() => {
+    engineRef.current?.playForgeSound();
+  }, []);
 
   return (
     <div className="relative h-screen w-screen overflow-hidden bg-[#0b0b0f]">
-      {/* Dedicated isolated WebGL canvas container */}
+      {/* Dedicated isolated WebGPU/WebGL canvas container */}
       <div ref={canvasMountRef} className="absolute inset-0 h-full w-full" />
 
       {/* Fallback message if WebGPU/WebGL is disabled in browser */}
@@ -114,7 +155,16 @@ function GameShell() {
         <HubView
           save={save}
           onUpdateSave={handleUpdateSave}
+          onNewGame={handleNewGame}
           onStartRun={handleStartRun}
+          onScreenModeChange={handleScreenModeChange}
+          onSetConstellationMode={handleSetConstellationMode}
+          onSetInspectWeapon={handleSetInspectWeapon}
+          onRotatePreview={handleRotatePreview}
+          onZoomPreview={handleZoomPreview}
+          onUiClick={handleUiClick}
+          onUiHover={handleUiHover}
+          onForgeSound={handleForgeSound}
         />
       )}
 
@@ -130,7 +180,9 @@ function GameShell() {
           />
           <Modals
             snap={snap}
+            save={save}
             lang={save.language}
+            onUpdateSave={handleUpdateSave}
             onSelectDraft={handleSelectDraft}
             onClaimChest={() => engineRef.current?.claimChestReward()}
             onClaimStoryRelic={() => engineRef.current?.claimStoryRelic()}
@@ -138,8 +190,8 @@ function GameShell() {
             onAbandon={() => engineRef.current?.returnToHub()}
             onRestart={handleStartRun}
             onJumpWave={(sec) => engineRef.current?.jumpToWaveTime(sec)}
-            onNextEmote={() => engineRef.current?.triggerNextPauseEmote()}
             onRotatePauseCamera={(deltaRad) => engineRef.current?.rotatePauseCamera(deltaRad)}
+            onUiClick={handleUiClick}
           />
         </>
       )}

@@ -17,12 +17,23 @@ import { applyFlatArmor, computePlayerStats, type ComputedPlayerStats } from '..
 import { persistSave } from '../core/SaveManager';
 import { createProceduralTextures, type ProceduralTexturePack } from '../models/Materials';
 import {
+  animateAstralGroundGlow,
   animateHeroRig,
   attachGlbToHeroRig,
   attachPaladinKatana,
+  buildAstralGroundGlow,
   buildHeroRig,
+  setAstralGlowTheme,
+  type AstralGroundGlow,
   type HeroRig,
 } from '../models/HeroModels';
+import {
+  buildWeaponShowcaseModel,
+  type ShowcaseWeaponKey,
+  type WeaponShowcaseRig,
+} from '../models/WeaponShowcaseModels';
+
+export type HubScreenMode = 'none' | 'character_inspect' | 'weapon_viewer' | 'party_setup';
 import { assetModelLoader } from '../models/AssetModelLoader';
 import { animateEnemyRig, buildEnemyModel, type EnemyRig } from '../models/EnemyModels';
 import {
@@ -123,6 +134,8 @@ export class GameEngine {
   private keyLight: THREE.DirectionalLight;
   private rimLight: THREE.DirectionalLight;
   private arenaGroup = new THREE.Group();
+  private astralStarField!: THREE.Points;
+  private astralMirrorRing!: THREE.Mesh;
   private chunkGeo = new THREE.PlaneGeometry(CHUNK_SIZE, CHUNK_SIZE);
   private chunkFloorMat!: THREE.MeshStandardMaterial;
   private chunkSeamMat!: THREE.MeshBasicMaterial;
@@ -144,11 +157,35 @@ export class GameEngine {
   private heroFlourishTimer = 0;
   private cameraZoom = 1.0;
 
-  // Interactive 3D Pause Showcase
+  // Interactive 3D Pause Showcase & Astral Stage
   private pauseEmote: PauseEmoteKind = 'idle';
-  private pauseEmoteTimer = 4.2;
-  private pauseOrbitAngle = 0.25;
+  private pauseEmoteTimer = 8.5;
+  private pauseOrbitAngle = 0;
+  private pauseZoom = 1.0;
   private pauseToggleGuard = 0;
+  private bannerClearTimer = 0;
+
+  private astralGlow!: AstralGroundGlow;
+  private hubMode: HubScreenMode = 'none';
+  private inspectConstellationMode = false;
+  private inspectWeaponKey: ShowcaseWeaponKey = 'hero_paladin';
+  private weaponShowcaseRig: WeaponShowcaseRig | null = null;
+  private weaponShowcaseGroup = new THREE.Group();
+  private partyGroup = new THREE.Group();
+  private partySlots: Array<{
+    id: 'paladin' | 'saint' | 'astrologer';
+    x: number;
+    z: number;
+    rig: HeroRig;
+    state: 'idle' | 'in' | 'pose' | 'out';
+    stateTimer: number;
+    variant: number;
+  }> = [];
+  private activePartyHero: 'paladin' | 'saint' | 'astrologer' = 'paladin';
+  private hubOrbitOffset = 0;
+  private hubZoom = 1.0;
+  private heroSwitchTimer = 0;
+  private camTarget = new THREE.Vector3(0, 1.15, 0);
 
   // Player state
   private heroRig!: HeroRig;
@@ -285,9 +322,13 @@ export class GameEngine {
     this.rimLight.position.set(-16, 12, -18);
 
     this.scene.add(this.hemiLight, this.keyLight, this.keyLight.target, this.rimLight);
-    this.scene.add(this.arenaGroup);
+    this.scene.add(this.arenaGroup, this.partyGroup, this.weaponShowcaseGroup);
+    this.arenaGroup.visible = false;
+    this.partyGroup.visible = false;
+    this.weaponShowcaseGroup.visible = false;
 
     this.textures = createProceduralTextures(this.isSoftwareGl ? 1 : 4);
+    this.initAstralBackdrop();
     this.damageNumbers = new DamageNumbers(damageContainer);
     this.dropManager = new DropManager(
       this.scene,
@@ -296,16 +337,162 @@ export class GameEngine {
     );
     this.weaponManager = new WeaponManager(this.scene, this.audio);
 
+    this.astralGlow = buildAstralGroundGlow(this.textures);
+    this.scene.add(this.astralGlow.root);
+    setAstralGlowTheme(
+      this.astralGlow,
+      this.save.selectedHero,
+      isHalloweenActive(this.save.halloweenOverride),
+      false
+    );
+
+    this.buildPartyLineup();
+    this.setInspectWeapon(this.inspectWeaponKey);
     this.rebuildArenaEnvironment();
+    this.applyHubBackdropTheme();
     this.rebuildHeroMesh();
     this.initHoverIndicators();
     this.recomputeStats(true);
     void physicsBridge.tryLoadWasm().then(() => this.emitSnapshot());
 
     window.addEventListener('resize', this.handleResize);
+    window.addEventListener('pointerdown', this.handleAudioUnlock, { passive: true });
+    window.addEventListener('keydown', this.handleAudioUnlock, { passive: true });
     this.emitSnapshot();
     void this.initGraphics();
   }
+
+  private initAstralBackdrop(): void {
+    // Calm starry astral field for Genshin-inspired Character, Party, Weapon & Pause views
+    const starCount = 220;
+    const starPos = new Float32Array(starCount * 3);
+    for (let i = 0; i < starCount; i++) {
+      const ang = (Math.random() - 0.5) * Math.PI * 1.8 + Math.PI;
+      const r = 6.5 + Math.random() * 14;
+      starPos[i * 3] = Math.sin(ang) * r;
+      starPos[i * 3 + 1] = -0.4 + Math.random() * 9.0;
+      starPos[i * 3 + 2] = Math.cos(ang) * r;
+    }
+    const starGeo = new THREE.BufferGeometry();
+    starGeo.setAttribute('position', new THREE.BufferAttribute(starPos, 3));
+    const starMat = new THREE.PointsMaterial({
+      color: 0xdff5f4,
+      size: 0.085,
+      transparent: true,
+      opacity: 0.65,
+      depthWrite: false,
+    });
+    this.astralStarField = new THREE.Points(starGeo, starMat);
+    this.scene.add(this.astralStarField);
+
+    // Subtle dark mirror floor sheen directly below the hero (no stone slab)
+    const mirrorMat = new THREE.MeshStandardMaterial({
+      color: 0x0b161c,
+      roughness: 0.22,
+      metalness: 0.65,
+      transparent: true,
+      opacity: 0.55,
+    });
+    this.astralMirrorRing = new THREE.Mesh(new THREE.CircleGeometry(14, 48), mirrorMat);
+    this.astralMirrorRing.rotation.x = -Math.PI / 2;
+    this.astralMirrorRing.position.y = -0.005;
+    this.astralMirrorRing.receiveShadow = true;
+    this.scene.add(this.astralMirrorRing);
+  }
+
+  private buildPartyLineup(): void {
+    for (const s of this.partySlots) {
+      this.partyGroup.remove(s.rig.root);
+    }
+    this.partySlots = [];
+    const isHw = isHalloweenActive(this.save.halloweenOverride);
+    const skin = isHw ? 'halloween' : this.save.selectedSkin;
+    const defs: Array<{ id: 'paladin' | 'saint' | 'astrologer'; x: number; z: number }> = [
+      { id: 'paladin', x: -2.05, z: -0.35 },
+      { id: 'saint', x: 0, z: 0 },
+      { id: 'astrologer', x: 2.05, z: -0.35 },
+    ];
+    for (const d of defs) {
+      const rig = buildHeroRig(d.id, skin, this.textures);
+      rig.root.position.set(d.x, 0, d.z);
+      rig.root.rotation.y = -d.x * 0.08;
+      this.partyGroup.add(rig.root);
+      const isSelected = d.id === this.save.selectedHero;
+      this.partySlots.push({
+        id: d.id,
+        x: d.x,
+        z: d.z,
+        rig,
+        state: isSelected ? 'pose' : 'idle',
+        stateTimer: 0,
+        variant: 0,
+      });
+    }
+    this.activePartyHero = this.save.selectedHero;
+  }
+
+  private getAstralColorForHero(): number {
+    if (this.save.selectedHero === 'saint') return 0x2b231b;
+    if (this.save.selectedHero === 'astrologer') return 0x1d1a38;
+    return 0x1c363a; // Calm teal-slate studio tone matching reference screenshot
+  }
+
+  private applyHubBackdropTheme(): void {
+    if (this.phase !== 'HUB') return;
+    if (this.hubMode === 'none') {
+      const voidColor = 0x08090e;
+      this.scene.background = new THREE.Color(voidColor);
+      this.scene.fog = new THREE.FogExp2(voidColor, 0.04);
+      this.astralStarField.visible = false;
+      this.astralMirrorRing.visible = false;
+      this.astralGlow.root.visible = false;
+      this.heroRig && (this.heroRig.root.visible = false);
+      this.partyGroup.visible = false;
+      this.weaponShowcaseGroup.visible = false;
+    } else if (this.hubMode === 'character_inspect') {
+      const bg = this.getAstralColorForHero();
+      this.scene.background = new THREE.Color(bg);
+      this.scene.fog = new THREE.FogExp2(bg, 0.042);
+      this.hemiLight.intensity = 1.22;
+      this.rimLight.intensity = 1.05;
+      this.astralStarField.visible = true;
+      this.astralMirrorRing.visible = !this.inspectConstellationMode;
+      this.astralGlow.root.visible = !this.inspectConstellationMode;
+      this.astralGlow.root.position.set(0, 0, 0);
+      if (this.heroRig) this.heroRig.root.visible = !this.inspectConstellationMode;
+      this.partyGroup.visible = false;
+      this.weaponShowcaseGroup.visible = false;
+    } else if (this.hubMode === 'weapon_viewer') {
+      const bg = 0x13202d;
+      this.scene.background = new THREE.Color(bg);
+      this.scene.fog = new THREE.FogExp2(bg, 0.042);
+      this.hemiLight.intensity = 1.3;
+      this.rimLight.intensity = 1.15;
+      this.astralStarField.visible = true;
+      this.astralMirrorRing.visible = true;
+      this.astralGlow.root.visible = true;
+      this.astralGlow.root.position.set(0, 0, 0);
+      if (this.heroRig) this.heroRig.root.visible = false;
+      this.partyGroup.visible = false;
+      this.weaponShowcaseGroup.visible = true;
+    } else if (this.hubMode === 'party_setup') {
+      const bg = 0x15252e;
+      this.scene.background = new THREE.Color(bg);
+      this.scene.fog = new THREE.FogExp2(bg, 0.036);
+      this.hemiLight.intensity = 1.25;
+      this.rimLight.intensity = 1.1;
+      this.astralStarField.visible = true;
+      this.astralMirrorRing.visible = true;
+      this.astralGlow.root.visible = true;
+      if (this.heroRig) this.heroRig.root.visible = false;
+      this.partyGroup.visible = true;
+      this.weaponShowcaseGroup.visible = false;
+    }
+  }
+
+  private handleAudioUnlock = () => {
+    this.audio.unlockAndStartAmbient();
+  };
 
   private async initGraphics(): Promise<void> {
     try {
@@ -412,8 +599,55 @@ export class GameEngine {
     this.dropManager.setHalloween(isHalloweenActive(newSave.halloweenOverride));
 
     if (this.phase === 'HUB') {
-      if (zoneOrHwChanged) this.rebuildArenaEnvironment();
-      if (heroChanged) this.rebuildHeroMesh();
+      if (zoneOrHwChanged) {
+        this.rebuildArenaEnvironment();
+        this.buildPartyLineup();
+        this.applyHubBackdropTheme();
+        setAstralGlowTheme(
+          this.astralGlow,
+          newSave.selectedHero,
+          isHalloweenActive(newSave.halloweenOverride),
+          false
+        );
+      }
+      if (heroChanged) {
+        const prevHero = this.activePartyHero;
+        this.activePartyHero = newSave.selectedHero;
+        this.heroSwitchTimer = 0.75;
+        this.audio.unlockAndStartAmbient();
+        this.audio.playHeroSwitch(newSave.selectedHero);
+
+        // Update Party Lineup In / Out state machine!
+        for (const slot of this.partySlots) {
+          if (slot.id === prevHero && slot.id !== newSave.selectedHero) {
+            slot.state = 'out';
+            slot.stateTimer = 0.55;
+            if (slot.id === 'astrologer' && this.hubMode === 'party_setup') {
+              this.audio.playBookSlam();
+            }
+          } else if (slot.id === newSave.selectedHero) {
+            slot.state = 'in';
+            slot.stateTimer = 0.75;
+            slot.variant = (slot.variant + 1) % 2;
+          } else {
+            slot.state = 'idle';
+            slot.stateTimer = 0;
+          }
+        }
+
+        if (newSave.selectedSkin !== this.save.selectedSkin || zoneOrHwChanged) {
+          this.buildPartyLineup();
+        }
+
+        this.rebuildHeroMesh();
+        this.applyHubBackdropTheme();
+        setAstralGlowTheme(
+          this.astralGlow,
+          newSave.selectedHero,
+          isHalloweenActive(newSave.halloweenOverride),
+          true
+        );
+      }
       this.recomputeStats(true);
     }
     this.emitSnapshot();
@@ -428,6 +662,9 @@ export class GameEngine {
     const skin = isHw ? 'halloween' : this.save.selectedSkin;
     this.heroRig = buildHeroRig(heroSnap, skin, this.textures);
     this.heroRig.root.position.set(this.playerX, 0, this.playerZ);
+    if (this.phase === 'HUB') {
+      this.heroRig.root.visible = this.hubMode === 'character_inspect' && !this.inspectConstellationMode;
+    }
     this.scene.add(this.heroRig.root);
     if (this.primaryEvolved && heroSnap === 'paladin') {
       attachPaladinKatana(this.heroRig);
@@ -524,7 +761,12 @@ export class GameEngine {
               if (savedState.cooldown !== undefined) obs.cooldown = savedState.cooldown;
             }
             if (obs.destroyed) continue;
-            const built = buildObstacleMesh(obs, this.textures, this.chunkAccentColor);
+            const built = buildObstacleMesh(
+              obs,
+              this.textures,
+              this.chunkAccentColor,
+              this.save.selectedZone
+            );
             chunkGroup.add(built.group);
             if (built.animProp) animProps.push(built.animProp);
           }
@@ -611,11 +853,22 @@ export class GameEngine {
     this.storyLoreKey = null;
     this.cutsceneTextKey = null;
 
+    this.astralGlow.root.visible = false;
+    this.astralStarField.visible = false;
+    this.astralMirrorRing.visible = false;
+    this.partyGroup.visible = false;
+    this.weaponShowcaseGroup.visible = false;
+    this.arenaGroup.visible = true;
+    this.hemiLight.intensity = 0.78;
+    this.rimLight.intensity = 0.68;
     this.rebuildHeroMesh();
+    this.heroRig.root.visible = true;
     this.recomputeStats(true);
     this.phase = 'PLAYING';
     this.aimReticleGroup.visible = true;
     this.input.clearTransient();
+    this.audio.unlockAndStartAmbient();
+    this.audio.setMusicMood('combat');
     this.emitSnapshot();
   }
 
@@ -626,16 +879,93 @@ export class GameEngine {
     this.cameraZoom = 1.0;
     this.pauseEmote = 'idle';
     this.rebuildArenaEnvironment();
+    this.arenaGroup.visible = false;
     this.aimReticleGroup.visible = false;
     this.targetHoverRing.visible = false;
     this.hoveredEntity = null;
     this.phase = 'HUB';
+    this.applyHubBackdropTheme();
+    setAstralGlowTheme(
+      this.astralGlow,
+      this.save.selectedHero,
+      isHalloweenActive(this.save.halloweenOverride),
+      false
+    );
+    this.audio.setMusicMood('menu');
     this.rebuildHeroMesh();
     this.emitSnapshot();
   }
 
+  setHubScreen(mode: HubScreenMode): void {
+    this.hubMode = mode;
+    if (mode === 'character_inspect') {
+      this.hubZoom = 1.0;
+      this.hubOrbitOffset = 0.08;
+      this.audio.unlockAndStartAmbient();
+      this.audio.playMenuOpen();
+    } else if (mode === 'weapon_viewer') {
+      this.hubZoom = 1.0;
+      this.hubOrbitOffset = 0;
+      this.audio.unlockAndStartAmbient();
+      this.audio.playMenuOpen();
+    } else if (mode === 'party_setup') {
+      this.hubZoom = 1.0;
+      this.hubOrbitOffset = 0;
+      this.audio.unlockAndStartAmbient();
+      this.audio.playHeroSwitch(this.save.selectedHero);
+      for (const s of this.partySlots) {
+        if (s.id === this.save.selectedHero) {
+          s.state = 'in';
+          s.stateTimer = 0.75;
+        } else {
+          s.state = 'idle';
+          s.stateTimer = 0;
+        }
+      }
+    }
+    this.applyHubBackdropTheme();
+  }
+
+  setInspectConstellationMode(active: boolean): void {
+    this.inspectConstellationMode = active;
+    this.applyHubBackdropTheme();
+  }
+
+  setInspectWeapon(weaponKey: ShowcaseWeaponKey): void {
+    this.inspectWeaponKey = weaponKey;
+    if (this.weaponShowcaseRig) {
+      this.weaponShowcaseGroup.remove(this.weaponShowcaseRig.root);
+    }
+    this.weaponShowcaseRig = buildWeaponShowcaseModel(weaponKey, this.textures);
+    this.weaponShowcaseRig.root.position.set(0, 1.25, 0);
+    this.weaponShowcaseGroup.add(this.weaponShowcaseRig.root);
+  }
+
+  rotateHubPreview(deltaRad: number): void {
+    this.hubOrbitOffset += deltaRad;
+  }
+
+  zoomHubPreview(delta: number): void {
+    this.hubZoom = THREE.MathUtils.clamp(this.hubZoom + delta, 0.65, 1.45);
+  }
+
+  playUiClick(): void {
+    this.audio.unlockAndStartAmbient();
+    this.audio.playClick();
+  }
+
+  playUiHover(): void {
+    this.audio.playHover();
+  }
+
+  playForgeSound(): void {
+    this.audio.unlockAndStartAmbient();
+    this.audio.playForge();
+  }
+
   triggerHeroFlourish(): void {
     this.heroFlourishTimer = 0.65;
+    this.audio.unlockAndStartAmbient();
     this.audio.playClick();
   }
 
@@ -645,9 +975,9 @@ export class GameEngine {
   }
 
   triggerNextPauseEmote(): void {
-    const others = PAUSE_EMOTES.filter((e) => e !== this.pauseEmote);
-    this.pauseEmote = others[Math.floor(Math.random() * others.length)] ?? 'pray';
-    this.pauseEmoteTimer = 4.6;
+    const nonIdle = PAUSE_EMOTES.filter((e) => e !== 'idle' && e !== this.pauseEmote);
+    this.pauseEmote = nonIdle[Math.floor(Math.random() * nonIdle.length)] ?? 'pray';
+    this.pauseEmoteTimer = 3.4;
     this.audio.playHover();
     if (this.heroRig?.glbHero) {
       assetModelLoader.playGlbState(this.heroRig.glbHero, this.pauseEmote);
@@ -679,19 +1009,68 @@ export class GameEngine {
     this.pauseToggleGuard = 0.18;
     if (this.phase === 'PLAYING') {
       this.phase = 'PAUSED';
-      this.pauseOrbitAngle = 0.25;
-      const nonIdle = PAUSE_EMOTES.filter((e) => e !== 'idle');
-      this.pauseEmote = nonIdle[Math.floor(Math.random() * nonIdle.length)] ?? 'pray';
-      this.pauseEmoteTimer = 4.5;
+      this.pauseOrbitAngle = 0;
+      this.pauseZoom = 1.0;
+      this.pauseEmote = 'idle';
+      this.pauseEmoteTimer = 8.5;
       this.aimReticleGroup.visible = false;
       this.targetHoverRing.visible = false;
+
+      // Switch to clean Genshin-style Astral Space so arena/mobs do not distract during Pause
+      this.arenaGroup.visible = false;
+      const pauseBg = this.getAstralColorForHero();
+      this.scene.background = new THREE.Color(pauseBg);
+      this.scene.fog = new THREE.FogExp2(pauseBg, 0.042);
+      this.astralStarField.visible = true;
+      this.astralStarField.position.set(this.playerX, 0, this.playerZ);
+      this.astralMirrorRing.visible = true;
+      this.astralMirrorRing.position.set(this.playerX, -0.005, this.playerZ);
+      this.astralGlow.root.visible = true;
+      this.astralGlow.root.position.set(this.playerX, 0, this.playerZ);
+      setAstralGlowTheme(
+        this.astralGlow,
+        this.save.selectedHero,
+        isHalloweenActive(this.save.halloweenOverride),
+        false
+      );
+
+      this.hemiLight.intensity = 1.25;
+      this.rimLight.intensity = 1.08;
+      for (const e of this.enemies) e.group.visible = false;
+      for (const b of this.enemyBullets) b.mesh.visible = false;
+      if (this.storyAltarObj) this.storyAltarObj.group.visible = false;
+
+      this.audio.setMusicMood('paused');
+      this.audio.playMenuOpen();
       if (this.heroRig?.glbHero) {
-        assetModelLoader.playGlbState(this.heroRig.glbHero, this.pauseEmote);
+        assetModelLoader.playGlbState(this.heroRig.glbHero, 'idle');
       }
     } else if (this.phase === 'PAUSED' && !this.storyLoreKey) {
       this.phase = 'PLAYING';
       this.pauseEmote = 'idle';
       this.aimReticleGroup.visible = true;
+
+      // Restore combat arena environment & enemies cleanly
+      const zone = getZoneDefinition(this.save.selectedZone);
+      const isHw = isHalloweenActive(this.save.halloweenOverride);
+      const fogColor = isHw ? 0x24130b : zone.fogColor;
+      this.scene.background = new THREE.Color(fogColor);
+      this.scene.fog = new THREE.FogExp2(fogColor, isHw ? 0.013 : 0.011);
+      this.arenaGroup.visible = true;
+      this.astralStarField.visible = false;
+      this.astralStarField.position.set(0, 0, 0);
+      this.astralMirrorRing.visible = false;
+      this.astralMirrorRing.position.set(0, -0.005, 0);
+      this.astralGlow.root.visible = false;
+
+      this.hemiLight.intensity = 0.78;
+      this.rimLight.intensity = 0.68;
+      for (const e of this.enemies) e.group.visible = true;
+      for (const b of this.enemyBullets) b.mesh.visible = true;
+      if (this.storyAltarObj) this.storyAltarObj.group.visible = true;
+
+      this.audio.setMusicMood('combat');
+      this.audio.playClick();
       if (this.heroRig?.glbHero) {
         assetModelLoader.playGlbState(this.heroRig.glbHero, 'idle');
       }
@@ -702,16 +1081,34 @@ export class GameEngine {
 
   jumpToWaveTime(seconds: number): void {
     if (this.phase !== 'PLAYING' && this.phase !== 'PAUSED') return;
+    const wasPaused = this.phase === 'PAUSED';
     this.phase = 'PLAYING';
     this.pauseEmote = 'idle';
+    if (wasPaused) {
+      const zone = getZoneDefinition(this.save.selectedZone);
+      const isHw = isHalloweenActive(this.save.halloweenOverride);
+      const fogColor = isHw ? 0x24130b : zone.fogColor;
+      this.scene.background = new THREE.Color(fogColor);
+      this.scene.fog = new THREE.FogExp2(fogColor, isHw ? 0.013 : 0.011);
+      this.arenaGroup.visible = true;
+      this.astralStarField.visible = false;
+      this.astralMirrorRing.visible = false;
+      this.astralGlow.root.visible = false;
+    }
+    this.hemiLight.intensity = 0.78;
+    this.rimLight.intensity = 0.68;
+    for (const e of this.enemies) e.group.visible = true;
+    for (const b of this.enemyBullets) b.mesh.visible = true;
+    if (this.storyAltarObj) this.storyAltarObj.group.visible = true;
     this.runTime = seconds;
+    const zone = getZoneDefinition(this.save.selectedZone);
     if (seconds >= 180 && !this.miniBoss1Spawned && seconds < 360) {
       this.miniBoss1Spawned = true;
-      this.spawnEnemy('mini_boss_1', true, true);
+      this.spawnEnemy(zone.miniBoss1, true, true);
     } else if (seconds >= 360 && !this.miniBoss2Spawned && seconds < 600) {
       this.miniBoss1Spawned = true;
       this.miniBoss2Spawned = true;
-      this.spawnEnemy('mini_boss_2', true, true);
+      this.spawnEnemy(zone.miniBoss2, true, true);
     } else if (seconds >= 600 && !this.finalBossTriggered) {
       this.miniBoss1Spawned = true;
       this.miniBoss2Spawned = true;
@@ -872,6 +1269,13 @@ export class GameEngine {
       this.storyAltarObj.ring.rotation.z -= rawDt * 0.9;
     }
 
+    if (this.bannerClearTimer > 0) {
+      this.bannerClearTimer -= rawDt;
+      if (this.bannerClearTimer <= 0 && this.phase === 'PLAYING') {
+        this.cutsceneTextKey = null;
+      }
+    }
+
     if (this.phase === 'HUB') {
       this.updateHubCameraAndPreview(rawDt);
     } else if (this.phase === 'PLAYING') {
@@ -907,29 +1311,108 @@ export class GameEngine {
 
   private updateHubCameraAndPreview(dt: number): void {
     const inp = this.input.poll(this.camera, 0, 0);
+    this.arenaGroup.visible = false;
+
+    if (this.hubMode === 'none') {
+      return;
+    }
+
     if (this.heroFlourishTimer > 0) {
       this.heroFlourishTimer = Math.max(0, this.heroFlourishTimer - dt);
     }
+    if (this.heroSwitchTimer > 0) {
+      this.heroSwitchTimer = Math.max(0, this.heroSwitchTimer - dt);
+    }
 
-    const baseAngle = this.elapsedTotal * 0.24 + inp.mouseNdcX * 0.45;
-    const camX = Math.sin(baseAngle) * 6.8;
-    const camZ = Math.cos(baseAngle) * 6.8;
-    const camY = 3.2 + inp.mouseNdcY * 0.5;
-    this.camera.position.x = THREE.MathUtils.damp(this.camera.position.x, camX, 4, dt);
-    this.camera.position.y = THREE.MathUtils.damp(this.camera.position.y, camY, 4, dt);
-    this.camera.position.z = THREE.MathUtils.damp(this.camera.position.z, camZ, 4, dt);
-    this.camera.lookAt(0, 1.15, 0);
+    if (Math.abs(inp.zoomDelta) > 0.001) {
+      this.zoomHubPreview(inp.zoomDelta);
+    }
+
+    animateAstralGroundGlow(this.astralGlow, this.elapsedTotal, dt);
+
+    if (this.hubMode === 'weapon_viewer') {
+      const dist = 3.2 * this.hubZoom;
+      const camX = Math.sin(this.hubOrbitOffset) * dist;
+      const camZ = Math.cos(this.hubOrbitOffset) * dist;
+      this.camera.position.x = THREE.MathUtils.damp(this.camera.position.x, camX, 9, dt);
+      this.camera.position.y = THREE.MathUtils.damp(this.camera.position.y, 1.45, 9, dt);
+      this.camera.position.z = THREE.MathUtils.damp(this.camera.position.z, camZ, 9, dt);
+      this.camTarget.set(0, 1.25, 0);
+      this.camera.lookAt(this.camTarget);
+      this.keyLight.position.set(5, 10, 8);
+      this.keyLight.target.position.set(0, 1.2, 0);
+      if (this.weaponShowcaseRig) {
+        this.weaponShowcaseRig.innerSpin.rotation.y += dt * 0.65;
+        this.weaponShowcaseRig.root.position.y = 1.25 + Math.sin(this.elapsedTotal * 1.6) * 0.04;
+      }
+      return;
+    }
+
+    if (this.hubMode === 'party_setup') {
+      const activeSlot = this.partySlots.find((s) => s.id === this.save.selectedHero);
+      const targetX = activeSlot ? activeSlot.x : 0;
+      const targetZ = activeSlot ? activeSlot.z : 0;
+
+      // Move upward underglow & rising particles cleanly beneath the selected character
+      this.astralGlow.root.position.x = THREE.MathUtils.damp(this.astralGlow.root.position.x, targetX, 10, dt);
+      this.astralGlow.root.position.z = THREE.MathUtils.damp(this.astralGlow.root.position.z, targetZ, 10, dt);
+
+      // Update In / Pose / Out / Idle state timers on all 3 heroes in the Astral Party Lineup
+      for (const slot of this.partySlots) {
+        if (slot.stateTimer > 0) {
+          slot.stateTimer = Math.max(0, slot.stateTimer - dt);
+          if (slot.stateTimer <= 0) {
+            if (slot.state === 'in') slot.state = 'pose';
+            else if (slot.state === 'out') slot.state = 'idle';
+          }
+        }
+        animateHeroRig(slot.rig, {
+          time: this.elapsedTotal,
+          dt,
+          speedRatio: 0,
+          attackPulse: 0,
+          ultTimer: 0,
+          switchTimer: slot.state === 'in' ? slot.stateTimer : 0,
+          partyState: slot.state,
+          partyVariant: slot.variant,
+          heroId: slot.id,
+        });
+      }
+
+      const dist = 5.35 * this.hubZoom;
+      const camX = targetX * 0.55 + Math.sin(this.hubOrbitOffset) * dist;
+      const camZ = Math.cos(this.hubOrbitOffset) * dist;
+      this.camera.position.x = THREE.MathUtils.damp(this.camera.position.x, camX, 7, dt);
+      this.camera.position.y = THREE.MathUtils.damp(this.camera.position.y, 1.55, 7, dt);
+      this.camera.position.z = THREE.MathUtils.damp(this.camera.position.z, camZ, 7, dt);
+      this.camTarget.x = THREE.MathUtils.damp(this.camTarget.x, targetX * 0.45, 7, dt);
+      this.camTarget.y = THREE.MathUtils.damp(this.camTarget.y, 1.12, 7, dt);
+      this.camTarget.z = THREE.MathUtils.damp(this.camTarget.z, 0, 7, dt);
+      this.camera.lookAt(this.camTarget);
+      this.keyLight.position.set(targetX + 6, 12, 10);
+      this.keyLight.target.position.set(targetX, 1, 0);
+      return;
+    }
+
+    // Character Inspect Screen (Genshin-style Attributes / Weapon / Constellation Astral Space)
+    const dist = 3.55 * this.hubZoom;
+    const baseAngle = this.hubOrbitOffset;
+    const camX = Math.sin(baseAngle) * dist;
+    const camZ = Math.cos(baseAngle) * dist;
+
+    this.camera.position.x = THREE.MathUtils.damp(this.camera.position.x, camX, 9, dt);
+    this.camera.position.y = THREE.MathUtils.damp(this.camera.position.y, 1.32 + (this.hubZoom - 1) * 0.35, 9, dt);
+    this.camera.position.z = THREE.MathUtils.damp(this.camera.position.z, camZ, 9, dt);
+    this.camTarget.x = THREE.MathUtils.damp(this.camTarget.x, 0.1, 9, dt);
+    this.camTarget.y = THREE.MathUtils.damp(this.camTarget.y, 1.1, 9, dt);
+    this.camTarget.z = THREE.MathUtils.damp(this.camTarget.z, 0, 9, dt);
+    this.camera.lookAt(this.camTarget);
+
+    this.keyLight.position.set(6, 12, 10);
+    this.keyLight.target.position.set(0, 1, 0);
 
     this.heroRig.root.position.set(0, 0, 0);
-    this.heroRig.root.rotation.y = Math.sin(this.elapsedTotal * 0.4) * 0.25 + inp.mouseNdcX * 0.35;
-
-    if (inp.clickWorldPressed) {
-      this.raycaster.setFromCamera(new THREE.Vector2(inp.mouseNdcX, inp.mouseNdcY), this.camera);
-      const hits = this.raycaster.intersectObject(this.heroRig.root, true);
-      if (hits.length > 0) {
-        this.triggerHeroFlourish();
-      }
-    }
+    this.heroRig.root.rotation.y = 0;
 
     animateHeroRig(this.heroRig, {
       time: this.elapsedTotal,
@@ -937,7 +1420,8 @@ export class GameEngine {
       speedRatio: 0,
       attackPulse: 0,
       ultTimer: 0,
-      flourishTimer: this.heroFlourishTimer,
+      switchTimer: this.heroSwitchTimer,
+      partyState: 'pose',
       heroId: this.save.selectedHero,
     });
   }
@@ -949,34 +1433,44 @@ export class GameEngine {
       return;
     }
 
-    // Orbit around hero with wheel or clicking hero cycles random Pause animation!
     if (Math.abs(inp.zoomDelta) > 0.001) {
-      this.pauseOrbitAngle += inp.zoomDelta * 1.4;
+      this.pauseZoom = THREE.MathUtils.clamp(this.pauseZoom + inp.zoomDelta, 0.7, 1.45);
     }
-    if (inp.clickWorldPressed) {
-      this.raycaster.setFromCamera(new THREE.Vector2(inp.mouseNdcX, inp.mouseNdcY), this.camera);
-      const hits = this.raycaster.intersectObject(this.heroRig.root, true);
-      if (hits.length > 0) {
-        this.triggerNextPauseEmote();
+
+    animateAstralGroundGlow(this.astralGlow, this.elapsedTotal, dt);
+
+    // Stay in calm IDLE and only occasionally show a brief natural idle gesture
+    this.pauseEmoteTimer -= dt;
+    if (this.pauseEmoteTimer <= 0) {
+      if (this.pauseEmote === 'idle') {
+        const nonIdle = PAUSE_EMOTES.filter((e) => e !== 'idle');
+        this.pauseEmote = nonIdle[Math.floor(Math.random() * nonIdle.length)] ?? 'pray';
+        this.pauseEmoteTimer = 3.2;
+        if (this.heroRig?.glbHero) {
+          assetModelLoader.playGlbState(this.heroRig.glbHero, this.pauseEmote);
+        }
+      } else {
+        this.pauseEmote = 'idle';
+        this.pauseEmoteTimer = 8.5 + Math.random() * 4.0;
+        if (this.heroRig?.glbHero) {
+          assetModelLoader.playGlbState(this.heroRig.glbHero, 'idle');
+        }
       }
     }
 
-    this.pauseEmoteTimer -= dt;
-    if (this.pauseEmoteTimer <= 0) {
-      this.triggerNextPauseEmote();
-    }
-
-    const orbitAngle = this.playerFacingAngle + this.pauseOrbitAngle + Math.sin(this.elapsedTotal * 0.35) * 0.16;
-    const dist = 3.25;
+    // Crisp full-body front-facing Genshin-style camera zoom onto the hero
+    const orbitAngle = this.playerFacingAngle + this.pauseOrbitAngle;
+    const dist = 3.25 * this.pauseZoom;
     const targetCamX = this.playerX + Math.sin(orbitAngle) * dist;
     const targetCamZ = this.playerZ + Math.cos(orbitAngle) * dist;
-    this.camera.position.x = THREE.MathUtils.damp(this.camera.position.x, targetCamX, 8, dt);
-    this.camera.position.y = THREE.MathUtils.damp(this.camera.position.y, 1.65, 8, dt);
-    this.camera.position.z = THREE.MathUtils.damp(this.camera.position.z, targetCamZ, 8, dt);
-    this.camera.lookAt(this.playerX, 1.04, this.playerZ);
+    const targetCamY = 1.24 + (this.pauseZoom - 1) * 0.3;
+    this.camera.position.x = THREE.MathUtils.damp(this.camera.position.x, targetCamX, 11, dt);
+    this.camera.position.y = THREE.MathUtils.damp(this.camera.position.y, targetCamY, 11, dt);
+    this.camera.position.z = THREE.MathUtils.damp(this.camera.position.z, targetCamZ, 11, dt);
+    this.camera.lookAt(this.playerX, 1.06, this.playerZ);
 
-    this.keyLight.position.set(this.playerX + 10, 16, this.playerZ + 12);
-    this.keyLight.target.position.set(this.playerX, 0.8, this.playerZ);
+    this.keyLight.position.set(this.playerX + 8, 14, this.playerZ + 10);
+    this.keyLight.target.position.set(this.playerX, 0.9, this.playerZ);
 
     animateHeroRig(this.heroRig, {
       time: this.elapsedTotal,
@@ -1039,17 +1533,18 @@ export class GameEngine {
     }
 
     if (!this.finalBossTriggered) {
+      const zoneDef = getZoneDefinition(this.save.selectedZone);
       this.runTime += dt;
       if (this.save.selectedZone === 4 && this.runTime >= 300 && !this.storyAltarSpawned) {
         this.spawnStoryAltar();
       }
       if (this.runTime >= 180 && !this.miniBoss1Spawned) {
         this.miniBoss1Spawned = true;
-        this.spawnEnemy('mini_boss_1', true, true);
+        this.spawnEnemy(zoneDef.miniBoss1, true, true);
       }
       if (this.runTime >= 360 && !this.miniBoss2Spawned) {
         this.miniBoss2Spawned = true;
-        this.spawnEnemy('mini_boss_2', true, true);
+        this.spawnEnemy(zoneDef.miniBoss2, true, true);
       }
       if (this.runTime >= 600) {
         this.runTime = 600;
@@ -1276,11 +1771,15 @@ export class GameEngine {
       bestHover = {
         kind: hoveredEnemy.isBoss ? 'boss' : 'enemy',
         titleKey: hoveredEnemy.isBoss
-          ? hoveredEnemy.type === 'sahur'
-            ? 'boss_sahur'
-            : hoveredEnemy.type === 'mini_boss_1'
+          ? hoveredEnemy.type === 'mini_boss_1'
             ? 'boss_mini_1'
-            : 'boss_mini_2'
+            : hoveredEnemy.type === 'mini_boss_2'
+            ? 'boss_mini_2'
+            : hoveredEnemy.type === 'plague_knight'
+            ? 'enemy_plague_knight'
+            : hoveredEnemy.type === 'gargoyle'
+            ? 'enemy_gargoyle'
+            : `boss_${hoveredEnemy.type}`
           : `enemy_${hoveredEnemy.type}`,
         hp: Math.max(0, Math.round(hoveredEnemy.hp)),
         maxHp: hoveredEnemy.maxHp,
@@ -1466,16 +1965,32 @@ export class GameEngine {
 
   private triggerFinalBossSequence(): void {
     this.finalBossTriggered = true;
-    this.phase = 'CUTSCENE';
-    this.cutsceneTextKey = 'cutscene_sahur';
-    this.sahurIntroTimer = 3.2;
-    this.sahurSkyDropY = 26;
+    const zone = getZoneDefinition(this.save.selectedZone);
 
-    const pdx = this.playerX + 7;
-    const pdz = this.playerZ - 5;
-    this.plagueDoctorRef = this.spawnEnemyAt('plague_doctor', pdx, pdz, true, true);
-    this.activeBoss = this.spawnEnemyAt('sahur', pdx, pdz, true, true);
-    this.activeBoss.group.position.y = this.sahurSkyDropY;
+    if (zone.finalBoss === 'sahur') {
+      this.phase = 'CUTSCENE';
+      this.cutsceneTextKey = 'cutscene_sahur';
+      this.sahurIntroTimer = 3.2;
+      this.sahurSkyDropY = 26;
+
+      const pdx = this.playerX + 7;
+      const pdz = this.playerZ - 5;
+      this.plagueDoctorRef = this.spawnEnemyAt('plague_doctor', pdx, pdz, true, true);
+      this.activeBoss = this.spawnEnemyAt('sahur', pdx, pdz, true, true);
+      this.activeBoss.group.position.y = this.sahurSkyDropY;
+      this.emitSnapshot();
+      return;
+    }
+
+    const bx = this.playerX + 9;
+    const bz = this.playerZ - 6;
+    this.activeBoss = this.spawnEnemyAt(zone.finalBoss, bx, bz, true, true);
+    this.audio.playSahurThud();
+    tauriBridge.triggerHaptic('boss_slam');
+    this.screenShake = 1.1;
+    this.spawnShockwave(bx, bz, 8, zone.accentColor);
+    this.cutsceneTextKey = `boss_intro_${zone.finalBoss}`;
+    this.bannerClearTimer = 3.2;
     this.emitSnapshot();
   }
 
@@ -1522,6 +2037,8 @@ export class GameEngine {
 
   private updateEnemySpawner(dt: number): void {
     const diff = getDifficultyDefinition(this.save.selectedDifficulty);
+    const zone = getZoneDefinition(this.save.selectedZone);
+    const [mob0, mob1, mob2] = zone.mobPool;
     const maxEnemies = this.finalBossTriggered ? 36 : 95;
     if (this.enemies.length >= maxEnemies) return;
 
@@ -1532,16 +2049,16 @@ export class GameEngine {
       this.spawnTimer = interval;
       const batch = this.runTime > 420 ? 3 : this.runTime > 180 ? 2 : 1;
       for (let i = 0; i < batch; i++) {
-        let type: EnemyType = 'rat';
+        let type: EnemyType = mob0;
         const r = Math.random();
         if (this.runTime < 120) {
-          type = r < 0.65 ? 'rat' : 'skeleton';
+          type = r < 0.62 ? mob0 : mob1;
         } else if (this.runTime < 300) {
-          type = r < 0.35 ? 'rat' : r < 0.72 ? 'skeleton' : 'fanatic';
+          type = r < 0.35 ? mob0 : r < 0.72 ? mob1 : mob2;
         } else {
-          type = r < 0.2 ? 'rat' : r < 0.48 ? 'skeleton' : r < 0.78 ? 'fanatic' : 'plague_knight';
+          type = r < 0.25 ? mob0 : r < 0.6 ? mob1 : mob2;
         }
-        const isElite = this.runTime > 120 && Math.random() < 0.08;
+        const isElite = this.runTime > 100 && Math.random() < 0.09;
         this.spawnEnemy(type, isElite, false);
       }
     }
@@ -1563,7 +2080,8 @@ export class GameEngine {
     isBoss: boolean
   ): ActiveEnemy {
     const diff = getDifficultyDefinition(this.save.selectedDifficulty);
-    const waveScale = 1 + (this.runTime / 600) * 2.4;
+    const zoneHpBoost = 1 + (this.save.selectedZone - 1) * 0.25;
+    const waveScale = (1 + (this.runTime / 600) * 2.4) * zoneHpBoost;
     const built = buildEnemyModel(type, this.textures);
     built.group.position.set(x, 0, z);
     if (isElite && !isBoss) {
@@ -1576,31 +2094,68 @@ export class GameEngine {
       skeleton: 46,
       fanatic: 64,
       plague_knight: 145,
+      mire_crawler: 52,
+      ash_wraith: 70,
+      cinder_imp: 44,
+      gargoyle: 130,
+      void_stalker: 92,
+      astral_sentinel: 148,
       mini_boss_1: 1400,
       mini_boss_2: 2400,
       plague_doctor: 9999,
       sahur: 5200,
+      blight_matriarch: 6200,
+      ashen_behemoth: 7400,
+      blight_archon: 8800,
+      void_sovereign: 10800,
     };
     const baseSpeedMap: Record<EnemyType, number> = {
       rat: 4.9,
       skeleton: 3.4,
       fanatic: 3.1,
       plague_knight: 2.5,
+      mire_crawler: 3.6,
+      ash_wraith: 3.3,
+      cinder_imp: 4.7,
+      gargoyle: 3.2,
+      void_stalker: 4.5,
+      astral_sentinel: 2.8,
       mini_boss_1: 3.0,
       mini_boss_2: 2.9,
       plague_doctor: 0,
       sahur: 4.1,
+      blight_matriarch: 3.3,
+      ashen_behemoth: 3.1,
+      blight_archon: 3.4,
+      void_sovereign: 3.8,
     };
     const baseDmgMap: Record<EnemyType, number> = {
       rat: 8,
       skeleton: 12,
       fanatic: 15,
       plague_knight: 22,
+      mire_crawler: 14,
+      ash_wraith: 18,
+      cinder_imp: 16,
+      gargoyle: 24,
+      void_stalker: 26,
+      astral_sentinel: 28,
       mini_boss_1: 32,
       mini_boss_2: 38,
       plague_doctor: 20,
       sahur: 46,
+      blight_matriarch: 48,
+      ashen_behemoth: 54,
+      blight_archon: 58,
+      void_sovereign: 66,
     };
+
+    const isFinalBossType =
+      type === 'sahur' ||
+      type === 'blight_matriarch' ||
+      type === 'ashen_behemoth' ||
+      type === 'blight_archon' ||
+      type === 'void_sovereign';
 
     const hp = Math.round(
       baseHpMap[type] * waveScale * diff.enemyHpMult * (isElite && !isBoss ? 2.4 : 1)
@@ -1620,7 +2175,7 @@ export class GameEngine {
       isElite,
       isBoss,
       phase: 1,
-      maxPhases: type === 'sahur' ? 2 : 1,
+      maxPhases: isFinalBossType ? 2 : 1,
       attackTimer: 1.5,
       actionState: 'chase',
       actionTimer: 0,
@@ -1678,17 +2233,26 @@ export class GameEngine {
 
       if (e.type === 'sahur') {
         this.updateSahurBoss(e, dt, dirX, dirZ, dist);
-      } else if (e.type === 'mini_boss_1' || e.type === 'mini_boss_2') {
+      } else if (
+        e.type === 'blight_matriarch' ||
+        e.type === 'ashen_behemoth' ||
+        e.type === 'blight_archon' ||
+        e.type === 'void_sovereign'
+      ) {
+        this.updateZoneBoss(e, dt, dirX, dirZ, dist);
+      } else if (e.type === 'mini_boss_1' || e.type === 'mini_boss_2' || (e.isBoss && !e.type.includes('sahur'))) {
         this.updateMiniBoss(e, dt, dirX, dirZ);
-      } else if (e.type === 'fanatic') {
+      } else if (e.type === 'fanatic' || e.type === 'ash_wraith' || e.type === 'astral_sentinel') {
         e.attackTimer -= dt;
-        if (dist > 8.5) {
+        if (dist > 9.0) {
           const spd = e.speed * (e.slowTimer > 0 ? 0.55 : 1);
           e.x += dirX * spd * dt;
           e.z += dirZ * spd * dt;
         } else if (e.attackTimer <= 0) {
-          e.attackTimer = 2.6;
-          this.spawnEnemyBullet(e.x, e.z, dirX * 8.5, dirZ * 8.5, 0.34, e.damage, 0xff4d6d);
+          e.attackTimer = e.type === 'astral_sentinel' ? 2.1 : 2.5;
+          const bCol =
+            e.type === 'ash_wraith' ? 0xff6b2b : e.type === 'astral_sentinel' ? 0x62b6ff : 0xff4d6d;
+          this.spawnEnemyBullet(e.x, e.z, dirX * 8.8, dirZ * 8.8, 0.34, e.damage, bCol);
         }
       } else {
         const spd = e.speed * (e.slowTimer > 0 ? 0.55 : 1);
@@ -1746,6 +2310,81 @@ export class GameEngine {
 
       if (dist < e.radius + 0.72) {
         this.damagePlayer(e.damage * dt * 1.5);
+      }
+    }
+  }
+
+  private updateZoneBoss(
+    e: ActiveEnemy,
+    dt: number,
+    dirX: number,
+    dirZ: number,
+    dist: number
+  ): void {
+    const bulletColor =
+      e.type === 'blight_matriarch'
+        ? 0x62d945
+        : e.type === 'ashen_behemoth'
+        ? 0xff5a1f
+        : e.type === 'blight_archon'
+        ? 0xa266ff
+        : 0xe6355e;
+
+    if (e.phase === 1 && e.hp <= e.maxHp * 0.5) {
+      e.phase = 2;
+      e.speed *= 1.24;
+      this.audio.playSahurThud();
+      this.spawnShockwave(e.x, e.z, 10, bulletColor);
+    }
+
+    const spd = e.speed * (e.slowTimer > 0 ? 0.65 : 1);
+    e.x += dirX * spd * dt;
+    e.z += dirZ * spd * dt;
+
+    e.attackTimer -= dt;
+    if (e.attackTimer <= 0) {
+      e.patternIndex = (e.patternIndex + 1) % 3;
+      e.attackTimer = e.phase === 2 ? 1.45 : 2.15;
+
+      if (e.patternIndex === 0) {
+        // Radial bullet ring
+        const count = e.phase === 2 ? 18 : 12;
+        for (let k = 0; k < count; k++) {
+          const ang = this.elapsedTotal + (k * Math.PI * 2) / count;
+          this.spawnEnemyBullet(
+            e.x,
+            e.z,
+            Math.cos(ang) * 10.5,
+            Math.sin(ang) * 10.5,
+            0.4,
+            e.damage * 0.85,
+            bulletColor
+          );
+        }
+      } else if (e.patternIndex === 1) {
+        // Targeted 5-way fan volley
+        const baseAng = Math.atan2(dirZ, dirX);
+        for (let k = -2; k <= 2; k++) {
+          const ang = baseAng + k * 0.22;
+          this.spawnEnemyBullet(
+            e.x,
+            e.z,
+            Math.cos(ang) * 13.5,
+            Math.sin(ang) * 13.5,
+            0.42,
+            e.damage * 0.95,
+            bulletColor
+          );
+        }
+      } else {
+        // Dash shockwave slam
+        e.x += dirX * 3.2;
+        e.z += dirZ * 3.2;
+        this.audio.playHeavyImpact();
+        this.spawnShockwave(e.x, e.z, 5.2, bulletColor);
+        if (dist < 5.5) {
+          this.damagePlayer(e.damage * 1.1);
+        }
       }
     }
   }
@@ -2042,7 +2681,8 @@ export class GameEngine {
     this.kills++;
     this.ultCharge = Math.min(100, this.ultCharge + 2.5);
 
-    if (e.type === 'sahur') {
+    const zone = getZoneDefinition(this.save.selectedZone);
+    if (e.type === zone.finalBoss || e.type === 'sahur') {
       this.activeBoss = null;
       const diff = getDifficultyDefinition(this.save.selectedDifficulty);
       const bonusGold = Math.round(180 * diff.goldMult);
@@ -2105,6 +2745,12 @@ export class GameEngine {
 
   private finishRun(outcome: 'VICTORY' | 'GAMEOVER'): void {
     this.phase = outcome;
+    this.audio.setMusicMood('paused');
+    if (outcome === 'VICTORY') {
+      this.audio.playVictory();
+    } else {
+      this.audio.playDefeat();
+    }
     this.save.gold += this.runGold;
     persistSave(this.save);
     this.emitSnapshot();
@@ -2272,6 +2918,7 @@ export class GameEngine {
       runGold: this.runGold,
       activeInput: inp.activeInput,
       invulnerable: this.save.invulnerable,
+      showDebugControls: this.save.showDebugControls,
       isHalloween: isHalloweenActive(this.save.halloweenOverride),
       zoneId: this.save.selectedZone,
       difficulty: this.save.selectedDifficulty,
@@ -2284,11 +2931,15 @@ export class GameEngine {
         ? {
             active: true,
             nameKey:
-              this.activeBoss.type === 'sahur'
-                ? 'boss_sahur'
-                : this.activeBoss.type === 'mini_boss_1'
+              this.activeBoss.type === 'mini_boss_1'
                 ? 'boss_mini_1'
-                : 'boss_mini_2',
+                : this.activeBoss.type === 'mini_boss_2'
+                ? 'boss_mini_2'
+                : this.activeBoss.type === 'plague_knight'
+                ? 'enemy_plague_knight'
+                : this.activeBoss.type === 'gargoyle'
+                ? 'enemy_gargoyle'
+                : `boss_${this.activeBoss.type}`,
             hp: Math.max(0, Math.round(this.activeBoss.hp)),
             maxHp: this.activeBoss.maxHp,
             phase: this.activeBoss.phase,
@@ -2316,9 +2967,12 @@ export class GameEngine {
     cancelAnimationFrame(this.frameId);
     clearTimeout(this.frameId);
     window.removeEventListener('resize', this.handleResize);
+    window.removeEventListener('pointerdown', this.handleAudioUnlock);
+    window.removeEventListener('keydown', this.handleAudioUnlock);
     this.chunkGeo.dispose();
     this.chunkFloorMat?.dispose();
     this.chunkSeamMat?.dispose();
+    this.audio.dispose();
     this.input.dispose();
     this.dropManager.dispose();
     this.weaponManager.dispose();
