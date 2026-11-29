@@ -127,7 +127,26 @@ export interface UpgradeChoice {
   evolved?: boolean;
 }
 
-export type PauseEmoteKind = 'idle' | 'check_boot' | 'inspect_weapon' | 'pray' | 'cast_runes';
+export type PauseEmoteKind =
+  | 'idle'
+  | 'paladin_bastion_idle'
+  | 'paladin_visor_watch'
+  | 'paladin_gauntlet_flex'
+  | 'paladin_cape_settle'
+  | 'paladin_blade_salute'
+  | 'paladin_shield_brace'
+  | 'saint_serene_vigil'
+  | 'saint_prayer_clasp'
+  | 'saint_grimoire_study'
+  | 'saint_capelet_smooth'
+  | 'saint_crosier_blessing'
+  | 'saint_staff_ward'
+  | 'astro_stargaze'
+  | 'astro_brim_adjust'
+  | 'astro_tome_float'
+  | 'astro_ether_trace'
+  | 'astro_orb_conjur'
+  | 'astro_staff_channel';
 export type PartyAnimState = 'idle' | 'in' | 'pose' | 'out';
 
 export interface SaveData {

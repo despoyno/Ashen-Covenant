@@ -1,5 +1,5 @@
 {
   "heroes": {},
   "enemies": {},
-  "notes": "Place exported .glb files under public/models/heroes/<id>.glb and list them as { \"paladin\": \"/models/heroes/paladin.glb\" } to override procedural rigs with zero 404s."
+  "notes": "Stylized mid-poly articulated hero rigs are built procedurally; optional small (<10MB) .glb overrides may be listed here."
 }

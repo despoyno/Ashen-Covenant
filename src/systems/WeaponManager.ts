@@ -143,11 +143,11 @@ export class WeaponManager {
     this.shurikenGeo.scale(1.25, 0.22, 1.25);
 
     this.saintCircleMesh = new THREE.Mesh(
-      new THREE.RingGeometry(0.2, 3.2, 36),
+      new THREE.RingGeometry(2.86, 3.2, 48),
       new THREE.MeshBasicMaterial({
-        color: 0xffe484,
+        color: 0xf4cf6b,
         transparent: true,
-        opacity: 0.2,
+        opacity: 0.36,
         side: THREE.DoubleSide,
         depthWrite: false,
       })
@@ -157,6 +157,18 @@ export class WeaponManager {
     this.saintCircleMesh.visible = false;
 
     this.scene.add(this.orbitalTomeGroup, this.scytheGroup, this.aegisGroup, this.saintCircleMesh);
+  }
+
+  setCombatVisualsVisible(visible: boolean, showSaintCircle = false): void {
+    this.orbitalTomeGroup.visible = visible;
+    this.scytheGroup.visible = visible;
+    this.aegisGroup.visible = visible;
+    this.saintCircleMesh.visible = visible && showSaintCircle;
+    for (const p of this.projectiles) p.mesh.visible = visible;
+    for (const f of this.flasks) f.mesh.visible = visible;
+    for (const z of this.zones) z.mesh.visible = visible;
+    for (const a of this.arcs) a.line.visible = visible;
+    for (const s of this.slashes) s.mesh.visible = visible;
   }
 
   getAegisState(): { charges: number; max: number } {

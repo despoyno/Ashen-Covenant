@@ -6,6 +6,7 @@ import type {
   GamePhase,
   HoveredEntityInfo,
   HudSnapshot,
+  PartyAnimState,
   PassiveId,
   PauseEmoteKind,
   PauseStatsSummary,
@@ -28,8 +29,14 @@ import {
   type HeroRig,
 } from '../models/HeroModels';
 import {
+  computePaladinUltPhase,
+  computeSaintUltStage,
+  getDefaultPauseIdle,
+  getNextHeroIdle,
+} from '../models/HeroAnimConfig';
+import {
   buildWeaponShowcaseModel,
-  type ShowcaseWeaponKey,
+  type ShowcaseItemKey,
   type WeaponShowcaseRig,
 } from '../models/WeaponShowcaseModels';
 
@@ -84,6 +91,17 @@ interface ShockwaveRing {
   maxScale: number;
 }
 
+interface SaintUltCircleEffect {
+  mesh: THREE.Mesh;
+  ringMesh: THREE.Mesh;
+  age: number;
+  exploded: boolean;
+  x: number;
+  z: number;
+  maxRadius: number;
+  dmg: number;
+}
+
 interface ChunkData {
   key: string;
   cx: number;
@@ -95,7 +113,6 @@ interface ChunkData {
 
 const CHUNK_SIZE = 32;
 const CHUNK_RADIUS = 2; // 5x5 chunks = 160m x 160m live streamed ground around player
-const PAUSE_EMOTES: PauseEmoteKind[] = ['check_boot', 'inspect_weapon', 'pray', 'cast_runes', 'idle'];
 const _tmpQuery: ActiveEnemy[] = [];
 
 export class GameEngine {
@@ -168,7 +185,8 @@ export class GameEngine {
   private astralGlow!: AstralGroundGlow;
   private hubMode: HubScreenMode = 'none';
   private inspectConstellationMode = false;
-  private inspectWeaponKey: ShowcaseWeaponKey = 'hero_paladin';
+  private inspectWeaponKey: ShowcaseItemKey = 'hero_paladin';
+  private pauseInspectItem: ShowcaseItemKey | null = null;
   private weaponShowcaseRig: WeaponShowcaseRig | null = null;
   private weaponShowcaseGroup = new THREE.Group();
   private partyGroup = new THREE.Group();
@@ -209,6 +227,10 @@ export class GameEngine {
   private ultCharge = 0;
   private ultTimer = 0;
   private ultCutsceneTimer = 0;
+  private paladinUltDirX = 0;
+  private paladinUltDirZ = 1;
+  private paladinUltBashDone = false;
+  private paladinUltSlashTick = 0;
   private kills = 0;
   private runGold = 0;
   private falseLivesRemaining = 0;
@@ -226,6 +248,7 @@ export class GameEngine {
   private enemies: ActiveEnemy[] = [];
   private enemyBullets: EnemyBullet[] = [];
   private shockwaves: ShockwaveRing[] = [];
+  private saintUltCircles: SaintUltCircleEffect[] = [];
   private spawnTimer = 0;
   private miniBoss1Spawned = false;
   private miniBoss2Spawned = false;
@@ -318,7 +341,7 @@ export class GameEngine {
     this.keyLight.shadow.bias = -0.0005;
     this.keyLight.shadow.normalBias = 0.02;
 
-    this.rimLight = new THREE.DirectionalLight(0x7098ff, 0.68);
+    this.rimLight = new THREE.DirectionalLight(0xc29e6c, 0.62);
     this.rimLight.position.set(-16, 12, -18);
 
     this.scene.add(this.hemiLight, this.keyLight, this.keyLight.target, this.rimLight);
@@ -346,6 +369,7 @@ export class GameEngine {
       false
     );
 
+    void assetModelLoader.preloadAll();
     this.buildPartyLineup();
     this.setInspectWeapon(this.inspectWeaponKey);
     this.rebuildArenaEnvironment();
@@ -376,22 +400,22 @@ export class GameEngine {
     const starGeo = new THREE.BufferGeometry();
     starGeo.setAttribute('position', new THREE.BufferAttribute(starPos, 3));
     const starMat = new THREE.PointsMaterial({
-      color: 0xdff5f4,
-      size: 0.085,
+      color: 0xe6d3a7,
+      size: 0.08,
       transparent: true,
-      opacity: 0.65,
+      opacity: 0.45,
       depthWrite: false,
     });
     this.astralStarField = new THREE.Points(starGeo, starMat);
     this.scene.add(this.astralStarField);
 
-    // Subtle dark mirror floor sheen directly below the hero (no stone slab)
+    // Subtle dark obsidian floor sheen directly below the hero (no magic floor circles)
     const mirrorMat = new THREE.MeshStandardMaterial({
-      color: 0x0b161c,
-      roughness: 0.22,
-      metalness: 0.65,
+      color: 0x0b0a09,
+      roughness: 0.78,
+      metalness: 0.12,
       transparent: true,
-      opacity: 0.55,
+      opacity: 0.64,
     });
     this.astralMirrorRing = new THREE.Mesh(new THREE.CircleGeometry(14, 48), mirrorMat);
     this.astralMirrorRing.rotation.x = -Math.PI / 2;
@@ -418,29 +442,41 @@ export class GameEngine {
       rig.root.rotation.y = -d.x * 0.08;
       this.partyGroup.add(rig.root);
       const isSelected = d.id === this.save.selectedHero;
-      this.partySlots.push({
+      const slot = {
         id: d.id,
         x: d.x,
         z: d.z,
         rig,
-        state: isSelected ? 'pose' : 'idle',
+        state: (isSelected ? 'pose' : 'idle') as PartyAnimState,
         stateTimer: 0,
         variant: 0,
+      };
+      this.partySlots.push(slot);
+
+      void assetModelLoader.tryLoadHeroGlb(d.id).then((glb) => {
+        if (!this.disposed && glb && this.partySlots.includes(slot)) {
+          attachGlbToHeroRig(slot.rig, glb);
+          assetModelLoader.playGlbState(
+            glb,
+            assetModelLoader.mapPartyState(slot.state),
+            slot.variant
+          );
+        }
       });
     }
     this.activePartyHero = this.save.selectedHero;
   }
 
   private getAstralColorForHero(): number {
-    if (this.save.selectedHero === 'saint') return 0x2b231b;
-    if (this.save.selectedHero === 'astrologer') return 0x1d1a38;
-    return 0x1c363a; // Calm teal-slate studio tone matching reference screenshot
+    if (this.save.selectedHero === 'saint') return 0x1c1711;
+    if (this.save.selectedHero === 'astrologer') return 0x161321;
+    return 0x151418;
   }
 
   private applyHubBackdropTheme(): void {
     if (this.phase !== 'HUB') return;
     if (this.hubMode === 'none') {
-      const voidColor = 0x08090e;
+      const voidColor = 0x0b0a09;
       this.scene.background = new THREE.Color(voidColor);
       this.scene.fog = new THREE.FogExp2(voidColor, 0.04);
       this.astralStarField.visible = false;
@@ -453,8 +489,8 @@ export class GameEngine {
       const bg = this.getAstralColorForHero();
       this.scene.background = new THREE.Color(bg);
       this.scene.fog = new THREE.FogExp2(bg, 0.042);
-      this.hemiLight.intensity = 1.22;
-      this.rimLight.intensity = 1.05;
+      this.hemiLight.intensity = 0.84;
+      this.rimLight.intensity = 0.78;
       this.astralStarField.visible = true;
       this.astralMirrorRing.visible = !this.inspectConstellationMode;
       this.astralGlow.root.visible = !this.inspectConstellationMode;
@@ -463,11 +499,11 @@ export class GameEngine {
       this.partyGroup.visible = false;
       this.weaponShowcaseGroup.visible = false;
     } else if (this.hubMode === 'weapon_viewer') {
-      const bg = 0x13202d;
+      const bg = 0x141214;
       this.scene.background = new THREE.Color(bg);
       this.scene.fog = new THREE.FogExp2(bg, 0.042);
-      this.hemiLight.intensity = 1.3;
-      this.rimLight.intensity = 1.15;
+      this.hemiLight.intensity = 1.1;
+      this.rimLight.intensity = 1.0;
       this.astralStarField.visible = true;
       this.astralMirrorRing.visible = true;
       this.astralGlow.root.visible = true;
@@ -476,11 +512,11 @@ export class GameEngine {
       this.partyGroup.visible = false;
       this.weaponShowcaseGroup.visible = true;
     } else if (this.hubMode === 'party_setup') {
-      const bg = 0x15252e;
+      const bg = 0x151314;
       this.scene.background = new THREE.Color(bg);
       this.scene.fog = new THREE.FogExp2(bg, 0.036);
-      this.hemiLight.intensity = 1.25;
-      this.rimLight.intensity = 1.1;
+      this.hemiLight.intensity = 0.88;
+      this.rimLight.intensity = 0.82;
       this.astralStarField.visible = true;
       this.astralMirrorRing.visible = true;
       this.astralGlow.root.visible = true;
@@ -622,7 +658,7 @@ export class GameEngine {
           if (slot.id === prevHero && slot.id !== newSave.selectedHero) {
             slot.state = 'out';
             slot.stateTimer = 0.55;
-            if (slot.id === 'astrologer' && this.hubMode === 'party_setup') {
+            if ((slot.id === 'astrologer' || slot.id === 'saint') && this.hubMode === 'party_setup') {
               this.audio.playBookSlam();
             }
           } else if (slot.id === newSave.selectedHero) {
@@ -829,6 +865,8 @@ export class GameEngine {
     this.ultCharge = 35;
     this.ultTimer = 0;
     this.ultCutsceneTimer = 0;
+    this.paladinUltBashDone = false;
+    this.paladinUltSlashTick = 0;
     this.kills = 0;
     this.runGold = 0;
     this.undeadState = false;
@@ -857,7 +895,9 @@ export class GameEngine {
     this.astralStarField.visible = false;
     this.astralMirrorRing.visible = false;
     this.partyGroup.visible = false;
+    this.pauseInspectItem = null;
     this.weaponShowcaseGroup.visible = false;
+    this.weaponShowcaseGroup.position.set(0, 0, 0);
     this.arenaGroup.visible = true;
     this.hemiLight.intensity = 0.78;
     this.rimLight.intensity = 0.68;
@@ -877,7 +917,10 @@ export class GameEngine {
     this.playerX = 0;
     this.playerZ = 0;
     this.cameraZoom = 1.0;
-    this.pauseEmote = 'idle';
+    this.pauseInspectItem = null;
+    this.weaponShowcaseGroup.visible = false;
+    this.weaponShowcaseGroup.position.set(0, 0, 0);
+    this.pauseEmote = getDefaultPauseIdle(this.save.selectedHero);
     this.rebuildArenaEnvironment();
     this.arenaGroup.visible = false;
     this.aimReticleGroup.visible = false;
@@ -931,7 +974,7 @@ export class GameEngine {
     this.applyHubBackdropTheme();
   }
 
-  setInspectWeapon(weaponKey: ShowcaseWeaponKey): void {
+  setInspectWeapon(weaponKey: ShowcaseItemKey): void {
     this.inspectWeaponKey = weaponKey;
     if (this.weaponShowcaseRig) {
       this.weaponShowcaseGroup.remove(this.weaponShowcaseRig.root);
@@ -939,6 +982,21 @@ export class GameEngine {
     this.weaponShowcaseRig = buildWeaponShowcaseModel(weaponKey, this.textures);
     this.weaponShowcaseRig.root.position.set(0, 1.25, 0);
     this.weaponShowcaseGroup.add(this.weaponShowcaseRig.root);
+  }
+
+  setPauseInspectItem(itemKey: ShowcaseItemKey | null): void {
+    this.pauseInspectItem = itemKey;
+    if (this.phase !== 'PAUSED') return;
+    if (itemKey === null) {
+      this.weaponShowcaseGroup.visible = false;
+      this.weaponShowcaseGroup.position.set(0, 0, 0);
+      if (this.heroRig) this.heroRig.root.visible = true;
+    } else {
+      this.setInspectWeapon(itemKey);
+      this.weaponShowcaseGroup.position.set(this.playerX, 0, this.playerZ);
+      this.weaponShowcaseGroup.visible = true;
+      if (this.heroRig) this.heroRig.root.visible = false;
+    }
   }
 
   rotateHubPreview(deltaRad: number): void {
@@ -974,11 +1032,21 @@ export class GameEngine {
     this.emitSnapshot();
   }
 
-  triggerNextPauseEmote(): void {
-    const nonIdle = PAUSE_EMOTES.filter((e) => e !== 'idle' && e !== this.pauseEmote);
-    this.pauseEmote = nonIdle[Math.floor(Math.random() * nonIdle.length)] ?? 'pray';
-    this.pauseEmoteTimer = 3.4;
+  triggerNextPauseEmote(step: -1 | 1 = 1): void {
+    const next = getNextHeroIdle(this.save.selectedHero, this.pauseEmote, step);
+    this.pauseEmote = next.id;
+    this.pauseEmoteTimer = next.usesWeapon ? 6.0 : 7.0;
     this.audio.playHover();
+    if (this.heroRig?.glbHero) {
+      assetModelLoader.playGlbState(this.heroRig.glbHero, this.pauseEmote);
+    }
+    this.emitSnapshot();
+  }
+
+  setPauseEmote(poseId: PauseEmoteKind): void {
+    this.pauseEmote = poseId;
+    this.pauseEmoteTimer = 8.0;
+    this.audio.playClick();
     if (this.heroRig?.glbHero) {
       assetModelLoader.playGlbState(this.heroRig.glbHero, this.pauseEmote);
     }
@@ -1011,12 +1079,16 @@ export class GameEngine {
       this.phase = 'PAUSED';
       this.pauseOrbitAngle = 0;
       this.pauseZoom = 1.0;
-      this.pauseEmote = 'idle';
-      this.pauseEmoteTimer = 8.5;
+      this.pauseInspectItem = null;
+      this.weaponShowcaseGroup.visible = false;
+      this.weaponShowcaseGroup.position.set(0, 0, 0);
+      this.heroRig.root.visible = true;
+      this.pauseEmote = getDefaultPauseIdle(this.save.selectedHero);
+      this.pauseEmoteTimer = 5.5;
       this.aimReticleGroup.visible = false;
       this.targetHoverRing.visible = false;
 
-      // Switch to clean Genshin-style Astral Space so arena/mobs do not distract during Pause
+      // Switch to clean Dark Fantasy Astral Space so arena/mobs do not distract during Pause
       this.arenaGroup.visible = false;
       const pauseBg = this.getAstralColorForHero();
       this.scene.background = new THREE.Color(pauseBg);
@@ -1034,10 +1106,18 @@ export class GameEngine {
         false
       );
 
-      this.hemiLight.intensity = 1.25;
-      this.rimLight.intensity = 1.08;
+      this.hemiLight.intensity = 0.78;
+      this.rimLight.intensity = 0.62;
+      this.weaponManager.setCombatVisualsVisible(false);
+      this.heroRig.weaponDissolve = 0;
+      this.heroRig.weaponPivot.visible = false;
+      this.heroRig.shieldPivot.visible = false;
       for (const e of this.enemies) e.group.visible = false;
       for (const b of this.enemyBullets) b.mesh.visible = false;
+      for (const sc of this.saintUltCircles) {
+        sc.mesh.visible = false;
+        sc.ringMesh.visible = false;
+      }
       if (this.storyAltarObj) this.storyAltarObj.group.visible = false;
 
       this.audio.setMusicMood('paused');
@@ -1047,7 +1127,11 @@ export class GameEngine {
       }
     } else if (this.phase === 'PAUSED' && !this.storyLoreKey) {
       this.phase = 'PLAYING';
-      this.pauseEmote = 'idle';
+      this.pauseInspectItem = null;
+      this.weaponShowcaseGroup.visible = false;
+      this.weaponShowcaseGroup.position.set(0, 0, 0);
+      this.heroRig.root.visible = true;
+      this.pauseEmote = getDefaultPauseIdle(this.save.selectedHero);
       this.aimReticleGroup.visible = true;
 
       // Restore combat arena environment & enemies cleanly
@@ -1064,9 +1148,17 @@ export class GameEngine {
       this.astralGlow.root.visible = false;
 
       this.hemiLight.intensity = 0.78;
-      this.rimLight.intensity = 0.68;
+      this.rimLight.intensity = 0.62;
+      this.weaponManager.setCombatVisualsVisible(true, this.save.selectedHero === 'saint');
+      this.heroRig.weaponDissolve = 1;
+      this.heroRig.weaponPivot.visible = true;
+      this.heroRig.shieldPivot.visible = true;
       for (const e of this.enemies) e.group.visible = true;
       for (const b of this.enemyBullets) b.mesh.visible = true;
+      for (const sc of this.saintUltCircles) {
+        sc.mesh.visible = true;
+        sc.ringMesh.visible = true;
+      }
       if (this.storyAltarObj) this.storyAltarObj.group.visible = true;
 
       this.audio.setMusicMood('combat');
@@ -1083,7 +1175,11 @@ export class GameEngine {
     if (this.phase !== 'PLAYING' && this.phase !== 'PAUSED') return;
     const wasPaused = this.phase === 'PAUSED';
     this.phase = 'PLAYING';
-    this.pauseEmote = 'idle';
+    this.pauseInspectItem = null;
+    this.weaponShowcaseGroup.visible = false;
+    this.weaponShowcaseGroup.position.set(0, 0, 0);
+    this.heroRig.root.visible = true;
+    this.pauseEmote = getDefaultPauseIdle(this.save.selectedHero);
     if (wasPaused) {
       const zone = getZoneDefinition(this.save.selectedZone);
       const isHw = isHalloweenActive(this.save.halloweenOverride);
@@ -1094,9 +1190,13 @@ export class GameEngine {
       this.astralStarField.visible = false;
       this.astralMirrorRing.visible = false;
       this.astralGlow.root.visible = false;
+      this.weaponManager.setCombatVisualsVisible(true, this.save.selectedHero === 'saint');
+      this.heroRig.weaponDissolve = 1;
+      this.heroRig.weaponPivot.visible = true;
+      this.heroRig.shieldPivot.visible = true;
     }
     this.hemiLight.intensity = 0.78;
-    this.rimLight.intensity = 0.68;
+    this.rimLight.intensity = 0.62;
     for (const e of this.enemies) e.group.visible = true;
     for (const b of this.enemyBullets) b.mesh.visible = true;
     if (this.storyAltarObj) this.storyAltarObj.group.visible = true;
@@ -1159,8 +1259,18 @@ export class GameEngine {
     for (const sw of this.shockwaves) {
       this.scene.remove(sw.mesh);
       sw.mesh.geometry.dispose();
+      (sw.mesh.material as THREE.Material).dispose();
     }
     this.shockwaves.length = 0;
+    for (const sc of this.saintUltCircles) {
+      this.scene.remove(sc.mesh);
+      this.scene.remove(sc.ringMesh);
+      sc.mesh.geometry.dispose();
+      (sc.mesh.material as THREE.Material).dispose();
+      sc.ringMesh.geometry.dispose();
+      (sc.ringMesh.material as THREE.Material).dispose();
+    }
+    this.saintUltCircles.length = 0;
     if (this.storyAltarObj) {
       this.scene.remove(this.storyAltarObj.group);
       this.storyAltarObj = null;
@@ -1211,7 +1321,10 @@ export class GameEngine {
     }
     this.lastRenderTime = now;
 
-    const rawDt = Math.min(0.05, Math.max(0.0004, (now - this.lastTime) / 1000));
+    const rawDt = Math.min(
+      this.phase === 'PLAYING' ? 0.05 : 0.15,
+      Math.max(0.0004, (now - this.lastTime) / 1000)
+    );
     this.lastTime = now;
     this.elapsedTotal += rawDt;
 
@@ -1287,6 +1400,7 @@ export class GameEngine {
     }
 
     this.updateShockwaves(rawDt);
+    this.updateSaintUltCircles(rawDt);
     this.damageNumbers.update(
       rawDt,
       this.camera,
@@ -1366,6 +1480,13 @@ export class GameEngine {
             else if (slot.state === 'out') slot.state = 'idle';
           }
         }
+        if (slot.rig.glbHero) {
+          assetModelLoader.playGlbState(
+            slot.rig.glbHero,
+            assetModelLoader.mapPartyState(slot.state),
+            slot.variant
+          );
+        }
         animateHeroRig(slot.rig, {
           time: this.elapsedTotal,
           dt,
@@ -1395,16 +1516,16 @@ export class GameEngine {
     }
 
     // Character Inspect Screen (Genshin-style Attributes / Weapon / Constellation Astral Space)
-    const dist = 3.55 * this.hubZoom;
+    const dist = 2.95 * this.hubZoom;
     const baseAngle = this.hubOrbitOffset;
     const camX = Math.sin(baseAngle) * dist;
     const camZ = Math.cos(baseAngle) * dist;
 
     this.camera.position.x = THREE.MathUtils.damp(this.camera.position.x, camX, 9, dt);
-    this.camera.position.y = THREE.MathUtils.damp(this.camera.position.y, 1.32 + (this.hubZoom - 1) * 0.35, 9, dt);
+    this.camera.position.y = THREE.MathUtils.damp(this.camera.position.y, 1.24 + (this.hubZoom - 1) * 0.35, 9, dt);
     this.camera.position.z = THREE.MathUtils.damp(this.camera.position.z, camZ, 9, dt);
-    this.camTarget.x = THREE.MathUtils.damp(this.camTarget.x, 0.1, 9, dt);
-    this.camTarget.y = THREE.MathUtils.damp(this.camTarget.y, 1.1, 9, dt);
+    this.camTarget.x = THREE.MathUtils.damp(this.camTarget.x, 0.08, 9, dt);
+    this.camTarget.y = THREE.MathUtils.damp(this.camTarget.y, 1.02, 9, dt);
     this.camTarget.z = THREE.MathUtils.damp(this.camTarget.z, 0, 9, dt);
     this.camera.lookAt(this.camTarget);
 
@@ -1413,6 +1534,9 @@ export class GameEngine {
 
     this.heroRig.root.position.set(0, 0, 0);
     this.heroRig.root.rotation.y = 0;
+    if (this.heroRig.glbHero) {
+      assetModelLoader.playGlbState(this.heroRig.glbHero, 'pose', 0);
+    }
 
     animateHeroRig(this.heroRig, {
       time: this.elapsedTotal,
@@ -1439,35 +1563,54 @@ export class GameEngine {
 
     animateAstralGroundGlow(this.astralGlow, this.elapsedTotal, dt);
 
-    // Stay in calm IDLE and only occasionally show a brief natural idle gesture
-    this.pauseEmoteTimer -= dt;
-    if (this.pauseEmoteTimer <= 0) {
-      if (this.pauseEmote === 'idle') {
-        const nonIdle = PAUSE_EMOTES.filter((e) => e !== 'idle');
-        this.pauseEmote = nonIdle[Math.floor(Math.random() * nonIdle.length)] ?? 'pray';
-        this.pauseEmoteTimer = 3.2;
-        if (this.heroRig?.glbHero) {
-          assetModelLoader.playGlbState(this.heroRig.glbHero, this.pauseEmote);
-        }
-      } else {
-        this.pauseEmote = 'idle';
-        this.pauseEmoteTimer = 8.5 + Math.random() * 4.0;
-        if (this.heroRig?.glbHero) {
-          assetModelLoader.playGlbState(this.heroRig.glbHero, 'idle');
-        }
+    if (this.pauseInspectItem !== null) {
+      if (this.heroRig) this.heroRig.root.visible = false;
+      this.weaponShowcaseGroup.position.set(this.playerX, 0, this.playerZ);
+      this.weaponShowcaseGroup.visible = true;
+      if (this.weaponShowcaseRig) {
+        this.weaponShowcaseRig.innerSpin.rotation.y += dt * 0.65;
+        this.weaponShowcaseRig.root.scale.setScalar(0.76);
+        this.weaponShowcaseRig.root.position.y = 1.24 + Math.sin(this.elapsedTotal * 1.6) * 0.025;
       }
+      const orbitAngle = this.playerFacingAngle + this.pauseOrbitAngle;
+      const dist = 3.35 * this.pauseZoom;
+      const targetCamX = this.playerX + Math.sin(orbitAngle) * dist;
+      const targetCamZ = this.playerZ + Math.cos(orbitAngle) * dist;
+      const targetCamY = 1.32 + (this.pauseZoom - 1) * 0.28;
+      this.camera.position.x = THREE.MathUtils.damp(this.camera.position.x, targetCamX, 11, dt);
+      this.camera.position.y = THREE.MathUtils.damp(this.camera.position.y, targetCamY, 11, dt);
+      this.camera.position.z = THREE.MathUtils.damp(this.camera.position.z, targetCamZ, 11, dt);
+      this.camera.lookAt(this.playerX, 1.22, this.playerZ);
+      this.keyLight.position.set(this.playerX + 6, 12, this.playerZ + 8);
+      this.keyLight.target.position.set(this.playerX, 1.22, this.playerZ);
+      return;
     }
 
-    // Crisp full-body front-facing Genshin-style camera zoom onto the hero
+    if (this.heroRig) this.heroRig.root.visible = true;
+    this.weaponShowcaseGroup.visible = false;
+
+    // Cycle calmly through all 6 hero idle animations (unarmed by default, weapon materializes on poses 5 & 6)
+    this.pauseEmoteTimer -= dt;
+    if (this.pauseEmoteTimer <= 0) {
+      const next = getNextHeroIdle(this.save.selectedHero, this.pauseEmote, 1);
+      this.pauseEmote = next.id;
+      this.pauseEmoteTimer = next.usesWeapon ? 5.2 : 6.0;
+      if (this.heroRig?.glbHero) {
+        assetModelLoader.playGlbState(this.heroRig.glbHero, this.pauseEmote);
+      }
+      this.emitSnapshot();
+    }
+
+    // Crisp full-body front-facing camera zoom onto the hero
     const orbitAngle = this.playerFacingAngle + this.pauseOrbitAngle;
-    const dist = 3.25 * this.pauseZoom;
+    const dist = 2.9 * this.pauseZoom;
     const targetCamX = this.playerX + Math.sin(orbitAngle) * dist;
     const targetCamZ = this.playerZ + Math.cos(orbitAngle) * dist;
-    const targetCamY = 1.24 + (this.pauseZoom - 1) * 0.3;
+    const targetCamY = 1.18 + (this.pauseZoom - 1) * 0.3;
     this.camera.position.x = THREE.MathUtils.damp(this.camera.position.x, targetCamX, 11, dt);
     this.camera.position.y = THREE.MathUtils.damp(this.camera.position.y, targetCamY, 11, dt);
     this.camera.position.z = THREE.MathUtils.damp(this.camera.position.z, targetCamZ, 11, dt);
-    this.camera.lookAt(this.playerX, 1.06, this.playerZ);
+    this.camera.lookAt(this.playerX, 1.0, this.playerZ);
 
     this.keyLight.position.set(this.playerX + 8, 14, this.playerZ + 10);
     this.keyLight.target.position.set(this.playerX, 0.9, this.playerZ);
@@ -1479,6 +1622,7 @@ export class GameEngine {
       attackPulse: 0,
       ultTimer: 0,
       pauseEmote: this.pauseEmote,
+      inPause: true,
       heroId: this.save.selectedHero,
     });
   }
@@ -1569,10 +1713,71 @@ export class GameEngine {
       this.hp = Math.min(this.stats.maxHp, this.hp + this.stats.regenPerSec * dt);
     }
 
-    // Player infinite world movement & solid obstacle collisions
+    // Player infinite world movement & Paladin 2-phase Ultimate (Charge -> Tower Shield Bash)
     const moveMag = Math.hypot(inp.moveX, inp.moveZ);
-    const moveSpeed = this.stats.moveSpeed * (this.ultTimer > 0 && this.save.selectedHero === 'paladin' ? 1.85 : 1.0);
-    if (this.dashTimer > 0) {
+    const palUltPhase =
+      this.save.selectedHero === 'paladin' && this.ultCutsceneTimer <= 0
+        ? computePaladinUltPhase(this.ultTimer)
+        : 'none';
+    const moveSpeed = this.stats.moveSpeed;
+
+    if (palUltPhase === 'charge') {
+      if (moveMag > 0.1) {
+        this.paladinUltDirX = this.paladinUltDirX * 0.92 + (inp.moveX / moveMag) * 0.08;
+        this.paladinUltDirZ = this.paladinUltDirZ * 0.92 + (inp.moveZ / moveMag) * 0.08;
+        const dLen = Math.hypot(this.paladinUltDirX, this.paladinUltDirZ) || 1;
+        this.paladinUltDirX /= dLen;
+        this.paladinUltDirZ /= dLen;
+      }
+      this.playerX += this.paladinUltDirX * moveSpeed * 2.55 * rawDt;
+      this.playerZ += this.paladinUltDirZ * moveSpeed * 2.55 * rawDt;
+
+      this.paladinUltSlashTick -= rawDt;
+      if (this.paladinUltSlashTick <= 0) {
+        this.paladinUltSlashTick = 0.16;
+        const hitX = this.playerX + this.paladinUltDirX * 1.9;
+        const hitZ = this.playerZ + this.paladinUltDirZ * 1.9;
+        this.spawnShockwave(hitX, hitZ, 3.2, 0xff3b4e);
+        const chargeDmg = 95 * this.stats.damageMult;
+        for (let i = this.enemies.length - 1; i >= 0; i--) {
+          const e = this.enemies[i];
+          const dx = e.x - hitX;
+          const dz = e.z - hitZ;
+          const dist = Math.hypot(dx, dz);
+          if (dist <= 3.35 + e.radius) {
+            this.applyDamageToEnemy(e, chargeDmg, this.paladinUltDirX * 3.5, this.paladinUltDirZ * 3.5, false);
+          }
+        }
+      }
+    } else if (palUltPhase === 'shield_bash') {
+      if (!this.paladinUltBashDone) {
+        this.paladinUltBashDone = true;
+        this.playerX += this.paladinUltDirX * 1.15;
+        this.playerZ += this.paladinUltDirZ * 1.15;
+        this.audio.playHeavyImpact();
+        tauriBridge.triggerHaptic('ult');
+        this.screenShake = 1.35;
+        this.spawnShockwave(this.playerX, this.playerZ, 9.6, 0xff4444);
+        this.spawnShockwave(this.playerX, this.playerZ, 6.8, 0xe8bc66);
+        const bashDmg = 195 * this.stats.damageMult;
+        for (let i = this.enemies.length - 1; i >= 0; i--) {
+          const e = this.enemies[i];
+          const dx = e.x - this.playerX;
+          const dz = e.z - this.playerZ;
+          const d = Math.hypot(dx, dz) || 0.001;
+          if (d <= 9.6 + e.radius) {
+            const nx = dx / d;
+            const nz = dz / d;
+            e.x += nx * (e.isBoss ? 1.4 : 4.2);
+            e.z += nz * (e.isBoss ? 1.4 : 4.2);
+            this.applyDamageToEnemy(e, bashDmg, nx * 10.5, nz * 10.5, false);
+          }
+        }
+      } else if (moveMag > 0.01) {
+        this.playerX += inp.moveX * moveSpeed * 0.72 * rawDt;
+        this.playerZ += inp.moveZ * moveSpeed * 0.72 * rawDt;
+      }
+    } else if (this.dashTimer > 0) {
       this.playerX += this.dashDirX * moveSpeed * 2.9 * rawDt;
       this.playerZ += this.dashDirZ * moveSpeed * 2.9 * rawDt;
     } else if (moveMag > 0.01) {
@@ -1599,7 +1804,9 @@ export class GameEngine {
     }
 
     let walkFacingTarget = this.playerFacingAngle;
-    if (this.dashTimer > 0) {
+    if (palUltPhase !== 'none') {
+      walkFacingTarget = Math.atan2(this.paladinUltDirX, this.paladinUltDirZ);
+    } else if (this.dashTimer > 0) {
       walkFacingTarget = Math.atan2(this.dashDirX, this.dashDirZ);
     } else if (moveMag > 0.05) {
       walkFacingTarget = Math.atan2(inp.moveX, inp.moveZ);
@@ -1619,7 +1826,7 @@ export class GameEngine {
     if (this.heroRig.glbHero) {
       assetModelLoader.playGlbState(
         this.heroRig.glbHero,
-        this.attackPulse > 0.35 ? 'attack' : moveMag > 0.08 ? 'walk' : 'idle'
+        this.ultTimer > 0 ? 'ult' : moveMag > 0.35 ? 'run' : moveMag > 0.06 ? 'walk' : 'idle'
       );
     }
     animateHeroRig(this.heroRig, {
@@ -1629,6 +1836,7 @@ export class GameEngine {
       attackPulse: this.attackPulse,
       ultTimer: this.ultTimer,
       dashTimer: this.dashTimer,
+      inCombat: true,
       heroId: this.save.selectedHero,
     });
 
@@ -1934,6 +2142,22 @@ export class GameEngine {
   private triggerUltimate(): void {
     this.ultCharge = 0;
     this.ultTimer = 2.4;
+    this.paladinUltBashDone = false;
+    this.paladinUltSlashTick = 0;
+
+    const inp = this.input.poll(this.camera, this.playerX, this.playerZ);
+    const moveLen = Math.hypot(inp.moveX, inp.moveZ);
+    if (moveLen > 0.1) {
+      this.paladinUltDirX = inp.moveX / moveLen;
+      this.paladinUltDirZ = inp.moveZ / moveLen;
+    } else if (inp.hasAim) {
+      this.paladinUltDirX = this.aimX;
+      this.paladinUltDirZ = this.aimZ;
+    } else {
+      this.paladinUltDirX = Math.sin(this.playerFacingAngle);
+      this.paladinUltDirZ = Math.cos(this.playerFacingAngle);
+    }
+
     this.audio.playHeavyImpact();
     tauriBridge.triggerHaptic('ult');
     if (this.save.ultCutsceneEnabled) {
@@ -1944,13 +2168,69 @@ export class GameEngine {
   }
 
   private executeUltimateImpact(): void {
+    const hero = this.save.selectedHero;
+    if (hero === 'paladin') {
+      // Paladin deals burst damage along charge + massive shield bash slam in phase 2
+      this.screenShake = 0.85;
+      this.audio.playHeavyImpact();
+      this.spawnShockwave(this.playerX, this.playerZ, 4.5, 0xff3b4e);
+      return;
+    }
+
+    if (hero === 'saint') {
+      // Spawn hand-drawn sacred geometric magic circle that charges and explodes outward!
+      this.screenShake = 0.7;
+      this.audio.playLevelUp();
+      const mesh = new THREE.Mesh(
+        new THREE.PlaneGeometry(1, 1),
+        new THREE.MeshBasicMaterial({
+          color: 0xffe49c,
+          map: this.textures.saintUltCircle,
+          transparent: true,
+          opacity: 0.9,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+          side: THREE.DoubleSide,
+        })
+      );
+      mesh.rotation.x = -Math.PI / 2;
+      mesh.position.set(this.playerX, 0.06, this.playerZ);
+      this.scene.add(mesh);
+
+      const ringMesh = new THREE.Mesh(
+        new THREE.RingGeometry(0.47, 0.5, 48),
+        new THREE.MeshBasicMaterial({
+          color: 0xffc75f,
+          transparent: true,
+          opacity: 0.7,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+          side: THREE.DoubleSide,
+        })
+      );
+      ringMesh.rotation.x = -Math.PI / 2;
+      ringMesh.position.set(this.playerX, 0.07, this.playerZ);
+      this.scene.add(ringMesh);
+
+      this.saintUltCircles.push({
+        mesh,
+        ringMesh,
+        age: 0,
+        exploded: false,
+        x: this.playerX,
+        z: this.playerZ,
+        maxRadius: 15.5,
+        dmg: 265 * this.stats.damageMult,
+      });
+      return;
+    }
+
+    // Astrologer Celestial Meteor impact
     this.screenShake = 1.1;
     this.audio.playHeavyImpact();
-    const hero = this.save.selectedHero;
-    const radius = hero === 'saint' ? 16 : hero === 'astrologer' ? 12 : 9;
-    const baseDmg = (hero === 'astrologer' ? 280 : hero === 'saint' ? 230 : 210) * this.stats.damageMult;
-    const color = hero === 'saint' ? 0xffe484 : hero === 'astrologer' ? 0x62b6ff : 0xff9e3d;
-    this.spawnShockwave(this.playerX, this.playerZ, radius, color);
+    const radius = 12;
+    const baseDmg = 280 * this.stats.damageMult;
+    this.spawnShockwave(this.playerX, this.playerZ, radius, 0x62b6ff);
 
     for (let i = this.enemies.length - 1; i >= 0; i--) {
       const e = this.enemies[i];
@@ -2859,6 +3139,60 @@ export class GameEngine {
     }
   }
 
+  private updateSaintUltCircles(dt: number): void {
+    for (let i = this.saintUltCircles.length - 1; i >= 0; i--) {
+      const sc = this.saintUltCircles[i];
+      sc.age += dt;
+      const st = computeSaintUltStage(sc.age);
+      const circleMat = sc.mesh.material as THREE.MeshBasicMaterial;
+      const ringMat = sc.ringMesh.material as THREE.MeshBasicMaterial;
+
+      if (st.stage === 'charge') {
+        const diam = THREE.MathUtils.lerp(2.4, sc.maxRadius * 1.45, st.chargeProgress);
+        sc.mesh.scale.setScalar(diam);
+        sc.mesh.rotation.z += dt * 1.35;
+        circleMat.opacity = 0.48 + st.chargeProgress * 0.52;
+        sc.ringMesh.scale.setScalar(diam * 1.06);
+        ringMat.opacity = 0.3 + st.chargeProgress * 0.55;
+      } else if (st.stage === 'explode') {
+        if (!sc.exploded) {
+          sc.exploded = true;
+          this.audio.playHeavyImpact();
+          tauriBridge.triggerHaptic('ult');
+          this.screenShake = 1.35;
+          this.spawnShockwave(sc.x, sc.z, sc.maxRadius, 0xffe484);
+          this.spawnShockwave(sc.x, sc.z, sc.maxRadius * 0.7, 0xff9b38);
+
+          for (let j = this.enemies.length - 1; j >= 0; j--) {
+            const e = this.enemies[j];
+            const dx = e.x - sc.x;
+            const dz = e.z - sc.z;
+            const d = Math.hypot(dx, dz) || 0.001;
+            if (d <= sc.maxRadius + e.radius) {
+              const nx = dx / d;
+              const nz = dz / d;
+              this.applyDamageToEnemy(e, sc.dmg, nx * 8.5, nz * 8.5, false);
+            }
+          }
+        }
+        const expand = THREE.MathUtils.lerp(sc.maxRadius * 1.45, sc.maxRadius * 2.15, st.explodeProgress);
+        sc.mesh.scale.setScalar(expand);
+        sc.mesh.rotation.z += dt * 0.7;
+        circleMat.opacity = Math.max(0, (1 - st.explodeProgress) * 0.95);
+        sc.ringMesh.scale.setScalar(expand * 1.08);
+        ringMat.opacity = Math.max(0, (1 - st.explodeProgress) * 0.75);
+      } else {
+        this.scene.remove(sc.mesh);
+        this.scene.remove(sc.ringMesh);
+        sc.mesh.geometry.dispose();
+        circleMat.dispose();
+        sc.ringMesh.geometry.dispose();
+        ringMat.dispose();
+        this.saintUltCircles.splice(i, 1);
+      }
+    }
+  }
+
   private buildPauseStatsSummary(): PauseStatsSummary {
     return {
       maxHp: this.stats.maxHp,
@@ -2966,6 +3300,7 @@ export class GameEngine {
     this.disposed = true;
     cancelAnimationFrame(this.frameId);
     clearTimeout(this.frameId);
+    this.clearRunEntities();
     window.removeEventListener('resize', this.handleResize);
     window.removeEventListener('pointerdown', this.handleAudioUnlock);
     window.removeEventListener('keydown', this.handleAudioUnlock);

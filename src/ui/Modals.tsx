@@ -1,9 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Save, Shield, Sliders, Swords, Trash2 } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Save, Shield, Sliders, Swords, Trash2 } from 'lucide-react';
 import type {
+  HeroId,
   HudSnapshot,
   Language,
   PassiveId,
+  PauseEmoteKind,
+  PauseStatsSummary,
   SaveData,
   SaveSlotMeta,
   SecondaryWeaponId,
@@ -11,6 +14,8 @@ import type {
 } from '../core/types';
 import { deleteSaveSlot, listSaveSlots, saveToSlot } from '../core/SaveManager';
 import { t } from '../i18n/translations';
+import { getHeroIdleCatalog, getHeroIdleDef } from '../models/HeroAnimConfig';
+import type { ShowcaseItemKey } from '../models/WeaponShowcaseModels';
 import { SECONDARY_WEAPONS } from '../systems/UpgradeSystem';
 
 interface ModalsProps {
@@ -26,6 +31,9 @@ interface ModalsProps {
   onRestart: () => void;
   onJumpWave: (sec: number) => void;
   onRotatePauseCamera: (deltaRad: number) => void;
+  onCyclePauseEmote: (dir: -1 | 1) => void;
+  onSelectPauseEmote: (poseId: PauseEmoteKind) => void;
+  onSetPauseInspectItem: (itemKey: ShowcaseItemKey | null) => void;
   onUiClick: () => void;
 }
 
@@ -97,6 +105,254 @@ function getPassiveScalingNote(lang: Language, id: PassiveId, level: number): st
   return ru ? mapRu[id] : mapEn[id];
 }
 
+function getEvolvedBonusMult(level: number, evolved: boolean): number {
+  return evolved ? 1 + level * 0.02 + 0.35 : 1 + (level - 1) * 0.16;
+}
+
+interface LoadoutMetrics {
+  dmgText: string;
+  cdText: string;
+  areaCountText: string;
+  nextLevelText: string;
+}
+
+function getLoadoutDetailedBreakdown(
+  lang: Language,
+  heroId: HeroId,
+  primaryLevel: number,
+  primaryEvolved: boolean,
+  primaryMax: number,
+  st: PauseStatsSummary,
+  inspect: InspectTarget
+): LoadoutMetrics {
+  const ru = lang === 'ru';
+  if (inspect.kind === 'primary') {
+    const mult = getEvolvedBonusMult(primaryLevel, primaryEvolved);
+    const nextMult = getEvolvedBonusMult(Math.min(primaryMax, primaryLevel + 1), primaryEvolved);
+    const isMax = primaryLevel >= primaryMax;
+    if (heroId === 'paladin') {
+      const dmg = Math.round(34 * mult * st.damageMult);
+      const nextDmg = Math.round(34 * nextMult * st.damageMult);
+      const critDmg = Math.round(dmg * st.critMult);
+      const cd = (0.92 * st.cooldownMult).toFixed(2);
+      const radius = (3.1 + (primaryEvolved ? 1.1 : 0)).toFixed(1);
+      return {
+        dmgText: `${dmg} (crit ${critDmg})`,
+        cdText: `${cd} s`,
+        areaCountText: ru
+          ? `Радиус ${radius}м · дуга 160°`
+          : `${radius}m cleave · 160° arc`,
+        nextLevelText: isMax
+          ? t(lang, 'statMaxLevelReached')
+          : ru
+          ? `Ур.${primaryLevel + 1}: урон ${nextDmg} (+16% базы)`
+          : `Lv.${primaryLevel + 1}: ${nextDmg} dmg (+16% base)`,
+      };
+    }
+    if (heroId === 'saint') {
+      const dmg = Math.round(18 * mult * st.damageMult);
+      const nextDmg = Math.round(18 * nextMult * st.damageMult);
+      const tick = (0.48 * st.cooldownMult).toFixed(2);
+      const rad = (3.2 + (primaryLevel - 1) * 0.42 + (primaryEvolved ? 1.4 : 0)).toFixed(1);
+      const nextRad = (3.2 + primaryLevel * 0.42 + (primaryEvolved ? 1.4 : 0)).toFixed(1);
+      return {
+        dmgText: `${dmg} / ${tick}s`,
+        cdText: `${tick} s ${ru ? 'тик' : 'tick'}`,
+        areaCountText: ru ? `Круг ${rad}м` : `${rad}m aura`,
+        nextLevelText: isMax
+          ? t(lang, 'statMaxLevelReached')
+          : ru
+          ? `Ур.${primaryLevel + 1}: ${nextDmg} ур/тик, круг ${nextRad}м`
+          : `Lv.${primaryLevel + 1}: ${nextDmg} dmg/tick, ${nextRad}m aura`,
+      };
+    }
+    const dmg = Math.round(26 * mult * st.damageMult);
+    const nextDmg = Math.round(26 * nextMult * st.damageMult);
+    const cd = (0.72 * st.cooldownMult).toFixed(2);
+    const bolts = 1 + st.extraCount + (primaryEvolved ? 2 : 0);
+    const pierce = primaryEvolved ? 99 : 4;
+    return {
+      dmgText: `${dmg} × ${bolts}`,
+      cdText: `${cd} s`,
+      areaCountText: ru
+        ? `${bolts} зар. · пробитие ${pierce}`
+        : `${bolts} bolts · pierce ${pierce}`,
+      nextLevelText: isMax
+        ? t(lang, 'statMaxLevelReached')
+        : ru
+        ? `Ур.${primaryLevel + 1}: урон ${nextDmg} × ${bolts}`
+        : `Lv.${primaryLevel + 1}: ${nextDmg} dmg × ${bolts}`,
+    };
+  }
+
+  if (inspect.kind === 'secondary') {
+    const lvl = inspect.level;
+    const mult = getEvolvedBonusMult(lvl, inspect.evolved);
+    const nextMult = getEvolvedBonusMult(Math.min(8, lvl + 1), inspect.evolved);
+    const isMax = lvl >= 8;
+    switch (inspect.id) {
+      case 'shurikens': {
+        const dmg = Math.round(18 * mult * st.damageMult);
+        const nextDmg = Math.round(18 * nextMult * st.damageMult);
+        const count = 2 + Math.floor(lvl / 2) + st.extraCount;
+        const nextCount = 2 + Math.floor((lvl + 1) / 2) + st.extraCount;
+        return {
+          dmgText: `${dmg} × ${count}`,
+          cdText: `${(1.35 * st.cooldownMult).toFixed(2)} s`,
+          areaCountText: ru
+            ? `${count} шт. · пробитие ${5 + lvl}`
+            : `${count} stars · pierce ${5 + lvl}`,
+          nextLevelText: isMax
+            ? t(lang, 'statMaxLevelReached')
+            : ru
+            ? `Ур.${lvl + 1}: ${nextDmg} ур., ${nextCount} шт.`
+            : `Lv.${lvl + 1}: ${nextDmg} dmg, ${nextCount} stars`,
+        };
+      }
+      case 'aegis': {
+        const maxCh = 1 + Math.floor(lvl / 3) + st.extraCount;
+        const rech = (Math.max(4.5, 9.5 - lvl * 0.5) * st.cooldownMult).toFixed(2);
+        const nextRech = (Math.max(4.5, 9.5 - (lvl + 1) * 0.5) * st.cooldownMult).toFixed(2);
+        return {
+          dmgText: ru ? 'Блок урона' : 'Blocks 1 hit',
+          cdText: `${rech} s / ${ru ? 'заряд' : 'charge'}`,
+          areaCountText: `${maxCh} ${ru ? 'макс. заряда' : 'max wards'}`,
+          nextLevelText: isMax
+            ? t(lang, 'statMaxLevelReached')
+            : ru
+            ? `Ур.${lvl + 1}: перезарядка ${nextRech}с`
+            : `Lv.${lvl + 1}: recharge ${nextRech}s`,
+        };
+      }
+      case 'holy_flask': {
+        const dmg = Math.round(14 * mult * st.damageMult);
+        const nextDmg = Math.round(14 * nextMult * st.damageMult);
+        const rad = (2.3 + lvl * 0.16).toFixed(1);
+        const dur = ((2.8 + lvl * 0.25) * st.durationMult).toFixed(1);
+        const count = 1 + (lvl >= 5 ? 1 : 0) + st.extraCount;
+        return {
+          dmgText: `${dmg} / ${ru ? 'тик' : 'tick'}`,
+          cdText: `${(2.5 * st.cooldownMult).toFixed(2)} s`,
+          areaCountText: ru
+            ? `${count} колб · ${rad}м · ${dur}с`
+            : `${count} flasks · ${rad}m · ${dur}s`,
+          nextLevelText: isMax
+            ? t(lang, 'statMaxLevelReached')
+            : ru
+            ? `Ур.${lvl + 1}: ${nextDmg} ур., радиус ${(2.3 + (lvl + 1) * 0.16).toFixed(1)}м`
+            : `Lv.${lvl + 1}: ${nextDmg} dmg, ${(2.3 + (lvl + 1) * 0.16).toFixed(1)}m radius`,
+        };
+      }
+      case 'death_scythe': {
+        const dmg = Math.round(16 * mult * st.damageMult);
+        const nextDmg = Math.round(16 * nextMult * st.damageMult);
+        const count = Math.min(6, 1 + Math.floor(lvl / 2) + st.extraCount);
+        const nextCount = Math.min(6, 1 + Math.floor((lvl + 1) / 2) + st.extraCount);
+        return {
+          dmgText: `${dmg} / ${ru ? 'взмах' : 'hit'}`,
+          cdText: ru ? 'Постоянная орбита' : 'Continuous orbit',
+          areaCountText: ru ? `${count} кос · орбита 2.9м` : `${count} scythes · 2.9m orbit`,
+          nextLevelText: isMax
+            ? t(lang, 'statMaxLevelReached')
+            : ru
+            ? `Ур.${lvl + 1}: ${nextDmg} ур., ${nextCount} кос`
+            : `Lv.${lvl + 1}: ${nextDmg} dmg, ${nextCount} scythes`,
+        };
+      }
+      case 'storm_orb': {
+        const dmg = Math.round(28 * mult * st.damageMult);
+        const nextDmg = Math.round(28 * nextMult * st.damageMult);
+        const chains = 2 + Math.floor(lvl / 2) + st.extraCount;
+        const nextChains = 2 + Math.floor((lvl + 1) / 2) + st.extraCount;
+        return {
+          dmgText: `${dmg} / ${ru ? 'разряд' : 'arc'}`,
+          cdText: `${(2.1 * st.cooldownMult).toFixed(2)} s`,
+          areaCountText: ru ? `${chains} цепных целей` : `${chains} chain jumps`,
+          nextLevelText: isMax
+            ? t(lang, 'statMaxLevelReached')
+            : ru
+            ? `Ур.${lvl + 1}: ${nextDmg} ур., ${nextChains} целей`
+            : `Lv.${lvl + 1}: ${nextDmg} dmg, ${nextChains} targets`,
+        };
+      }
+      case 'toxic_needles': {
+        const dmg = Math.round(22 * mult * st.damageMult);
+        const nextDmg = Math.round(22 * nextMult * st.damageMult);
+        const count = 1 + Math.floor(lvl / 3) + st.extraCount;
+        return {
+          dmgText: `${dmg} × ${count}`,
+          cdText: `${(1.05 * st.cooldownMult).toFixed(2)} s`,
+          areaCountText: ru ? `${count} приц. игл · x${st.projectileSpeedMult.toFixed(1)} скор.` : `${count} needles · x${st.projectileSpeedMult.toFixed(1)} vel`,
+          nextLevelText: isMax
+            ? t(lang, 'statMaxLevelReached')
+            : ru
+            ? `Ур.${lvl + 1}: ${nextDmg} ур. за иглу`
+            : `Lv.${lvl + 1}: ${nextDmg} dmg per needle`,
+        };
+      }
+      case 'caltrops': {
+        const dmg = Math.round(11 * mult * st.damageMult);
+        const nextDmg = Math.round(11 * nextMult * st.damageMult);
+        const rad = (1.7 + lvl * 0.12).toFixed(1);
+        const dur = ((4.5 + lvl * 0.4) * st.durationMult).toFixed(1);
+        return {
+          dmgText: `${dmg} + ${ru ? 'замедление 35%' : '35% slow'}`,
+          cdText: `${(1.9 * st.cooldownMult).toFixed(2)} s`,
+          areaCountText: ru ? `Поле ${rad}м · ${dur}с` : `${rad}m trap · ${dur}s`,
+          nextLevelText: isMax
+            ? t(lang, 'statMaxLevelReached')
+            : ru
+            ? `Ур.${lvl + 1}: ${nextDmg} ур., ${((4.5 + (lvl + 1) * 0.4) * st.durationMult).toFixed(1)}с`
+            : `Lv.${lvl + 1}: ${nextDmg} dmg, ${((4.5 + (lvl + 1) * 0.4) * st.durationMult).toFixed(1)}s`,
+        };
+      }
+      case 'orbital_tome': {
+        const orbs = Math.min(8, 3 + Math.floor(lvl / 2) + st.extraCount);
+        const nextOrbs = Math.min(8, 3 + Math.floor((lvl + 1) / 2) + st.extraCount);
+        return {
+          dmgText: ru ? 'Стирает пули врагов' : 'Erases enemy bullets',
+          cdText: ru ? 'Постоянная защита' : 'Continuous guard',
+          areaCountText: ru ? `${orbs} сфер · орбита 2.15м` : `${orbs} orbs · 2.15m orbit`,
+          nextLevelText: isMax
+            ? t(lang, 'statMaxLevelReached')
+            : ru
+            ? `Ур.${lvl + 1}: ${nextOrbs} защитных сфер`
+            : `Lv.${lvl + 1}: ${nextOrbs} guard orbs`,
+        };
+      }
+    }
+  }
+
+  // Passive breakdown
+  const pLvl = inspect.level;
+  const maxLvl = inspect.id === 'extra_count' ? 3 : inspect.id === 'false_life' ? 2 : 5;
+  const isMax = pLvl >= maxLvl;
+  const totalSummaryMap: Record<PassiveId, { cur: string; next: string }> = {
+    cooldown: { cur: `-${pLvl * 7}%`, next: `-${(pLvl + 1) * 7}%` },
+    projectile_speed: { cur: `+${pLvl * 12}%`, next: `+${(pLvl + 1) * 12}%` },
+    damage: { cur: `+${pLvl * 12}%`, next: `+${(pLvl + 1) * 12}%` },
+    duration: { cur: `+${pLvl * 14}%`, next: `+${(pLvl + 1) * 14}%` },
+    max_hp: { cur: `+${pLvl * 25} HP`, next: `+${(pLvl + 1) * 25} HP` },
+    regen: { cur: `+${(pLvl * 1.2).toFixed(1)}/s`, next: `+${((pLvl + 1) * 1.2).toFixed(1)}/s` },
+    false_life: { cur: `+${pLvl} rev.`, next: `+${pLvl + 1} rev.` },
+    extra_count: { cur: `+${pLvl}`, next: `+${pLvl + 1}` },
+    move_speed: { cur: `+${pLvl * 8}%`, next: `+${(pLvl + 1) * 8}%` },
+    crit_chance: { cur: `+${pLvl * 5}%`, next: `+${(pLvl + 1) * 5}%` },
+    magnet: { cur: `+${(pLvl * 1.1).toFixed(1)}m`, next: `+${((pLvl + 1) * 1.1).toFixed(1)}m` },
+  };
+  const val = totalSummaryMap[inspect.id];
+  return {
+    dmgText: val.cur,
+    cdText: `${ru ? 'Ранг' : 'Rank'} ${pLvl}/${maxLvl}`,
+    areaCountText: ru ? 'Постоянный эффект' : 'Passive global buff',
+    nextLevelText: isMax
+      ? t(lang, 'statMaxLevelReached')
+      : ru
+      ? `Ур.${pLvl + 1}: всего ${val.next}`
+      : `Lv.${pLvl + 1}: total ${val.next}`,
+  };
+}
+
 export const Modals: React.FC<ModalsProps> = ({
   snap,
   save,
@@ -110,6 +366,9 @@ export const Modals: React.FC<ModalsProps> = ({
   onRestart,
   onJumpWave,
   onRotatePauseCamera,
+  onCyclePauseEmote,
+  onSelectPauseEmote,
+  onSetPauseInspectItem,
   onUiClick,
 }) => {
   const [pauseTab, setPauseTab] = useState<PauseTab>('specs');
@@ -117,19 +376,40 @@ export const Modals: React.FC<ModalsProps> = ({
   const [slots, setSlots] = useState<SaveSlotMeta[]>(() => listSaveSlots());
   const [saveToast, setSaveToast] = useState<string | null>(null);
   const pauseDragRef = useRef<{ active: boolean; lastX: number }>({ active: false, lastX: 0 });
+  const prevPhaseRef = useRef(snap.phase);
 
   useEffect(() => {
-    if (snap.phase === 'PAUSED') {
+    if (snap.phase === 'PAUSED' && prevPhaseRef.current !== 'PAUSED') {
+      setPauseTab('specs');
+      setInspect({ kind: 'primary' });
       setSlots(listSaveSlots());
       setSaveToast(null);
+    } else if (snap.phase === 'PAUSED') {
+      setSlots(listSaveSlots());
     }
+    prevPhaseRef.current = snap.phase;
   }, [snap.phase]);
+
+  useEffect(() => {
+    if (snap.phase === 'PAUSED' && pauseTab === 'loadout') {
+      const itemKey: ShowcaseItemKey =
+        inspect.kind === 'primary'
+          ? (`hero_${snap.heroId}` as ShowcaseItemKey)
+          : inspect.id;
+      onSetPauseInspectItem(itemKey);
+    } else {
+      onSetPauseInspectItem(null);
+    }
+    return () => {
+      onSetPauseInspectItem(null);
+    };
+  }, [snap.phase, snap.heroId, pauseTab, inspect, onSetPauseInspectItem]);
 
   if (snap.phase === 'LEVEL_UP') {
     return (
-      <div className="fixed inset-0 z-30 flex items-center justify-center bg-black/75 p-4">
-        <div className="w-full max-w-3xl rounded-xl border border-[#c9953b]/40 bg-[#101118] p-6">
-          <h2 className="font-display text-xl font-bold text-[#f3c978] text-center">
+      <div className="fixed inset-0 z-30 flex items-center justify-center bg-black/80 p-4">
+        <div className="df-panel w-full max-w-3xl rounded-xl p-6">
+          <h2 className="font-display text-xl font-bold text-[#e5be74] text-center">
             {t(lang, 'chooseUpgrade')} · {t(lang, 'level')} {snap.runLevel}
           </h2>
           <div className="mt-5 grid grid-cols-1 md:grid-cols-3 gap-4">
@@ -151,18 +431,18 @@ export const Modals: React.FC<ModalsProps> = ({
                 <button
                   key={`${ch.kind}_${ch.id}`}
                   onClick={() => onSelectDraft(ch)}
-                  className="flex flex-col justify-between rounded-lg border border-white/12 bg-white/[0.04] p-4 text-left hover:border-[#c9953b] hover:bg-[#c9953b]/10 transition-colors"
+                  className="df-btn-iron flex flex-col justify-between rounded-lg p-4 text-left transition-all"
                 >
                   <div>
-                    <div className="text-[11px] font-mono-num text-[#9c9488]">
+                    <div className="text-[11px] font-mono-num text-[#9c8e78]">
                       {ch.kind.toUpperCase()} · Lv.{ch.nextLevel}/{ch.maxLevel}
                     </div>
-                    <div className="mt-1 font-display text-base font-bold text-[#f5ecdc]">
+                    <div className="mt-1 font-display text-base font-bold text-[#efe4cf]">
                       {t(lang, titleKey)}
                     </div>
-                    <p className="mt-2 text-xs text-[#aba396] leading-relaxed">{t(lang, descKey)}</p>
+                    <p className="mt-2 text-xs text-[#b7aa94] leading-relaxed">{t(lang, descKey)}</p>
                   </div>
-                  <div className="mt-4 text-xs font-semibold text-[#f3c978]">
+                  <div className="mt-4 text-xs font-semibold text-[#dfb76d]">
                     {ch.nextLevel === 1 ? '+ Unlock' : `+ Level ${ch.nextLevel}`}
                   </div>
                 </button>
@@ -176,22 +456,22 @@ export const Modals: React.FC<ModalsProps> = ({
 
   if (snap.phase === 'CHEST' && snap.chestReward) {
     return (
-      <div className="fixed inset-0 z-30 flex items-center justify-center bg-black/75 p-4">
-        <div className="w-full max-w-md rounded-xl border border-[#c9953b]/50 bg-[#101118] p-6 text-center">
-          <h2 className="font-display text-xl font-bold text-[#f3c978]">{t(lang, 'chestOpened')}</h2>
-          <div className="mt-4 space-y-2 text-sm text-[#e5ddd0]">
-            <div className="font-mono-num text-[#f3c978]">
+      <div className="fixed inset-0 z-30 flex items-center justify-center bg-black/80 p-4">
+        <div className="df-panel w-full max-w-md rounded-xl p-6 text-center">
+          <h2 className="font-display text-xl font-bold text-[#e5be74]">{t(lang, 'chestOpened')}</h2>
+          <div className="mt-4 space-y-2 text-sm text-[#e8decb]">
+            <div className="font-mono-num text-[#dfb76d]">
               +{snap.chestReward.gold} {t(lang, 'gold')}
             </div>
             {snap.chestReward.materials.map((m) => (
-              <div key={m.id} className="font-mono-num text-xs text-[#9ec7f0]">
+              <div key={m.id} className="font-mono-num text-xs text-[#c7b59a]">
                 +{m.amount} {t(lang, `mat_${m.id}`)}
               </div>
             ))}
             {snap.chestReward.evolvedWeapons.map((ew) => (
               <div
                 key={ew}
-                className="mt-2 rounded border border-[#f3c978]/40 bg-[#f3c978]/10 px-3 py-1.5 text-xs font-bold text-[#ffd77a]"
+                className="mt-2 rounded border border-[#b88f4c]/55 bg-[#2a1f12] px-3 py-1.5 text-xs font-bold text-[#f0cf88]"
               >
                 {t(lang, 'evolutionUnlocked')}:{' '}
                 {t(lang, ew.startsWith('hero_') ? `${ew}_weapon` : `wpn_${ew}`)}
@@ -200,7 +480,7 @@ export const Modals: React.FC<ModalsProps> = ({
           </div>
           <button
             onClick={onClaimChest}
-            className="mt-6 w-full rounded-lg bg-[#c9953b] py-2.5 text-sm font-semibold text-[#0b0b0f] hover:bg-[#dba74b]"
+            className="df-btn-brass mt-6 w-full rounded-lg py-2.5 text-sm font-bold transition-all"
           >
             {t(lang, 'claim')}
           </button>
@@ -211,13 +491,13 @@ export const Modals: React.FC<ModalsProps> = ({
 
   if (snap.storyLoreKey) {
     return (
-      <div className="fixed inset-0 z-30 flex items-center justify-center bg-black/80 p-4">
-        <div className="w-full max-w-lg rounded-xl border border-[#b8a4cc]/45 bg-[#110f16] p-6 text-center">
-          <h2 className="font-display text-xl font-bold text-[#d8cbe6]">{t(lang, 'storyTitle')}</h2>
-          <p className="mt-4 text-sm leading-relaxed text-[#d9d2e2]">{t(lang, snap.storyLoreKey)}</p>
+      <div className="fixed inset-0 z-30 flex items-center justify-center bg-black/82 p-4">
+        <div className="df-panel w-full max-w-lg rounded-xl p-6 text-center">
+          <h2 className="font-display text-xl font-bold text-[#e5be74]">{t(lang, 'storyTitle')}</h2>
+          <p className="mt-4 text-sm leading-relaxed text-[#ddd1bc]">{t(lang, snap.storyLoreKey)}</p>
           <button
             onClick={onClaimStoryRelic}
-            className="mt-6 w-full rounded-lg bg-[#b88c46] py-2.5 text-sm font-semibold text-[#0b0b0f] hover:bg-[#cfa35c] transition-colors"
+            className="df-btn-brass mt-6 w-full rounded-lg py-2.5 text-sm font-bold transition-all"
           >
             {t(lang, 'storyAccept')}
           </button>
@@ -280,6 +560,17 @@ export const Modals: React.FC<ModalsProps> = ({
         : 'Boosts global hero stats';
     }
 
+    const primaryMax = (save.heroRelics[snap.heroId] ?? 0) >= 1 ? 10 : 8;
+    const loadoutMetrics = getLoadoutDetailedBreakdown(
+      lang,
+      snap.heroId,
+      snap.primaryWeaponLevel,
+      snap.primaryEvolved,
+      primaryMax,
+      st,
+      inspect
+    );
+
     const navTabs: Array<{ id: PauseTab; label: string; icon: React.ReactNode }> = [
       { id: 'specs', label: t(lang, 'charTabAttributes'), icon: <Shield className="h-4 w-4" /> },
       { id: 'loadout', label: t(lang, 'pauseLoadout'), icon: <Swords className="h-4 w-4" /> },
@@ -287,19 +578,22 @@ export const Modals: React.FC<ModalsProps> = ({
       { id: 'settings', label: t(lang, 'menuSettings'), icon: <Sliders className="h-4 w-4" /> },
     ];
 
+    const idleCatalog = getHeroIdleCatalog(snap.heroId);
+    const activeIdle = getHeroIdleDef(snap.heroId, snap.pauseEmote);
+
     return (
       <div className="pointer-events-none fixed inset-0 z-30 flex items-center justify-between p-4 md:p-8">
-        {/* LEFT COLUMN: Genshin-style Vertical Navigation & Actions */}
+        {/* LEFT COLUMN: Dark Fantasy Iron Navigation & Actions */}
         <aside className="pointer-events-auto flex w-full max-w-[270px] flex-col justify-between self-stretch py-2">
           <div className="space-y-4">
-            <div className="border-b border-white/12 pb-3">
-              <div className="text-[11px] uppercase tracking-[0.18em] text-[#9c9488]">
+            <div className="border-b border-[#7c5f35]/40 pb-3">
+              <div className="text-[11px] uppercase tracking-[0.18em] text-[#a3947c]">
                 {t(lang, 'pauseTitle')} · {t(lang, `zone_${snap.zoneId}`)}
               </div>
-              <h2 className="mt-1 font-display text-2xl font-bold text-[#f3ead8]">
+              <h2 className="mt-1 font-display text-2xl font-bold text-[#efe4cf]">
                 {t(lang, `hero_${snap.heroId}`)}
               </h2>
-              <div className="mt-0.5 font-mono-num text-xs text-[#d9b26a]">
+              <div className="mt-0.5 font-mono-num text-xs text-[#d6ac63]">
                 {t(lang, 'level')} {snap.runLevel} · {t(lang, `diff_${snap.difficulty}`)}
               </div>
             </div>
@@ -314,13 +608,13 @@ export const Modals: React.FC<ModalsProps> = ({
                       onUiClick();
                       setPauseTab(tab.id);
                     }}
-                    className={`w-full flex items-center gap-3 rounded-lg border px-4 py-2.5 text-left text-sm font-medium transition-colors ${
+                    className={`w-full flex items-center gap-3 rounded-lg border px-4 py-2.5 text-left text-sm font-medium transition-all active:translate-y-px ${
                       active
-                        ? 'border-[#c89d54]/65 bg-[#c89d54]/18 text-[#f5ecda]'
-                        : 'border-white/8 bg-[#0b0d14]/82 text-[#b8b0a3] hover:border-white/25 hover:text-[#ebe3d3]'
+                        ? 'border-[#b88f4c]/85 bg-[#2a2115] text-[#f3e6cf] df-bevel'
+                        : 'border-[#7c5f35]/30 bg-[#14110f]/92 text-[#b6a994] hover:border-[#b88f4c]/55 hover:text-[#ebe0cb]'
                     }`}
                   >
-                    <span className={active ? 'text-[#e5be74]' : 'text-[#8e8679]'}>{tab.icon}</span>
+                    <span className={active ? 'text-[#e3b96c]' : 'text-[#8e806b]'}>{tab.icon}</span>
                     <span>{tab.label}</span>
                   </button>
                 );
@@ -331,7 +625,7 @@ export const Modals: React.FC<ModalsProps> = ({
           <div className="space-y-2 pt-4">
             <button
               onClick={onResume}
-              className="w-full rounded-lg bg-[#c89d54] py-3 text-sm font-semibold text-[#0b0b0f] hover:bg-[#dab168] transition-colors"
+              className="df-btn-brass w-full rounded-lg py-3 text-sm font-bold tracking-wide transition-all"
             >
               {t(lang, 'resume')}
             </button>
@@ -340,19 +634,19 @@ export const Modals: React.FC<ModalsProps> = ({
               <div className="grid grid-cols-3 gap-1.5">
                 <button
                   onClick={() => onJumpWave(180)}
-                  className="rounded border border-white/15 bg-[#0e1018]/90 py-1.5 text-xs font-mono-num text-[#cfc7ba] hover:bg-white/[0.1]"
+                  className="df-btn-iron rounded py-1.5 text-xs font-mono-num"
                 >
                   03:00
                 </button>
                 <button
                   onClick={() => onJumpWave(360)}
-                  className="rounded border border-white/15 bg-[#0e1018]/90 py-1.5 text-xs font-mono-num text-[#cfc7ba] hover:bg-white/[0.1]"
+                  className="df-btn-iron rounded py-1.5 text-xs font-mono-num"
                 >
                   06:00
                 </button>
                 <button
                   onClick={() => onJumpWave(600)}
-                  className="rounded border border-[#d98032]/40 bg-[#d98032]/15 py-1.5 text-xs font-mono-num text-[#ffb066] hover:bg-[#d98032]/25"
+                  className="rounded border border-[#8c2630]/75 bg-[#311317] py-1.5 text-xs font-mono-num text-[#ebaba8] hover:bg-[#44191f] active:translate-y-px"
                 >
                   10:00
                 </button>
@@ -361,46 +655,115 @@ export const Modals: React.FC<ModalsProps> = ({
 
             <button
               onClick={onAbandon}
-              className="w-full rounded-lg border border-white/15 bg-[#0e1018]/90 py-2.5 text-xs font-medium text-[#d6cec2] hover:border-white/30 hover:bg-[#171a26] transition-colors"
+              className="df-btn-iron w-full rounded-lg py-2.5 text-xs font-medium transition-all"
             >
               {t(lang, 'abandonRun')}
             </button>
           </div>
         </aside>
 
-        {/* CENTER TRANSPARENT STAGE: Hero stands in Idle in pure Astral Space, draggable to rotate */}
-        <div
-          className="pointer-events-auto hidden lg:block flex-1 self-stretch cursor-grab active:cursor-grabbing"
-          onPointerDown={(e) => {
-            pauseDragRef.current = { active: true, lastX: e.clientX };
-            e.currentTarget.setPointerCapture(e.pointerId);
-          }}
-          onPointerMove={(e) => {
-            if (!pauseDragRef.current.active) return;
-            const dx = e.clientX - pauseDragRef.current.lastX;
-            pauseDragRef.current.lastX = e.clientX;
-            onRotatePauseCamera(-dx * 0.011);
-          }}
-          onPointerUp={(e) => {
-            pauseDragRef.current.active = false;
-            if (e.currentTarget.hasPointerCapture(e.pointerId)) {
-              e.currentTarget.releasePointerCapture(e.pointerId);
-            }
-          }}
-        />
+        {/* CENTER TRANSPARENT STAGE: Hero stands unarmed in Idle (weapons materialize on poses 5 & 6), draggable + 6-pose switcher */}
+        <div className="pointer-events-none hidden lg:flex flex-1 flex-col justify-end self-stretch">
+          <div
+            className="pointer-events-auto flex-1 cursor-grab active:cursor-grabbing"
+            onPointerDown={(e) => {
+              pauseDragRef.current = { active: true, lastX: e.clientX };
+              e.currentTarget.setPointerCapture(e.pointerId);
+            }}
+            onPointerMove={(e) => {
+              if (!pauseDragRef.current.active) return;
+              const dx = e.clientX - pauseDragRef.current.lastX;
+              pauseDragRef.current.lastX = e.clientX;
+              onRotatePauseCamera(-dx * 0.011);
+            }}
+            onPointerUp={(e) => {
+              pauseDragRef.current.active = false;
+              if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+                e.currentTarget.releasePointerCapture(e.pointerId);
+              }
+            }}
+          />
 
-        {/* RIGHT COLUMN: Selected Genshin Pause Tab Content */}
+          {pauseTab === 'loadout' ? (
+            <div className="pointer-events-auto mx-auto mb-1 flex flex-col items-center gap-1 rounded-xl border border-[#7c5f35]/55 bg-[#120f0d]/92 px-5 py-2.5 text-center df-bevel">
+              <div className="flex items-center gap-2.5">
+                <span className="font-display text-sm font-bold text-[#efe4cf]">{detailTitle}</span>
+                <span className="rounded border border-[#b88f4c]/45 bg-[#241b11] px-2 py-0.5 font-mono-num text-[11px] font-semibold text-[#dfb76d]">
+                  {detailBadge}
+                </span>
+              </div>
+              <div className="text-[11px] text-[#9e917d]">{t(lang, 'loadoutStageHint')}</div>
+            </div>
+          ) : (
+            <div className="pointer-events-auto mx-auto mb-1 flex flex-col items-center gap-2 rounded-xl border border-[#7c5f35]/55 bg-[#120f0d]/92 px-4 py-2.5 df-bevel">
+              <div className="flex items-center gap-3">
+                <button
+                  onClick={() => onCyclePauseEmote(-1)}
+                  aria-label={t(lang, 'prevPoseAria')}
+                  className="df-btn-iron flex h-7 w-7 items-center justify-center rounded-md"
+                >
+                  <ChevronLeft className="h-4 w-4" />
+                </button>
+
+                <div className="min-w-[205px] text-center">
+                  <div className="font-display text-xs font-bold text-[#efe4cf]">
+                    {lang === 'ru' ? activeIdle.labelRu : activeIdle.labelEn}
+                  </div>
+                  <div
+                    className={`mt-0.5 text-[10px] font-mono-num ${
+                      activeIdle.usesWeapon ? 'text-[#dfb76d]' : 'text-[#9e917d]'
+                    }`}
+                  >
+                    {activeIdle.usesWeapon ? t(lang, 'weaponVisibleTag') : t(lang, 'unarmedPoseTag')}
+                  </div>
+                </div>
+
+                <button
+                  onClick={() => onCyclePauseEmote(1)}
+                  aria-label={t(lang, 'nextPoseAria')}
+                  className="df-btn-iron flex h-7 w-7 items-center justify-center rounded-md"
+                >
+                  <ChevronRight className="h-4 w-4" />
+                </button>
+              </div>
+
+              <div className="flex items-center gap-1.5">
+                {idleCatalog.map((pose) => {
+                  const selected = pose.id === activeIdle.id;
+                  return (
+                    <button
+                      key={pose.id}
+                      onClick={() => onSelectPauseEmote(pose.id)}
+                      title={lang === 'ru' ? pose.labelRu : pose.labelEn}
+                      className={`h-6 w-7 rounded border font-mono-num text-[11px] font-semibold transition-all active:translate-y-px ${
+                        selected
+                          ? 'border-[#d9b574] bg-[#b88f4c] text-[#14100c]'
+                          : pose.usesWeapon
+                          ? 'border-[#8c5a32]/65 bg-[#201610] text-[#dfb76d] hover:border-[#b88f4c]'
+                          : 'border-[#7c5f35]/35 bg-[#1a1612] text-[#a79983] hover:border-[#b88f4c]/60'
+                      }`}
+                    >
+                      {pose.index}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* RIGHT COLUMN: Selected Forged-Iron Tab Content */}
         <section
           data-ui-scroll
-          className="pointer-events-auto w-full lg:w-[400px] max-h-[86vh] overflow-y-auto rounded-xl border border-white/12 bg-[#0d1018]/92 p-5 shadow-2xl space-y-4"
+          className="df-panel pointer-events-auto w-full lg:w-[400px] max-h-[86vh] overflow-y-auto rounded-xl p-5 space-y-4"
         >
           {pauseTab === 'specs' && (
             <>
-              <div className="border-b border-white/10 pb-2.5">
-                <div className="text-[11px] uppercase tracking-wider text-[#9c9488]">
+              <div className="border-b border-[#7c5f35]/35 pb-2.5">
+                <div className="text-[11px] uppercase tracking-wider text-[#a3947c]">
                   {t(lang, `hero_${snap.heroId}_title`)}
                 </div>
-                <h3 className="font-display text-lg font-bold text-[#f0e6d2]">
+                <h3 className="font-display text-lg font-bold text-[#efe4cf]">
                   {t(lang, 'pauseSpecs')}
                 </h3>
               </div>
@@ -409,17 +772,17 @@ export const Modals: React.FC<ModalsProps> = ({
                 {statsRows.map((row) => (
                   <div
                     key={row.label}
-                    className="flex items-center justify-between rounded-lg border border-white/8 bg-white/[0.03] px-3 py-2"
+                    className="flex items-center justify-between rounded-lg border border-[#7c5f35]/28 bg-[#1a1612] px-3 py-2"
                   >
-                    <span className="text-[11px] text-[#9c9488] truncate pr-1">{row.label}</span>
-                    <span className={`font-mono-num font-semibold ${row.accent ?? 'text-[#f0e6d2]'}`}>
+                    <span className="text-[11px] text-[#9e917d] truncate pr-1">{row.label}</span>
+                    <span className={`font-mono-num font-semibold ${row.accent ?? 'text-[#efe4cf]'}`}>
                       {row.value}
                     </span>
                   </div>
                 ))}
               </div>
 
-              <div className="rounded-lg border border-white/8 bg-white/[0.02] p-3 text-xs leading-relaxed text-[#cfc7ba]">
+              <div className="rounded-lg border border-[#7c5f35]/28 bg-[#16120f] p-3 text-xs leading-relaxed text-[#cfc3ae]">
                 {t(lang, `hero_${snap.heroId}_lore`)}
               </div>
             </>
@@ -427,14 +790,17 @@ export const Modals: React.FC<ModalsProps> = ({
 
           {pauseTab === 'loadout' && (
             <>
-              <div className="border-b border-white/10 pb-2.5">
-                <h3 className="font-display text-lg font-bold text-[#f0e6d2]">
+              <div className="border-b border-[#7c5f35]/35 pb-2.5">
+                <h3 className="font-display text-lg font-bold text-[#efe4cf]">
                   {t(lang, 'pauseLoadout')}
                 </h3>
-                <p className="mt-1 text-[11px] text-[#d9b26a]">{t(lang, 'pauseReadOnlyHint')}</p>
+                <p className="mt-1 text-[11px] text-[#d6ac63]">{t(lang, 'pauseReadOnlyHint')}</p>
               </div>
 
               <div className="space-y-1.5">
+                <div className="text-[10px] uppercase tracking-[0.14em] text-[#9c8d77]">
+                  {t(lang, 'weaponsHeaderLabel')}
+                </div>
                 <button
                   onClick={() => {
                     onUiClick();
@@ -442,13 +808,13 @@ export const Modals: React.FC<ModalsProps> = ({
                   }}
                   className={`w-full flex items-center justify-between rounded-lg border px-3 py-2 text-left text-xs transition-colors ${
                     inspect.kind === 'primary'
-                      ? 'border-[#c89d54] bg-[#c89d54]/15 text-[#f5ecda]'
-                      : 'border-white/10 bg-white/[0.03] text-[#e5ddd0] hover:border-white/25'
+                      ? 'border-[#b88f4c] bg-[#2a2013] text-[#f5ecda]'
+                      : 'border-[#7c5f35]/30 bg-[#1a1612] text-[#e5ddd0] hover:border-[#b88f4c]/60'
                   }`}
                 >
                   <span className="font-semibold">{t(lang, `hero_${snap.heroId}_weapon`)}</span>
                   <span className="font-mono-num text-[#d9b26a]">
-                    Lv.{snap.primaryWeaponLevel}
+                    Lv.{snap.primaryWeaponLevel}/{primaryMax}
                     {snap.primaryEvolved ? ' ★' : ''}
                   </span>
                 </button>
@@ -464,12 +830,12 @@ export const Modals: React.FC<ModalsProps> = ({
                       }}
                       className={`w-full flex items-center justify-between rounded-lg border px-3 py-2 text-left text-xs transition-colors ${
                         selected
-                          ? 'border-[#8ba6b5] bg-[#8ba6b5]/15 text-[#ebe3d3]'
-                          : 'border-white/10 bg-white/[0.03] text-[#cfc7ba] hover:border-white/25'
+                          ? 'border-[#b88f4c] bg-[#2a2013] text-[#efe4cf]'
+                          : 'border-[#7c5f35]/30 bg-[#1a1612] text-[#cfc3ae] hover:border-[#b88f4c]/60'
                       }`}
                     >
                       <span>{t(lang, `wpn_${w.id}`)}</span>
-                      <span className="font-mono-num text-[#9cb5c4]">
+                      <span className="font-mono-num text-[#c7b392]">
                         Lv.{w.level}/8{w.evolved ? ' ★' : ''}
                       </span>
                     </button>
@@ -478,45 +844,78 @@ export const Modals: React.FC<ModalsProps> = ({
               </div>
 
               {snap.passives.length > 0 && (
-                <div className="flex flex-wrap gap-1.5">
-                  {snap.passives.map((p) => {
-                    const selected = inspect.kind === 'passive' && inspect.id === p.id;
-                    return (
-                      <button
-                        key={p.id}
-                        onClick={() => {
-                          onUiClick();
-                          setInspect({ kind: 'passive', id: p.id, level: p.level });
-                        }}
-                        className={`rounded-md border px-2.5 py-1 text-[11px] font-medium transition-colors ${
-                          selected
-                            ? 'border-[#9e86b3] bg-[#9e86b3]/20 text-[#ebe3d3]'
-                            : 'border-white/12 bg-white/[0.04] text-[#b9b0a2] hover:border-white/25'
-                        }`}
-                      >
-                        {t(lang, `pas_${p.id}`)}{' '}
-                        <span className="font-mono-num text-[#b8a4cc]">Lv.{p.level}</span>
-                      </button>
-                    );
-                  })}
+                <div className="space-y-1.5">
+                  <div className="text-[10px] uppercase tracking-[0.14em] text-[#9c8d77]">
+                    {t(lang, 'passivesHeaderLabel')}
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {snap.passives.map((p) => {
+                      const selected = inspect.kind === 'passive' && inspect.id === p.id;
+                      return (
+                        <button
+                          key={p.id}
+                          onClick={() => {
+                            onUiClick();
+                            setInspect({ kind: 'passive', id: p.id, level: p.level });
+                          }}
+                          className={`rounded-md border px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                            selected
+                              ? 'border-[#b88f4c] bg-[#2b2114] text-[#f3e6cf]'
+                              : 'border-[#7c5f35]/35 bg-[#1a1612] text-[#b9ab94] hover:border-[#b88f4c]/60'
+                          }`}
+                        >
+                          {t(lang, `pas_${p.id}`)}{' '}
+                          <span className="font-mono-num text-[#d6ac63]">Lv.{p.level}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
               )}
 
-              <div className="rounded-lg border border-[#c89d54]/35 bg-[#12141d] p-3 space-y-2 text-xs">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="font-display font-bold text-[#d9b26a]">{detailTitle}</span>
-                  <span className="font-mono-num text-[11px] text-[#9cb5c4]">{detailBadge}</span>
+              <div className="rounded-lg border border-[#7c5f35]/50 bg-[#16120e] p-3.5 space-y-2.5 text-xs">
+                <div className="flex items-center justify-between gap-2 border-b border-[#7c5f35]/28 pb-2">
+                  <span className="font-display text-sm font-bold text-[#dfb76d]">{detailTitle}</span>
+                  <span className="font-mono-num text-[11px] font-semibold text-[#e6d5b8]">{detailBadge}</span>
                 </div>
-                <p className="text-[#d6cec2] leading-relaxed">{detailDesc}</p>
-                <div className="border-t border-white/10 pt-2 space-y-1 text-[11px]">
+                <p className="text-[#d8ccb8] leading-relaxed">{detailDesc}</p>
+
+                <div className="grid grid-cols-2 gap-1.5 pt-0.5 text-[11px]">
+                  <div className="rounded border border-[#7c5f35]/28 bg-[#1c1713] px-2.5 py-1.5">
+                    <div className="text-[10px] text-[#9e917d]">{t(lang, 'statDmgLabel')}</div>
+                    <div className="mt-0.5 font-mono-num font-semibold text-[#f0cfa0]">
+                      {loadoutMetrics.dmgText}
+                    </div>
+                  </div>
+                  <div className="rounded border border-[#7c5f35]/28 bg-[#1c1713] px-2.5 py-1.5">
+                    <div className="text-[10px] text-[#9e917d]">{t(lang, 'statCooldownLabel')}</div>
+                    <div className="mt-0.5 font-mono-num font-semibold text-[#efe4cf]">
+                      {loadoutMetrics.cdText}
+                    </div>
+                  </div>
+                  <div className="col-span-2 rounded border border-[#7c5f35]/28 bg-[#1c1713] px-2.5 py-1.5">
+                    <div className="text-[10px] text-[#9e917d]">{t(lang, 'statRangeCountLabel')}</div>
+                    <div className="mt-0.5 font-mono-num font-semibold text-[#d7cbb6]">
+                      {loadoutMetrics.areaCountText}
+                    </div>
+                  </div>
+                  <div className="col-span-2 rounded border border-[#7c5f35]/28 bg-[#1c1713] px-2.5 py-1.5">
+                    <div className="text-[10px] text-[#9e917d]">{t(lang, 'statNextLevelLabel')}</div>
+                    <div className="mt-0.5 font-mono-num font-semibold text-[#9fc29b]">
+                      {loadoutMetrics.nextLevelText}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="border-t border-[#7c5f35]/28 pt-2 space-y-1 text-[11px]">
                   <div>
-                    <span className="text-[#9c9488]">{t(lang, 'levelScalingLabel')}: </span>
-                    <span className="text-[#ebe3d3]">{detailScaling}</span>
+                    <span className="text-[#9e917d]">{t(lang, 'levelScalingLabel')}: </span>
+                    <span className="text-[#efe4cf]">{detailScaling}</span>
                   </div>
                   {detailSynergy && (
                     <div>
-                      <span className="text-[#9c9488]">{t(lang, 'evolutionPair')}: </span>
-                      <span className="text-[#c5b0d6]">{detailSynergy}</span>
+                      <span className="text-[#9e917d]">{t(lang, 'evolutionPair')}: </span>
+                      <span className="text-[#d6b684]">{detailSynergy}</span>
                     </div>
                   )}
                 </div>
@@ -526,25 +925,25 @@ export const Modals: React.FC<ModalsProps> = ({
 
           {pauseTab === 'save' && (
             <>
-              <div className="border-b border-white/10 pb-2.5">
-                <h3 className="font-display text-lg font-bold text-[#f0e6d2]">
+              <div className="border-b border-[#7c5f35]/35 pb-2.5">
+                <h3 className="font-display text-lg font-bold text-[#efe4cf]">
                   {t(lang, 'saveLoadTitle')}
                 </h3>
-                {saveToast && <div className="mt-1 text-xs font-medium text-[#d9b26a]">{saveToast}</div>}
+                {saveToast && <div className="mt-1 text-xs font-medium text-[#dfb76d]">{saveToast}</div>}
               </div>
 
               <div className="space-y-3">
                 {slots.map((slot) => (
                   <div
                     key={slot.slotId}
-                    className="rounded-lg border border-white/10 bg-white/[0.03] p-3.5 text-xs"
+                    className="rounded-lg border border-[#7c5f35]/35 bg-[#191511] p-3.5 text-xs"
                   >
-                    <div className="flex items-center justify-between border-b border-white/8 pb-2">
-                      <span className="font-display text-sm font-bold text-[#ebe3d3]">
+                    <div className="flex items-center justify-between border-b border-[#7c5f35]/25 pb-2">
+                      <span className="font-display text-sm font-bold text-[#efe4cf]">
                         {t(lang, 'saveSlotLabel')} {slot.slotId}
                       </span>
                       {!slot.empty && slot.savedAt && (
-                        <span className="font-mono-num text-[11px] text-[#9c9488]">
+                        <span className="font-mono-num text-[11px] text-[#9e917d]">
                           {new Date(slot.savedAt).toLocaleTimeString([], {
                             hour: '2-digit',
                             minute: '2-digit',
@@ -554,10 +953,10 @@ export const Modals: React.FC<ModalsProps> = ({
                     </div>
 
                     {slot.empty ? (
-                      <div className="py-2.5 text-[#8a8275]">{t(lang, 'emptySlot')}</div>
+                      <div className="py-2.5 text-[#8a7d6a]">{t(lang, 'emptySlot')}</div>
                     ) : (
-                      <div className="mt-2 space-y-0.5 text-[#cfc7ba]">
-                        <div className="font-semibold text-[#d9b26a]">
+                      <div className="mt-2 space-y-0.5 text-[#cfc3ae]">
+                        <div className="font-semibold text-[#dfb76d]">
                           {t(lang, `hero_${slot.heroId}`)} · {t(lang, `zone_${slot.zoneId}`)}
                         </div>
                         <div className="font-mono-num">
@@ -574,7 +973,7 @@ export const Modals: React.FC<ModalsProps> = ({
                           setSlots(listSaveSlots());
                           setSaveToast(`${t(lang, 'savedToast')} #${slot.slotId}`);
                         }}
-                        className="flex-1 flex items-center justify-center gap-1.5 rounded-lg bg-[#c89d54] py-2 font-semibold text-[#0b0b0f] hover:bg-[#dab168] transition-colors"
+                        className="df-btn-brass flex-1 flex items-center justify-center gap-1.5 rounded-lg py-2 font-bold transition-all"
                       >
                         <Save className="h-3.5 w-3.5" />
                         <span>{t(lang, 'saveBtn')}</span>
@@ -587,7 +986,7 @@ export const Modals: React.FC<ModalsProps> = ({
                             deleteSaveSlot(slot.slotId);
                             setSlots(listSaveSlots());
                           }}
-                          className="rounded-lg border border-white/15 bg-white/[0.04] px-2.5 py-2 text-[#a89f92] hover:text-[#d9626e] transition-colors"
+                          className="df-btn-iron rounded-lg px-2.5 py-2 hover:text-[#df727c] transition-colors"
                           aria-label={t(lang, 'deleteBtn')}
                         >
                           <Trash2 className="h-3.5 w-3.5" />
@@ -602,8 +1001,8 @@ export const Modals: React.FC<ModalsProps> = ({
 
           {pauseTab === 'settings' && (
             <>
-              <div className="border-b border-white/10 pb-2.5">
-                <h3 className="font-display text-lg font-bold text-[#f0e6d2]">
+              <div className="border-b border-[#7c5f35]/35 pb-2.5">
+                <h3 className="font-display text-lg font-bold text-[#efe4cf]">
                   {t(lang, 'menuSettings')}
                 </h3>
               </div>
@@ -614,18 +1013,18 @@ export const Modals: React.FC<ModalsProps> = ({
                     onUiClick();
                     onUpdateSave((p) => ({ ...p, language: p.language === 'ru' ? 'en' : 'ru' }));
                   }}
-                  className="w-full flex items-center justify-between rounded-lg border border-white/10 bg-white/[0.03] px-3.5 py-2.5 hover:border-white/25 transition-colors"
+                  className="df-btn-iron w-full flex items-center justify-between rounded-lg px-3.5 py-2.5 transition-colors"
                 >
-                  <span className="text-[#9c9488]">{t(lang, 'settingLanguage')}</span>
-                  <span className="font-semibold text-[#f0e6d2]">
+                  <span className="text-[#9e917d]">{t(lang, 'settingLanguage')}</span>
+                  <span className="font-semibold text-[#efe4cf]">
                     {save.language === 'ru' ? 'Русский (RU)' : 'English (EN)'}
                   </span>
                 </button>
 
-                <div className="rounded-lg border border-white/10 bg-white/[0.03] px-3.5 py-2.5">
-                  <div className="flex items-center justify-between text-[#9c9488]">
+                <div className="rounded-lg border border-[#7c5f35]/35 bg-[#191511] px-3.5 py-2.5">
+                  <div className="flex items-center justify-between text-[#9e917d]">
                     <span>{t(lang, 'settingVolume')}</span>
-                    <span className="font-mono-num font-semibold text-[#e6be72]">
+                    <span className="font-mono-num font-semibold text-[#e5be74]">
                       {Math.round(save.soundVolume * 100)}%
                     </span>
                   </div>
@@ -637,7 +1036,7 @@ export const Modals: React.FC<ModalsProps> = ({
                     onChange={(e) =>
                       onUpdateSave((p) => ({ ...p, soundVolume: Number(e.target.value) / 100 }))
                     }
-                    className="mt-2 w-full accent-[#c89d54] cursor-pointer"
+                    className="mt-2 w-full accent-[#b88f4c] cursor-pointer"
                   />
                 </div>
 
@@ -650,10 +1049,10 @@ export const Modals: React.FC<ModalsProps> = ({
                         p.fpsLimit === 240 ? 0 : p.fpsLimit === 0 ? 60 : p.fpsLimit === 60 ? 120 : 240,
                     }));
                   }}
-                  className="w-full flex items-center justify-between rounded-lg border border-white/10 bg-white/[0.03] px-3.5 py-2.5 hover:border-white/25 transition-colors"
+                  className="df-btn-iron w-full flex items-center justify-between rounded-lg px-3.5 py-2.5 transition-colors"
                 >
-                  <span className="text-[#9c9488]">{t(lang, 'fpsLimitSetting')}</span>
-                  <span className="font-mono-num font-semibold text-[#9cb5c4]">
+                  <span className="text-[#9e917d]">{t(lang, 'fpsLimitSetting')}</span>
+                  <span className="font-mono-num font-semibold text-[#d6ac63]">
                     {save.fpsLimit === 0 ? t(lang, 'fpsUncapped') : `${save.fpsLimit} FPS`}
                   </span>
                 </button>
@@ -663,10 +1062,10 @@ export const Modals: React.FC<ModalsProps> = ({
                     onUiClick();
                     onUpdateSave((p) => ({ ...p, ultCutsceneEnabled: !p.ultCutsceneEnabled }));
                   }}
-                  className="w-full flex items-center justify-between rounded-lg border border-white/10 bg-white/[0.03] px-3.5 py-2.5 hover:border-white/25 transition-colors"
+                  className="df-btn-iron w-full flex items-center justify-between rounded-lg px-3.5 py-2.5 transition-colors"
                 >
-                  <span className="text-[#9c9488]">{t(lang, 'settingCutscene')}</span>
-                  <span className="font-semibold text-[#f0e6d2]">
+                  <span className="text-[#9e917d]">{t(lang, 'settingCutscene')}</span>
+                  <span className="font-semibold text-[#efe4cf]">
                     {save.ultCutsceneEnabled ? 'ON' : 'OFF'}
                   </span>
                 </button>
@@ -678,12 +1077,12 @@ export const Modals: React.FC<ModalsProps> = ({
                   }}
                   className={`w-full flex items-center justify-between rounded-lg border px-3.5 py-2.5 transition-colors ${
                     save.invulnerable
-                      ? 'border-[#8aa88e]/55 bg-[#8aa88e]/12'
-                      : 'border-white/10 bg-white/[0.03] hover:border-white/25'
+                      ? 'border-[#8aa88e]/65 bg-[#1b241c]'
+                      : 'df-btn-iron'
                   }`}
                 >
-                  <span className="text-[#9c9488]">{t(lang, 'settingInvuln')}</span>
-                  <span className="font-semibold text-[#f0e6d2]">
+                  <span className="text-[#9e917d]">{t(lang, 'settingInvuln')}</span>
+                  <span className="font-semibold text-[#efe4cf]">
                     {save.invulnerable ? t(lang, 'invulnOn') : t(lang, 'invulnOff')}
                   </span>
                 </button>
@@ -698,9 +1097,9 @@ export const Modals: React.FC<ModalsProps> = ({
   if (snap.phase === 'VICTORY' || snap.phase === 'GAMEOVER') {
     const isWin = snap.phase === 'VICTORY';
     return (
-      <div className="fixed inset-0 z-30 flex items-center justify-center bg-black/80 p-4">
-        <div className="w-full max-w-md rounded-xl border border-white/15 bg-[#101118] p-6 text-center">
-          <h2 className={`font-display text-2xl font-bold ${isWin ? 'text-[#d9b26a]' : 'text-[#cf5b67]'}`}>
+      <div className="fixed inset-0 z-30 flex items-center justify-center bg-black/82 p-4">
+        <div className="df-panel w-full max-w-md rounded-xl p-6 text-center">
+          <h2 className={`font-display text-2xl font-bold ${isWin ? 'text-[#e5be74]' : 'text-[#cf5b67]'}`}>
             {isWin
               ? snap.difficulty === 5
                 ? t(lang, 'victoryTrue')
@@ -709,30 +1108,30 @@ export const Modals: React.FC<ModalsProps> = ({
               ? t(lang, 'defeatUndead')
               : t(lang, 'defeatTitle')}
           </h2>
-          <div className="mt-4 grid grid-cols-3 gap-2 rounded-lg border border-white/10 bg-white/[0.03] p-3 text-xs font-mono-num">
+          <div className="mt-4 grid grid-cols-3 gap-2 rounded-lg border border-[#7c5f35]/35 bg-[#191511] p-3 text-xs font-mono-num">
             <div>
-              <div className="text-[#9c9488]">{t(lang, 'level')}</div>
-              <div className="mt-0.5 text-base font-bold text-[#9cb5c4]">{snap.runLevel}</div>
+              <div className="text-[#9e917d]">{t(lang, 'level')}</div>
+              <div className="mt-0.5 text-base font-bold text-[#c7b392]">{snap.runLevel}</div>
             </div>
             <div>
-              <div className="text-[#9c9488]">{t(lang, 'kills')}</div>
-              <div className="mt-0.5 text-base font-bold text-[#ebe3d3]">{snap.kills}</div>
+              <div className="text-[#9e917d]">{t(lang, 'kills')}</div>
+              <div className="mt-0.5 text-base font-bold text-[#efe4cf]">{snap.kills}</div>
             </div>
             <div>
-              <div className="text-[#9c9488]">{t(lang, 'gold')}</div>
-              <div className="mt-0.5 text-base font-bold text-[#d9b26a]">+{snap.runGold}</div>
+              <div className="text-[#9e917d]">{t(lang, 'gold')}</div>
+              <div className="mt-0.5 text-base font-bold text-[#dfb76d]">+{snap.runGold}</div>
             </div>
           </div>
           <div className="mt-5 flex gap-3">
             <button
               onClick={onAbandon}
-              className="flex-1 rounded-lg border border-white/15 bg-white/[0.04] py-2.5 text-sm font-medium text-[#e5ddd0] hover:bg-white/[0.08]"
+              className="df-btn-iron flex-1 rounded-lg py-2.5 text-sm font-medium"
             >
               {t(lang, 'returnHub')}
             </button>
             <button
               onClick={onRestart}
-              className="flex-1 rounded-lg bg-[#c9953b] py-2.5 text-sm font-semibold text-[#0b0b0f] hover:bg-[#dba74b]"
+              className="df-btn-brass flex-1 rounded-lg py-2.5 text-sm font-bold"
             >
               {t(lang, 'playAgain')}
             </button>

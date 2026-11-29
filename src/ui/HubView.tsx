@@ -106,22 +106,22 @@ const HeroCrestSvg: React.FC<{ heroId: HeroId; className?: string }> = ({ heroId
 
 const HERO_THEME: Record<HeroId, { accent: string; border: string; glowBg: string; starHex: string }> = {
   paladin: {
-    accent: 'text-[#8fd3e0]',
-    border: 'border-[#6eb4c2]/55',
-    glowBg: 'bg-[#6eb4c2]/12',
-    starHex: '#7ad4e6',
+    accent: 'text-[#d9b394]',
+    border: 'border-[#9c3a44]/75',
+    glowBg: 'bg-[#8c2630]/20',
+    starHex: '#c87368',
   },
   saint: {
     accent: 'text-[#ebca7a]',
-    border: 'border-[#c89d54]/60',
-    glowBg: 'bg-[#c89d54]/12',
-    starHex: '#f0cc75',
+    border: 'border-[#c89d54]/75',
+    glowBg: 'bg-[#b88f4c]/20',
+    starHex: '#e6be72',
   },
   astrologer: {
-    accent: 'text-[#a8b6f0]',
-    border: 'border-[#7c8ee0]/55',
-    glowBg: 'bg-[#7c8ee0]/12',
-    starHex: '#95a7f5',
+    accent: 'text-[#b79fe0]',
+    border: 'border-[#7d689e]/75',
+    glowBg: 'bg-[#6b558e]/20',
+    starHex: '#a58bd1',
   },
 };
 
@@ -319,34 +319,34 @@ export const HubView: React.FC<HubViewProps> = ({
   };
 
   // ==========================================================================
-  // 1. MAIN MENU (Pure Minimalism — Zero 3D Scenes, Zero Characters)
+  // 1. MAIN MENU (Pure Minimalism — Forged Obsidian & Antique Brass)
   // ==========================================================================
   if (screen === 'main_menu') {
     return (
-      <div className="fixed inset-0 z-10 flex flex-col items-center justify-center bg-[#08090d] px-6 text-[#ebe3d3]">
+      <div className="fixed inset-0 z-10 flex flex-col items-center justify-center bg-[#0b0908] px-6 text-[#e8decb]">
         <div
           className="pointer-events-none absolute inset-0"
           style={{
             background:
-              'radial-gradient(circle at 50% 35%, rgba(184, 140, 70, 0.08) 0%, rgba(12, 14, 22, 0.92) 58%, #07080c 100%)',
+              'radial-gradient(circle at 50% 34%, rgba(164, 114, 52, 0.14) 0%, rgba(18, 14, 11, 0.94) 55%, #090706 100%)',
           }}
         />
 
-        <div className="relative z-10 w-full max-w-[380px] text-center">
+        <div className="df-panel relative z-10 w-full max-w-[400px] rounded-xl px-7 py-8 text-center">
           <div className="text-[11px] uppercase tracking-[0.3em] text-[#b88f4c] font-semibold">
             {t(lang, 'menuTagline')}
           </div>
-          <h1 className="mt-3 font-display text-4xl md:text-5xl font-bold tracking-wider text-[#f3ead8] text-balance">
+          <h1 className="mt-3 font-display text-4xl md:text-[42px] font-bold tracking-wider text-[#efe4cf] text-balance">
             {t(lang, 'gameTitle')}
           </h1>
-          <div className="mx-auto mt-5 h-px w-32 bg-gradient-to-r from-transparent via-[#b88f4c] to-transparent" />
+          <div className="mx-auto mt-5 h-px w-36 bg-gradient-to-r from-transparent via-[#9c7840] to-transparent" />
 
-          <nav className="mt-9 flex flex-col gap-2.5">
+          <nav className="mt-8 flex flex-col gap-2.5">
             <button
               onMouseEnter={onUiHover}
               onClick={() => navigate('prep_hub')}
               disabled={!saveExists}
-              className="rounded-lg border border-[#c89d54]/70 bg-[#b88c46] px-6 py-3 text-sm font-bold tracking-wide text-[#0b0b0f] hover:bg-[#cfa35c] disabled:opacity-40 transition-colors"
+              className="df-btn-brass rounded-lg px-6 py-3 text-sm font-bold tracking-wide disabled:opacity-40 transition-all"
             >
               {t(lang, 'menuContinue')}
             </button>
@@ -358,7 +358,7 @@ export const HubView: React.FC<HubViewProps> = ({
                 onNewGame();
                 setScreen('prep_hub');
               }}
-              className="rounded-lg border border-white/14 bg-[#10121a] px-6 py-2.5 text-sm font-medium text-[#e4dccb] hover:border-[#b88f4c]/60 hover:bg-[#171a25] transition-colors"
+              className="df-btn-iron rounded-lg px-6 py-2.5 text-sm font-medium transition-all"
             >
               {t(lang, 'menuNewGame')}
             </button>
@@ -366,7 +366,7 @@ export const HubView: React.FC<HubViewProps> = ({
             <button
               onMouseEnter={onUiHover}
               onClick={() => navigate('load_menu')}
-              className="rounded-lg border border-white/14 bg-[#10121a] px-6 py-2.5 text-sm font-medium text-[#e4dccb] hover:border-[#b88f4c]/60 hover:bg-[#171a25] transition-colors"
+              className="df-btn-iron rounded-lg px-6 py-2.5 text-sm font-medium transition-all"
             >
               {t(lang, 'menuLoad')}
             </button>
@@ -374,7 +374,7 @@ export const HubView: React.FC<HubViewProps> = ({
             <button
               onMouseEnter={onUiHover}
               onClick={() => navigate('shop')}
-              className="rounded-lg border border-white/14 bg-[#10121a] px-6 py-2.5 text-sm font-medium text-[#e4dccb] hover:border-[#b88f4c]/60 hover:bg-[#171a25] transition-colors"
+              className="df-btn-iron rounded-lg px-6 py-2.5 text-sm font-medium transition-all"
             >
               {t(lang, 'menuShop')}
             </button>
@@ -382,12 +382,12 @@ export const HubView: React.FC<HubViewProps> = ({
             <button
               onMouseEnter={onUiHover}
               onClick={() => navigate('settings')}
-              className="rounded-lg border border-white/14 bg-[#10121a] px-6 py-2.5 text-sm font-medium text-[#e4dccb] hover:border-[#b88f4c]/60 hover:bg-[#171a25] transition-colors"
+              className="df-btn-iron rounded-lg px-6 py-2.5 text-sm font-medium transition-all"
             >
               {t(lang, 'menuSettings')}
             </button>
 
-            <div className="my-1 h-px w-full bg-white/10" />
+            <div className="my-1.5 h-px w-full bg-[#7c5f35]/30" />
 
             <button
               onMouseEnter={onUiHover}
@@ -398,14 +398,14 @@ export const HubView: React.FC<HubViewProps> = ({
                   setExitNotice(t(lang, 'menuExitNotice'));
                 }
               }}
-              className="rounded-lg border border-white/10 bg-transparent px-6 py-2.5 text-sm font-medium text-[#9e9689] hover:border-[#9e2a36]/60 hover:text-[#e3868f] transition-colors"
+              className="rounded-lg border border-[#5e472d]/35 bg-[#120e0c] px-6 py-2.5 text-sm font-medium text-[#9e917d] hover:border-[#8c2630]/80 hover:bg-[#1d1112] hover:text-[#dfa0a6] transition-colors"
             >
               {t(lang, 'menuExit')}
             </button>
           </nav>
 
           {exitNotice && (
-            <p className="mt-4 text-xs text-[#9c9488] leading-relaxed">{exitNotice}</p>
+            <p className="mt-4 text-xs text-[#9e917d] leading-relaxed">{exitNotice}</p>
           )}
         </div>
       </div>
@@ -413,7 +413,7 @@ export const HubView: React.FC<HubViewProps> = ({
   }
 
   // ==========================================================================
-  // 2. PREP HUB / ARCHIVE EQUIPMENT SCREEN (Ref: Genshin Archive/Equipment)
+  // 2. PREP HUB / ARCHIVE EQUIPMENT SCREEN (Tactile Iron & Brass Sanctum)
   // ==========================================================================
   if (screen === 'prep_hub') {
     const hubSections = [
@@ -448,28 +448,28 @@ export const HubView: React.FC<HubViewProps> = ({
 
     return (
       <div
-        className="fixed inset-0 z-10 flex flex-col justify-between overflow-hidden p-6 md:p-10 text-[#ebe3d3]"
+        className="fixed inset-0 z-10 flex flex-col justify-between overflow-hidden p-6 md:p-10 text-[#e8decb]"
         style={{
           background:
-            'radial-gradient(ellipse at 50% 42%, #1d2848 0%, #101628 55%, #090c14 100%)',
+            'radial-gradient(ellipse at 50% 42%, #1d1510 0%, #100c0a 56%, #080706 100%)',
         }}
       >
-        {/* Subtle Celestial Arc Lines matching Archive Equipment Screenshot */}
+        {/* Subtle Tarnished Brass Astrolabe Lines */}
         <svg
-          className="pointer-events-none absolute inset-0 h-full w-full opacity-25"
+          className="pointer-events-none absolute inset-0 h-full w-full opacity-20"
           viewBox="0 0 1200 720"
           preserveAspectRatio="xMidYMid slice"
           fill="none"
         >
-          <circle cx="600" cy="760" r="460" stroke="#9cb5e0" strokeWidth="0.9" />
-          <circle cx="600" cy="760" r="590" stroke="#9cb5e0" strokeWidth="0.6" strokeDasharray="4 6" />
-          <circle cx="600" cy="760" r="720" stroke="#9cb5e0" strokeWidth="0.6" />
-          <circle cx="240" cy="180" r="2.2" fill="#e8effc" />
-          <circle cx="430" cy="130" r="1.8" fill="#e8effc" />
-          <circle cx="770" cy="150" r="2.4" fill="#e8effc" />
-          <circle cx="960" cy="210" r="1.8" fill="#e8effc" />
-          <circle cx="320" cy="360" r="1.6" fill="#e8effc" />
-          <circle cx="880" cy="340" r="1.6" fill="#e8effc" />
+          <circle cx="600" cy="760" r="460" stroke="#b88f4c" strokeWidth="1" />
+          <circle cx="600" cy="760" r="590" stroke="#94713b" strokeWidth="0.7" strokeDasharray="5 7" />
+          <circle cx="600" cy="760" r="720" stroke="#7c5f35" strokeWidth="0.6" />
+          <circle cx="240" cy="180" r="2.0" fill="#d9b574" />
+          <circle cx="430" cy="130" r="1.6" fill="#d9b574" />
+          <circle cx="770" cy="150" r="2.2" fill="#d9b574" />
+          <circle cx="960" cy="210" r="1.6" fill="#d9b574" />
+          <circle cx="320" cy="360" r="1.5" fill="#b88f4c" />
+          <circle cx="880" cy="340" r="1.5" fill="#b88f4c" />
         </svg>
 
         {/* Top Bar */}
@@ -478,18 +478,18 @@ export const HubView: React.FC<HubViewProps> = ({
             <button
               onMouseEnter={onUiHover}
               onClick={() => navigate('main_menu')}
-              className="flex items-center gap-2 rounded-lg border border-white/15 bg-[#0d1220]/85 px-4 py-2 text-xs md:text-sm font-medium text-[#e7dfd1] hover:border-[#c89d54]/60 transition-colors"
+              className="df-btn-iron flex items-center gap-2 rounded-lg px-4 py-2 text-xs md:text-sm font-medium transition-all"
             >
               <ArrowLeft className="h-4 w-4 text-[#c89d54]" />
               <span>{t(lang, 'backToMenu')}</span>
             </button>
-            <h2 className="font-display text-lg md:text-2xl font-bold tracking-wide text-[#f0e6d4]">
+            <h2 className="font-display text-lg md:text-2xl font-bold tracking-wide text-[#efe4cf]">
               {t(lang, 'prepHubTitle')}
             </h2>
           </div>
 
           <div className="flex items-center gap-4 text-xs md:text-sm">
-            <span className="text-[#a8b2c6]">
+            <span className="text-[#a89b87]">
               {t(lang, `hero_${save.selectedHero}`)} · {t(lang, `zone_${save.selectedZone}`)}
             </span>
             <span className="font-mono-num font-bold text-[#e6be72]">{save.gold}g</span>
@@ -499,7 +499,7 @@ export const HubView: React.FC<HubViewProps> = ({
                 onUiClick();
                 onUpdateSave((p) => ({ ...p, soundVolume: p.soundVolume > 0.05 ? 0 : 0.55 }));
               }}
-              className="rounded-lg border border-white/12 bg-[#0d1220]/80 p-2 text-[#d8cfc0] hover:text-[#e6be72]"
+              className="df-btn-iron rounded-lg p-2 text-[#d8ccb8] hover:text-[#e6be72]"
               aria-label="Toggle Sound"
             >
               {save.soundVolume > 0.05 ? <Volume2 className="h-4 w-4" /> : <VolumeX className="h-4 w-4" />}
@@ -507,7 +507,7 @@ export const HubView: React.FC<HubViewProps> = ({
           </div>
         </header>
 
-        {/* Center Arched Emblems Row (Ref: Archive Equipment screen) */}
+        {/* Center Arched Iron & Brass Medallions */}
         <main className="relative z-10 my-auto flex flex-col items-center justify-center gap-12">
           <div className="flex flex-wrap items-center justify-center gap-8 md:gap-14">
             {hubSections.map((sec, i) => {
@@ -520,10 +520,10 @@ export const HubView: React.FC<HubViewProps> = ({
                   onClick={sec.onClick}
                   className={`group flex flex-col items-center gap-3.5 transition-transform hover:-translate-y-2 ${arcOffset}`}
                 >
-                  <div className="flex h-24 w-24 md:h-28 md:w-28 items-center justify-center rounded-full border border-[#c5d2eb]/30 bg-[#141c33]/75 text-[#dce5f7] shadow-[0_0_28px_rgba(120,152,220,0.18)] group-hover:border-[#e6be72] group-hover:text-[#f3d999] group-hover:shadow-[0_0_36px_rgba(230,190,114,0.32)] transition-all">
+                  <div className="df-btn-iron flex h-24 w-24 md:h-28 md:w-28 items-center justify-center rounded-full border-2 border-[#7c5f35]/70 text-[#dfd2bc] shadow-[inset_0_2px_6px_rgba(232,222,203,0.12),0_10px_22px_rgba(0,0,0,0.72)] group-hover:border-[#d9b574] group-hover:text-[#f0d18c] transition-all">
                     <Icon className="h-10 w-10 md:h-11 md:w-11 stroke-[1.5]" />
                   </div>
-                  <span className="font-display text-sm md:text-base font-semibold tracking-wide text-[#e5ebf7] group-hover:text-[#f3d999] transition-colors">
+                  <span className="font-display text-sm md:text-base font-semibold tracking-wide text-[#e5dac6] group-hover:text-[#f0d18c] transition-colors">
                     {sec.label}
                   </span>
                 </button>
@@ -539,20 +539,25 @@ export const HubView: React.FC<HubViewProps> = ({
                 setExpeditionFlow(true);
                 navigate('party_setup');
               }}
-              className="flex items-center gap-3 rounded-lg border border-[#e0b86e] bg-[#c89d54] px-12 py-3.5 font-display text-lg font-bold tracking-wider text-[#0b0c12] shadow-[0_0_32px_rgba(200,157,84,0.35)] hover:bg-[#dab168] transition-all"
+              className="df-btn-brass flex items-center gap-3 rounded-lg px-12 py-3.5 font-display text-lg font-bold tracking-wider transition-all"
             >
               <Play className="h-5 w-5 fill-current" />
               <span>{t(lang, 'prepBegin')}</span>
             </button>
-            <div className="text-xs text-[#9ca9c4]">{t(lang, 'prepBeginHint')}</div>
+            <div className="text-xs text-[#9e917d]">{t(lang, 'prepBeginHint')}</div>
           </div>
         </main>
 
-        {/* Bottom Open Astral Book Motif */}
+        {/* Bottom Bound Tome & Brass Spine Motif */}
         <footer className="relative z-10 flex justify-center pb-1">
-          <svg width="160" height="44" viewBox="0 0 160 44" fill="none" className="opacity-75">
-            <path d="M16 32 C42 22, 68 24, 80 34 C92 24, 118 22, 144 32 L134 10 C112 4, 92 8, 80 18 C68 8, 48 4, 26 10 Z" stroke="#9cb8e8" strokeWidth="1.5" fill="rgba(45,68,120,0.38)" />
-            <line x1="80" y1="18" x2="80" y2="35" stroke="#d9b872" strokeWidth="1.4" />
+          <svg width="160" height="44" viewBox="0 0 160 44" fill="none" className="opacity-80">
+            <path
+              d="M16 32 C42 22, 68 24, 80 34 C92 24, 118 22, 144 32 L134 10 C112 4, 92 8, 80 18 C68 8, 48 4, 26 10 Z"
+              stroke="#b88f4c"
+              strokeWidth="1.5"
+              fill="rgba(76, 52, 26, 0.45)"
+            />
+            <line x1="80" y1="18" x2="80" y2="35" stroke="#d9b574" strokeWidth="1.5" />
           </svg>
         </footer>
       </div>
@@ -589,15 +594,15 @@ export const HubView: React.FC<HubViewProps> = ({
             <button
               onMouseEnter={onUiHover}
               onClick={() => navigate('prep_hub')}
-              className="flex items-center gap-2 rounded-lg border border-white/15 bg-[#0b0e15]/85 px-3.5 py-2 text-xs md:text-sm font-medium text-[#ebe3d3] hover:border-[#c89d54]/60 transition-colors"
+              className="df-btn-iron flex items-center gap-2 rounded-lg px-3.5 py-2 text-xs md:text-sm font-medium transition-all"
             >
               <ArrowLeft className="h-4 w-4 text-[#c89d54]" />
               <span>{t(lang, 'backToHub')}</span>
             </button>
             <div className="text-xs md:text-sm text-[#cfc7ba]">
               <span className={activeTheme.accent}>{t(lang, `element_${save.selectedHero}`)}</span>
-              <span className="mx-2 text-white/30">/</span>
-              <span className="font-display font-bold text-[#f3ead8]">{t(lang, `hero_${save.selectedHero}`)}</span>
+              <span className="mx-2 text-[#7c5f35]">/</span>
+              <span className="font-display font-bold text-[#efe4cf]">{t(lang, `hero_${save.selectedHero}`)}</span>
             </div>
           </div>
 
@@ -606,9 +611,8 @@ export const HubView: React.FC<HubViewProps> = ({
 
         {/* Main 3-Zone Layout: Left Rail + Tabs | Center 3D Hero or Constellation | Right Details */}
         <div className="my-auto flex flex-1 flex-col md:flex-row items-stretch justify-between gap-4 py-4 min-h-0">
-          {/* Left Character Switcher + Genshin Menu Tabs */}
+          {/* Left Character Switcher + Dark Fantasy Tabs */}
           <div className="pointer-events-auto flex gap-4">
-            {/* Vertical Character Portraits/Crests Rail */}
             <div className="flex flex-col gap-2.5 justify-center">
               {heroIds.map((hId) => {
                 const active = save.selectedHero === hId;
@@ -619,10 +623,10 @@ export const HubView: React.FC<HubViewProps> = ({
                     onMouseEnter={onUiHover}
                     onClick={() => onUpdateSave((p) => ({ ...p, selectedHero: hId }))}
                     title={t(lang, `hero_${hId}`)}
-                    className={`flex h-12 w-12 items-center justify-center rounded-full border transition-all ${
+                    className={`flex h-12 w-12 items-center justify-center rounded-full border-2 transition-all ${
                       active
-                        ? `${theme.border} ${theme.glowBg} ${theme.accent} scale-110 shadow-lg`
-                        : 'border-white/15 bg-[#0b0e15]/75 text-[#9c9488] hover:border-white/35'
+                        ? `${theme.border} ${theme.glowBg} ${theme.accent} scale-110 shadow-[0_6px_16px_rgba(0,0,0,0.75)]`
+                        : 'df-btn-iron text-[#9e917d] hover:text-[#e8decb]'
                     }`}
                   >
                     <HeroCrestSvg heroId={hId} className="h-5 w-5" />
@@ -631,7 +635,6 @@ export const HubView: React.FC<HubViewProps> = ({
               })}
             </div>
 
-            {/* Clean Typographic Section Tabs (matching Image 1 & 2 left nav) */}
             <nav className="flex flex-col justify-center gap-2 text-sm">
               {(
                 [
@@ -652,13 +655,13 @@ export const HubView: React.FC<HubViewProps> = ({
                     }}
                     className={`flex items-center gap-2.5 px-3 py-2 text-left transition-colors ${
                       active
-                        ? 'font-semibold text-[#f5ecda]'
-                        : 'text-[#9ea7b8] hover:text-[#ebe3d3]'
+                        ? 'font-semibold text-[#efe4cf]'
+                        : 'text-[#9e917d] hover:text-[#e8decb]'
                     }`}
                   >
                     <span
                       className={`h-2 w-2 rotate-45 transition-colors ${
-                        active ? 'bg-[#e6be72]' : 'bg-white/25'
+                        active ? 'bg-[#d9b574]' : 'bg-[#5d4728]'
                       }`}
                     />
                     <span>{item.label}</span>
@@ -668,7 +671,7 @@ export const HubView: React.FC<HubViewProps> = ({
             </nav>
           </div>
 
-          {/* Center Interactive Stage (3D Hero Drag OR Weapon Constellation Diagram matching Image 2!) */}
+          {/* Center Interactive Stage (3D Hero Drag OR Relic Constellation Diagram) */}
           {charTab === 'constellation' ? (
             <div className="pointer-events-auto relative flex-1 flex items-center justify-center min-h-[260px]">
               <svg viewBox="0 0 100 100" className="h-[320px] w-[320px] md:h-[400px] md:w-[400px] overflow-visible">
@@ -679,7 +682,7 @@ export const HubView: React.FC<HubViewProps> = ({
                   fill="none"
                   stroke={activeTheme.starHex}
                   strokeWidth="0.45"
-                  strokeOpacity="0.35"
+                  strokeOpacity="0.4"
                 />
                 <circle
                   cx="50"
@@ -689,7 +692,7 @@ export const HubView: React.FC<HubViewProps> = ({
                   stroke={activeTheme.starHex}
                   strokeWidth="0.35"
                   strokeDasharray="2 2"
-                  strokeOpacity="0.3"
+                  strokeOpacity="0.32"
                 />
                 {constellationNodes.map((n, idx) => {
                   if (idx === 0) return null;
@@ -704,7 +707,7 @@ export const HubView: React.FC<HubViewProps> = ({
                       y2={n.y}
                       stroke={activeTheme.starHex}
                       strokeWidth={unlocked ? '0.9' : '0.45'}
-                      strokeOpacity={unlocked ? 0.9 : 0.28}
+                      strokeOpacity={unlocked ? 0.92 : 0.3}
                     />
                   );
                 })}
@@ -724,9 +727,9 @@ export const HubView: React.FC<HubViewProps> = ({
                         cx={n.x}
                         cy={n.y}
                         r={focused ? 4.4 : 3.2}
-                        fill={unlocked ? activeTheme.starHex : '#1b2434'}
-                        fillOpacity={unlocked ? 0.95 : 0.75}
-                        stroke={focused ? '#ffffff' : activeTheme.starHex}
+                        fill={unlocked ? activeTheme.starHex : '#201914'}
+                        fillOpacity={unlocked ? 0.95 : 0.85}
+                        stroke={focused ? '#efe4cf' : activeTheme.starHex}
                         strokeWidth={focused ? '0.9' : '0.5'}
                       />
                     </g>
@@ -756,23 +759,23 @@ export const HubView: React.FC<HubViewProps> = ({
             />
           )}
 
-          {/* Right Details Column (Matching Image 1 & 2 Right Panel) */}
-          <aside className="pointer-events-auto flex w-full md:w-[370px] flex-col justify-between rounded-xl border border-white/12 bg-[#0b0e15]/86 p-5 shadow-2xl overflow-y-auto max-h-[72vh] md:max-h-full">
+          {/* Right Details Column */}
+          <aside className="df-panel pointer-events-auto flex w-full md:w-[370px] flex-col justify-between rounded-xl p-5 overflow-y-auto max-h-[72vh] md:max-h-full">
             {charTab === 'constellation' ? (
               <div className="space-y-4">
                 <div>
                   <div className={`text-[11px] uppercase tracking-wider font-semibold ${activeTheme.accent}`}>
                     {t(lang, 'constellationTitle')}
                   </div>
-                  <h3 className="mt-1 font-display text-2xl font-bold text-[#f5ecda]">
+                  <h3 className="mt-1 font-display text-2xl font-bold text-[#efe4cf]">
                     {t(lang, `hero_${save.selectedHero}_weapon`)}
                   </h3>
-                  <p className="mt-1.5 text-xs text-[#b5becf] leading-relaxed">
+                  <p className="mt-1.5 text-xs text-[#b5a996] leading-relaxed">
                     {t(lang, 'constellationDesc')}
                   </p>
                 </div>
 
-                {/* 6 Constellation Nodes List along right panel */}
+                {/* 6 Constellation Nodes List */}
                 <div className="space-y-2">
                   {constellationNodes.map((node, idx) => {
                     const unlocked = heroRelicLvl >= idx;
@@ -789,18 +792,18 @@ export const HubView: React.FC<HubViewProps> = ({
                         className={`w-full flex items-center justify-between rounded-lg border px-3.5 py-2.5 text-left text-xs transition-colors ${
                           focused
                             ? `${activeTheme.border} ${activeTheme.glowBg}`
-                            : 'border-white/10 bg-white/[0.03] hover:border-white/25'
+                            : 'border-[#5e472d]/35 bg-[#120f0d] hover:border-[#b88f4c]/55'
                         }`}
                       >
                         <div className="flex items-center gap-2.5">
                           <Sparkles
-                            className={`h-4 w-4 ${unlocked ? activeTheme.accent : 'text-[#6c7484]'}`}
+                            className={`h-4 w-4 ${unlocked ? activeTheme.accent : 'text-[#6c6050]'}`}
                           />
                           <div>
-                            <div className="font-semibold text-[#f0e6d2]">
+                            <div className="font-semibold text-[#efe4cf]">
                               {idx + 1}. {lang === 'ru' ? node.nameRu : node.nameEn}
                             </div>
-                            <div className="text-[11px] text-[#98a2b3]">
+                            <div className="text-[11px] text-[#9e917d]">
                               {idx === 0
                                 ? lang === 'ru'
                                   ? 'Базовая форма оружия'
@@ -813,7 +816,7 @@ export const HubView: React.FC<HubViewProps> = ({
                             </div>
                           </div>
                         </div>
-                        {!unlocked && !isNext && <Lock className="h-3.5 w-3.5 text-[#6c7484]" />}
+                        {!unlocked && !isNext && <Lock className="h-3.5 w-3.5 text-[#6c6050]" />}
                         {unlocked && (
                           <span className={`font-mono-num text-[11px] ${activeTheme.accent}`}>ACTIVE</span>
                         )}
@@ -826,7 +829,7 @@ export const HubView: React.FC<HubViewProps> = ({
                   onMouseEnter={onUiHover}
                   onClick={() => handleUpgradeHeroRelic(save.selectedHero)}
                   disabled={!canUpgradeHeroRelic(save, save.selectedHero)}
-                  className="w-full rounded-lg bg-[#c89d54] py-2.5 text-sm font-bold text-[#0b0c12] hover:bg-[#dab168] disabled:opacity-40 transition-colors"
+                  className="df-btn-brass w-full rounded-lg py-2.5 text-sm font-bold disabled:opacity-40 transition-all"
                 >
                   {heroRelicLvl >= 5
                     ? 'MAX (6/6)'
@@ -835,31 +838,31 @@ export const HubView: React.FC<HubViewProps> = ({
               </div>
             ) : (
               <div className="space-y-4">
-                <div className="border-b border-white/10 pb-3">
+                <div className="border-b border-[#7c5f35]/35 pb-3">
                   <div className="flex items-center justify-between">
-                    <h2 className="font-display text-2xl font-bold text-[#f5ecda]">
+                    <h2 className="font-display text-2xl font-bold text-[#efe4cf]">
                       {t(lang, `hero_${save.selectedHero}`)}
                     </h2>
                     <span className="font-mono-num text-xs text-[#e6be72]">
                       {t(lang, 'heroRelicLevel')} {heroRelicLvl}/5
                     </span>
                   </div>
-                  <div className="mt-1 text-xs text-[#9ea7b8]">
+                  <div className="mt-1 text-xs text-[#9e917d]">
                     {t(lang, `hero_${save.selectedHero}_title`)}
                   </div>
                 </div>
 
                 {charTab === 'attributes' && (
                   <>
-                    <div className="divide-y divide-white/8 text-xs">
+                    <div className="divide-y divide-[#7c5f35]/25 text-xs">
                       {statRows.map((row) => (
                         <div key={row.label} className="flex items-center justify-between py-2">
-                          <span className="text-[#9ea7b8]">{row.label}</span>
-                          <span className="font-mono-num font-semibold text-[#f0e6d2]">{row.val}</span>
+                          <span className="text-[#9e917d]">{row.label}</span>
+                          <span className="font-mono-num font-semibold text-[#efe4cf]">{row.val}</span>
                         </div>
                       ))}
                     </div>
-                    <p className="text-xs leading-relaxed text-[#b9c0cf]">
+                    <p className="text-xs leading-relaxed text-[#bdb09c]">
                       {t(lang, `hero_${save.selectedHero}_lore`)}
                     </p>
                   </>
@@ -867,11 +870,11 @@ export const HubView: React.FC<HubViewProps> = ({
 
                 {charTab === 'weapon' && (
                   <div className="space-y-3 text-xs">
-                    <div className="rounded-lg border border-white/10 bg-white/[0.03] p-3.5">
+                    <div className="rounded-lg border border-[#7c5f35]/40 bg-[#120f0d] p-3.5">
                       <div className="font-display text-sm font-bold text-[#e6be72]">
                         {t(lang, `hero_${save.selectedHero}_weapon`)}
                       </div>
-                      <p className="mt-1.5 text-[#c7cfde] leading-relaxed">
+                      <p className="mt-1.5 text-[#c7bba7] leading-relaxed">
                         {t(lang, `hero_${save.selectedHero}_weapon_desc`)}
                       </p>
                     </div>
@@ -883,7 +886,7 @@ export const HubView: React.FC<HubViewProps> = ({
                         onSetInspectWeapon(wk);
                         navigate('weapon_viewer');
                       }}
-                      className="w-full rounded-lg border border-[#c89d54]/50 bg-[#c89d54]/15 py-2.5 text-xs font-semibold text-[#f0d08a] hover:bg-[#c89d54]/25 transition-colors"
+                      className="df-btn-iron w-full rounded-lg py-2.5 text-xs font-semibold text-[#e6be72] transition-all"
                     >
                       {t(lang, 'weaponViewerTitle')} →
                     </button>
@@ -892,14 +895,14 @@ export const HubView: React.FC<HubViewProps> = ({
 
                 {charTab === 'lore' && (
                   <div className="space-y-3 text-xs">
-                    <p className="leading-relaxed text-[#c9d1df]">
+                    <p className="leading-relaxed text-[#c9bda8]">
                       {t(lang, `hero_${save.selectedHero}_lore`)}
                     </p>
-                    <p className="leading-relaxed text-[#9aa4b8]">
+                    <p className="leading-relaxed text-[#9e917d]">
                       {t(lang, `story_${save.selectedHero}`)}
                     </p>
-                    <div className="pt-2 border-t border-white/10">
-                      <div className="text-[#9ea7b8] mb-2">
+                    <div className="pt-2 border-t border-[#7c5f35]/30">
+                      <div className="text-[#9e917d] mb-2">
                         {lang === 'ru' ? 'Облик персонажа' : 'Character Attire'}
                       </div>
                       <div className="grid grid-cols-2 gap-2">
@@ -914,7 +917,7 @@ export const HubView: React.FC<HubViewProps> = ({
                             className={`rounded-lg border py-2 px-3 font-medium transition-colors ${
                               save.selectedSkin === sk
                                 ? 'border-[#c89d54] bg-[#c89d54]/20 text-[#f3d48e]'
-                                : 'border-white/10 bg-white/[0.02] text-[#a5aebf]'
+                                : 'border-[#5e472d]/35 bg-[#120f0d] text-[#a89b87]'
                             }`}
                           >
                             {t(lang, sk === 'default' ? 'skinDefault' : 'skinHalloween')}
@@ -927,7 +930,7 @@ export const HubView: React.FC<HubViewProps> = ({
               </div>
             )}
 
-            <div className="mt-4 pt-3 border-t border-white/10 text-[11px] text-[#8f98a9]">
+            <div className="mt-4 pt-3 border-t border-[#7c5f35]/30 text-[11px] text-[#8f8371]">
               {t(lang, 'dragToRotateHint')}
             </div>
           </aside>
@@ -949,12 +952,12 @@ export const HubView: React.FC<HubViewProps> = ({
             <button
               onMouseEnter={onUiHover}
               onClick={() => navigate('prep_hub')}
-              className="flex items-center gap-2 rounded-lg border border-white/15 bg-[#0b0e15]/85 px-3.5 py-2 text-xs md:text-sm font-medium text-[#ebe3d3] hover:border-[#c89d54]/60 transition-colors"
+              className="df-btn-iron flex items-center gap-2 rounded-lg px-3.5 py-2 text-xs md:text-sm font-medium transition-all"
             >
               <ArrowLeft className="h-4 w-4 text-[#c89d54]" />
               <span>{t(lang, 'backToHub')}</span>
             </button>
-            <h2 className="font-display text-lg md:text-xl font-bold text-[#f3ead8]">
+            <h2 className="font-display text-lg md:text-xl font-bold text-[#efe4cf]">
               {t(lang, 'weaponViewerTitle')}
             </h2>
           </div>
@@ -962,7 +965,7 @@ export const HubView: React.FC<HubViewProps> = ({
 
         <div className="my-auto flex flex-1 flex-col md:flex-row items-stretch justify-between gap-4 py-4 min-h-0">
           {/* Left Weapon List */}
-          <aside className="pointer-events-auto w-full md:w-[270px] overflow-y-auto rounded-xl border border-white/12 bg-[#0b0e15]/86 p-3 space-y-1.5 max-h-[68vh] md:max-h-full">
+          <aside className="df-panel pointer-events-auto w-full md:w-[270px] overflow-y-auto rounded-xl p-3 space-y-1.5 max-h-[68vh] md:max-h-full">
             {WEAPON_CATALOG.map((w) => {
               const active = selectedWeapon === w.key;
               return (
@@ -976,12 +979,12 @@ export const HubView: React.FC<HubViewProps> = ({
                   }}
                   className={`w-full flex items-center justify-between rounded-lg border px-3 py-2 text-left text-xs transition-colors ${
                     active
-                      ? 'border-[#c89d54] bg-[#c89d54]/18 text-[#f5ecda] font-semibold'
-                      : 'border-white/8 bg-white/[0.02] text-[#abb3c2] hover:border-white/25'
+                      ? 'border-[#c89d54] bg-[#c89d54]/20 text-[#efe4cf] font-semibold'
+                      : 'border-[#5e472d]/30 bg-[#120f0d] text-[#a89b87] hover:border-[#b88f4c]/55'
                   }`}
                 >
                   <span className="truncate">{t(lang, w.titleKey)}</span>
-                  <span className="text-[10px] text-[#8d96a6]">
+                  <span className="text-[10px] text-[#8f8371]">
                     {w.kind === 'primary' ? 'CORE' : 'AUX'}
                   </span>
                 </button>
@@ -1011,7 +1014,7 @@ export const HubView: React.FC<HubViewProps> = ({
           />
 
           {/* Right Weapon Stats & Evolution Synergy */}
-          <aside className="pointer-events-auto w-full md:w-[340px] flex flex-col justify-between rounded-xl border border-white/12 bg-[#0b0e15]/86 p-5 space-y-4">
+          <aside className="df-panel pointer-events-auto w-full md:w-[340px] flex flex-col justify-between rounded-xl p-5 space-y-4">
             <div className="space-y-3">
               <div className="text-[11px] uppercase tracking-wider text-[#c89d54] font-semibold">
                 {curWeapon.kind === 'primary'
@@ -1022,20 +1025,20 @@ export const HubView: React.FC<HubViewProps> = ({
                   ? 'Арсенал вылазки'
                   : 'Arsenal Weapon'}
               </div>
-              <h3 className="font-display text-2xl font-bold text-[#f5ecda]">
+              <h3 className="font-display text-2xl font-bold text-[#efe4cf]">
                 {t(lang, curWeapon.titleKey)}
               </h3>
-              <p className="text-xs leading-relaxed text-[#c6cedd]">{t(lang, curWeapon.descKey)}</p>
+              <p className="text-xs leading-relaxed text-[#c6baa5]">{t(lang, curWeapon.descKey)}</p>
 
               {curWeapon.pairKey && (
-                <div className="rounded-lg border border-white/10 bg-white/[0.03] p-3 text-xs">
-                  <div className="text-[#949db0]">{t(lang, 'evolutionPair')}</div>
+                <div className="rounded-lg border border-[#7c5f35]/35 bg-[#120f0d] p-3 text-xs">
+                  <div className="text-[#9e917d]">{t(lang, 'evolutionPair')}</div>
                   <div className="mt-1 font-semibold text-[#e6be72]">{t(lang, curWeapon.pairKey)}</div>
                 </div>
               )}
             </div>
 
-            <div className="text-[11px] text-[#8f98a9]">{t(lang, 'dragToRotateHint')}</div>
+            <div className="text-[11px] text-[#8f8371]">{t(lang, 'dragToRotateHint')}</div>
           </aside>
         </div>
       </div>
@@ -1043,7 +1046,7 @@ export const HubView: React.FC<HubViewProps> = ({
   }
 
   // ==========================================================================
-  // 3. PARTY SETUP SCREEN (3 Heroes in Astral Space, Arrow Switch, In/Idle/Out)
+  // 3. PARTY SETUP SCREEN (3 Heroes in Dark Sanctum, Arrow Switch, In/Idle/Out)
   // ==========================================================================
   if (screen === 'party_setup') {
     return (
@@ -1053,7 +1056,7 @@ export const HubView: React.FC<HubViewProps> = ({
           <button
             onMouseEnter={onUiHover}
             onClick={() => navigate('prep_hub')}
-            className="flex items-center gap-2 rounded-lg border border-white/15 bg-[#0b0e15]/85 px-4 py-2 text-xs md:text-sm font-medium text-[#ebe3d3] hover:border-[#c89d54]/60 transition-colors"
+            className="df-btn-iron flex items-center gap-2 rounded-lg px-4 py-2 text-xs md:text-sm font-medium transition-all"
           >
             <ArrowLeft className="h-4 w-4 text-[#c89d54]" />
             <span>{t(lang, 'backToHub')}</span>
@@ -1063,7 +1066,7 @@ export const HubView: React.FC<HubViewProps> = ({
             <div className="text-[10px] uppercase tracking-[0.24em] text-[#c89d54]">
               {t(lang, 'partySelectTitle')}
             </div>
-            <div className="font-display text-lg md:text-xl font-bold text-[#f5ecda]">
+            <div className="font-display text-lg md:text-xl font-bold text-[#efe4cf]">
               {t(lang, `hero_${save.selectedHero}`)}
             </div>
           </div>
@@ -1071,13 +1074,13 @@ export const HubView: React.FC<HubViewProps> = ({
           <div className="font-mono-num text-sm font-bold text-[#e6be72]">{save.gold}g</div>
         </header>
 
-        {/* Middle Left/Right Arrow Controls over the 3-Hero Astral Stage */}
+        {/* Middle Left/Right Arrow Controls */}
         <div className="my-auto flex items-center justify-between px-2 md:px-6">
           <button
             onMouseEnter={onUiHover}
             onClick={() => stepPartyHero(-1)}
             aria-label="Previous Hero"
-            className="pointer-events-auto flex h-12 w-12 items-center justify-center rounded-full border border-white/20 bg-[#0b0e15]/80 text-[#ebe3d3] hover:border-[#c89d54] hover:text-[#e6be72] transition-all"
+            className="df-btn-iron pointer-events-auto flex h-12 w-12 items-center justify-center rounded-full border-2 border-[#7c5f35]/70 text-[#e8decb] hover:border-[#d9b574] hover:text-[#e6be72] transition-all"
           >
             <ChevronLeft className="h-6 w-6" />
           </button>
@@ -1086,19 +1089,19 @@ export const HubView: React.FC<HubViewProps> = ({
             onMouseEnter={onUiHover}
             onClick={() => stepPartyHero(1)}
             aria-label="Next Hero"
-            className="pointer-events-auto flex h-12 w-12 items-center justify-center rounded-full border border-white/20 bg-[#0b0e15]/80 text-[#ebe3d3] hover:border-[#c89d54] hover:text-[#e6be72] transition-all"
+            className="df-btn-iron pointer-events-auto flex h-12 w-12 items-center justify-center rounded-full border-2 border-[#7c5f35]/70 text-[#e8decb] hover:border-[#d9b574] hover:text-[#e6be72] transition-all"
           >
             <ChevronRight className="h-6 w-6" />
           </button>
         </div>
 
         {/* Bottom Summary & Expedition Next Step */}
-        <footer className="pointer-events-auto mx-auto flex w-full max-w-[820px] flex-col md:flex-row items-center justify-between gap-4 rounded-xl border border-white/12 bg-[#0b0e15]/90 px-6 py-4">
+        <footer className="df-panel pointer-events-auto mx-auto flex w-full max-w-[820px] flex-col md:flex-row items-center justify-between gap-4 rounded-xl px-6 py-4">
           <div className="space-y-1 text-center md:text-left">
             <div className={`text-xs font-semibold ${activeTheme.accent}`}>
               {t(lang, `element_${save.selectedHero}`)} · {t(lang, `hero_${save.selectedHero}_weapon`)}
             </div>
-            <div className="text-xs text-[#b9c0cf] max-w-md">
+            <div className="text-xs text-[#bdb09c] max-w-md">
               {t(lang, `hero_${save.selectedHero}_lore`)}
             </div>
           </div>
@@ -1106,7 +1109,7 @@ export const HubView: React.FC<HubViewProps> = ({
           <button
             onMouseEnter={onUiHover}
             onClick={() => navigate('zone_select')}
-            className="shrink-0 flex items-center gap-2 rounded-lg bg-[#c89d54] px-7 py-3 text-sm font-bold text-[#0b0c12] hover:bg-[#dab168] transition-colors whitespace-nowrap"
+            className="df-btn-brass shrink-0 flex items-center gap-2 rounded-lg px-7 py-3 text-sm font-bold transition-all whitespace-nowrap"
           >
             <span>{expeditionFlow ? t(lang, 'proceedToZone') : t(lang, 'menuZones')}</span>
             <ChevronRight className="h-4 w-4" />
@@ -1125,23 +1128,23 @@ export const HubView: React.FC<HubViewProps> = ({
     const zoneWard = save.zoneRelics[save.selectedZone] ?? 0;
 
     return (
-      <div className="fixed inset-0 z-10 flex flex-col justify-between bg-[#08090e] p-5 md:p-8 text-[#ebe3d3]">
+      <div className="fixed inset-0 z-10 flex flex-col justify-between bg-[#0c0a09] p-5 md:p-8 text-[#e8decb]">
         <header className="mx-auto flex w-full max-w-[1160px] items-center justify-between">
           <div className="flex items-center gap-3">
             <button
               onMouseEnter={onUiHover}
               onClick={() => navigate(expeditionFlow ? 'party_setup' : 'prep_hub')}
-              className="flex items-center gap-2 rounded-lg border border-white/15 bg-[#10131c] px-3.5 py-2 text-xs md:text-sm font-medium text-[#e7dfd1] hover:border-[#c89d54]/60 transition-colors"
+              className="df-btn-iron flex items-center gap-2 rounded-lg px-3.5 py-2 text-xs md:text-sm font-medium transition-all"
             >
               <ArrowLeft className="h-4 w-4 text-[#c89d54]" />
               <span>{expeditionFlow ? t(lang, 'partySelectTitle') : t(lang, 'backToHub')}</span>
             </button>
-            <h2 className="font-display text-xl md:text-2xl font-bold text-[#f3ead8]">
+            <h2 className="font-display text-xl md:text-2xl font-bold text-[#efe4cf]">
               {t(lang, 'menuZones')}
             </h2>
           </div>
 
-          <div className="text-xs md:text-sm text-[#9ea7b8]">
+          <div className="text-xs md:text-sm text-[#9e917d]">
             {t(lang, `hero_${save.selectedHero}`)} ·{' '}
             <span className="font-mono-num font-bold text-[#e6be72]">{save.gold}g</span>
           </div>
@@ -1164,15 +1167,15 @@ export const HubView: React.FC<HubViewProps> = ({
                   }}
                   className={`rounded-xl border p-4 text-left transition-all ${
                     active
-                      ? 'border-[#c89d54] bg-[#c89d54]/14'
-                      : 'border-white/10 bg-[#10131c] hover:border-white/25'
+                      ? 'border-[#d9b574] bg-[#2a2014] shadow-[inset_0_1px_0_rgba(255,235,190,0.18)]'
+                      : 'df-panel border-[#5e472d]/40 hover:border-[#b88f4c]/70'
                   }`}
                 >
                   <div className="flex items-center justify-between">
-                    <span className="font-display text-base font-bold text-[#f3ead8]">
+                    <span className="font-display text-base font-bold text-[#efe4cf]">
                       {z.id}. {t(lang, z.key)}
                     </span>
-                    <span className="font-mono-num text-[11px] text-[#9ea7b8]">
+                    <span className="font-mono-num text-[11px] text-[#9e917d]">
                       {z.id > 1 ? `Ward Lv.${ward}/5` : lang === 'ru' ? 'Без дебаффа' : 'Clear'}
                     </span>
                   </div>
@@ -1183,8 +1186,8 @@ export const HubView: React.FC<HubViewProps> = ({
           </div>
 
           {/* Right Zone Preview Artwork + Description + Difficulty + Start CTA */}
-          <div className="lg:col-span-8 flex flex-col justify-between rounded-xl border border-white/12 bg-[#10131c] overflow-hidden">
-            <div className="relative h-[240px] md:h-[310px] w-full bg-[#0c0e16]">
+          <div className="df-panel lg:col-span-8 flex flex-col justify-between rounded-xl overflow-hidden">
+            <div className="relative h-[240px] md:h-[310px] w-full bg-[#120f0c]">
               {!zoneImgErr ? (
                 <img
                   src={zoneImg}
@@ -1194,16 +1197,16 @@ export const HubView: React.FC<HubViewProps> = ({
                   className="h-full w-full object-cover"
                 />
               ) : (
-                <div className="flex h-full w-full items-center justify-center bg-[#141824]">
+                <div className="flex h-full w-full items-center justify-center bg-[#18130f]">
                   <Compass className="h-12 w-12 text-[#c89d54]/60" />
                 </div>
               )}
-              <div className="absolute inset-0 bg-gradient-to-t from-[#10131c] via-[#10131c]/35 to-transparent" />
+              <div className="absolute inset-0 bg-gradient-to-t from-[#13100d] via-[#13100d]/40 to-transparent" />
               <div className="absolute bottom-4 left-6 right-6">
                 <div className="text-xs uppercase tracking-wider text-[#e6be72] font-semibold">
                   {t(lang, `boss_${activeZone.finalBoss}`)}
                 </div>
-                <h3 className="mt-0.5 font-display text-2xl md:text-3xl font-bold text-[#f5ecda]">
+                <h3 className="mt-0.5 font-display text-2xl md:text-3xl font-bold text-[#efe4cf]">
                   {t(lang, activeZone.key)}
                 </h3>
               </div>
@@ -1211,16 +1214,16 @@ export const HubView: React.FC<HubViewProps> = ({
 
             <div className="flex flex-1 flex-col justify-between gap-5 p-6">
               <div className="space-y-2">
-                <p className="text-sm leading-relaxed text-[#cfd6e3]">
+                <p className="text-sm leading-relaxed text-[#cfc3ae]">
                   {t(lang, `zone_${save.selectedZone}_desc`)}
                 </p>
-                <div className="text-xs text-[#95a0b3]">
+                <div className="text-xs text-[#9e917d]">
                   {activeZone.mobPool.map((m) => t(lang, `enemy_${m}`)).join(' · ')}
                   {save.selectedZone > 1 && ` · Ward Lv.${zoneWard}/5`}
                 </div>
               </div>
 
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-t border-white/10 pt-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-t border-[#7c5f35]/30 pt-4">
                 <div className="flex flex-wrap gap-1.5">
                   {DIFFICULTIES.map((d) => (
                     <button
@@ -1230,10 +1233,10 @@ export const HubView: React.FC<HubViewProps> = ({
                         onUiClick();
                         onUpdateSave((p) => ({ ...p, selectedDifficulty: d.level }));
                       }}
-                      className={`rounded-lg px-3 py-2 text-xs font-medium whitespace-nowrap transition-colors ${
+                      className={`rounded-lg px-3 py-2 text-xs font-medium whitespace-nowrap transition-all ${
                         save.selectedDifficulty === d.level
-                          ? 'bg-[#c89d54] text-[#0b0c12] font-bold'
-                          : 'border border-white/12 bg-white/[0.04] text-[#b9c0cf] hover:border-white/25'
+                          ? 'df-btn-brass font-bold'
+                          : 'df-btn-iron'
                       }`}
                     >
                       {t(lang, d.key)}
@@ -1247,7 +1250,7 @@ export const HubView: React.FC<HubViewProps> = ({
                     onUiClick();
                     onStartRun();
                   }}
-                  className="shrink-0 flex items-center justify-center gap-2 rounded-lg bg-[#c89d54] px-8 py-3 text-sm font-bold text-[#0b0c12] hover:bg-[#dab168] transition-colors"
+                  className="df-btn-brass shrink-0 flex items-center justify-center gap-2 rounded-lg px-8 py-3 text-sm font-bold transition-all"
                 >
                   <Play className="h-4 w-4 fill-current" />
                   <span>{t(lang, 'prepBegin')}</span>
@@ -1266,18 +1269,18 @@ export const HubView: React.FC<HubViewProps> = ({
   // ==========================================================================
   if (screen === 'shop') {
     return (
-      <div className="fixed inset-0 z-10 flex flex-col justify-between bg-[#08090e] p-5 md:p-8 text-[#ebe3d3]">
+      <div className="fixed inset-0 z-10 flex flex-col justify-between bg-[#0c0a09] p-5 md:p-8 text-[#e8decb]">
         <header className="mx-auto flex w-full max-w-[1160px] items-center justify-between">
           <div className="flex items-center gap-3">
             <button
               onMouseEnter={onUiHover}
               onClick={() => navigate('main_menu')}
-              className="flex items-center gap-2 rounded-lg border border-white/15 bg-[#10131c] px-3.5 py-2 text-xs md:text-sm font-medium text-[#e7dfd1] hover:border-[#c89d54]/60 transition-colors"
+              className="df-btn-iron flex items-center gap-2 rounded-lg px-3.5 py-2 text-xs md:text-sm font-medium transition-all"
             >
               <ArrowLeft className="h-4 w-4 text-[#c89d54]" />
               <span>{t(lang, 'backToMenu')}</span>
             </button>
-            <h2 className="font-display text-xl md:text-2xl font-bold text-[#f3ead8]">
+            <h2 className="font-display text-xl md:text-2xl font-bold text-[#efe4cf]">
               {t(lang, 'shopMerchantTitle')}
             </h2>
           </div>
@@ -1287,7 +1290,7 @@ export const HubView: React.FC<HubViewProps> = ({
 
         <main className="mx-auto my-auto grid w-full max-w-[1160px] grid-cols-1 lg:grid-cols-12 gap-6 py-4 items-stretch max-h-[82vh]">
           {/* Left 2D Merchant Portrait */}
-          <div className="lg:col-span-4 relative flex flex-col justify-end overflow-hidden rounded-xl border border-white/12 bg-[#11131b] min-h-[260px]">
+          <div className="df-panel lg:col-span-4 relative flex flex-col justify-end overflow-hidden rounded-xl min-h-[260px]">
             {!merchantImgErr ? (
               <img
                 src={merchantDukeImg}
@@ -1297,11 +1300,11 @@ export const HubView: React.FC<HubViewProps> = ({
                 className="absolute inset-0 h-full w-full object-cover"
               />
             ) : (
-              <div className="absolute inset-0 flex items-center justify-center bg-[#161822]">
+              <div className="absolute inset-0 flex items-center justify-center bg-[#18130f]">
                 <Store className="h-14 w-14 text-[#c89d54]/50" />
               </div>
             )}
-            <div className="relative z-10 bg-gradient-to-t from-[#0b0c12] via-[#0b0c12]/80 to-transparent p-5 pt-16">
+            <div className="relative z-10 bg-gradient-to-t from-[#0d0a08] via-[#0d0a08]/85 to-transparent p-5 pt-16">
               <p className="text-xs italic leading-relaxed text-[#e5dcc9]">
                 {t(lang, 'shopMerchantLine')}
               </p>
@@ -1309,17 +1312,17 @@ export const HubView: React.FC<HubViewProps> = ({
           </div>
 
           {/* Right Wares & Upgrades */}
-          <div className="lg:col-span-8 flex flex-col rounded-xl border border-white/12 bg-[#10131c] p-5 md:p-6 overflow-y-auto">
-            <div className="flex items-center justify-between border-b border-white/10 pb-3 mb-4">
-              <div className="flex gap-2 rounded-lg border border-white/10 bg-white/[0.03] p-1 text-xs">
+          <div className="df-panel lg:col-span-8 flex flex-col rounded-xl p-5 md:p-6 overflow-y-auto">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#7c5f35]/35 pb-3 mb-4">
+              <div className="flex gap-2 rounded-lg border border-[#7c5f35]/35 bg-[#120f0c] p-1 text-xs">
                 <button
                   onMouseEnter={onUiHover}
                   onClick={() => {
                     onUiClick();
                     setShopTab('gear');
                   }}
-                  className={`rounded-md px-4 py-1.5 font-semibold transition-colors ${
-                    shopTab === 'gear' ? 'bg-[#c89d54] text-[#0b0c12]' : 'text-[#a5aebf] hover:text-[#ebe3d3]'
+                  className={`rounded-md px-4 py-1.5 font-semibold transition-all ${
+                    shopTab === 'gear' ? 'df-btn-brass' : 'text-[#9e917d] hover:text-[#e8decb]'
                   }`}
                 >
                   {t(lang, 'shopGearTab')}
@@ -1330,14 +1333,14 @@ export const HubView: React.FC<HubViewProps> = ({
                     onUiClick();
                     setShopTab('talents');
                   }}
-                  className={`rounded-md px-4 py-1.5 font-semibold transition-colors ${
-                    shopTab === 'talents' ? 'bg-[#c89d54] text-[#0b0c12]' : 'text-[#a5aebf] hover:text-[#ebe3d3]'
+                  className={`rounded-md px-4 py-1.5 font-semibold transition-all ${
+                    shopTab === 'talents' ? 'df-btn-brass' : 'text-[#9e917d] hover:text-[#e8decb]'
                   }`}
                 >
                   {t(lang, 'shopTalentsTab')}
                 </button>
               </div>
-              <div className="text-[11px] font-mono-num text-[#9ca5b7]">
+              <div className="text-[11px] font-mono-num text-[#9e917d]">
                 {t(lang, 'mat_plague_bone')} {save.materials.plague_bone} ·{' '}
                 {t(lang, 'mat_cursed_iron')} {save.materials.cursed_iron} ·{' '}
                 {t(lang, 'mat_astral_dust')} {save.materials.astral_dust} ·{' '}
@@ -1362,17 +1365,17 @@ export const HubView: React.FC<HubViewProps> = ({
                           onClick={() => handleCraftOrEquip(rec.id)}
                           className={`rounded-lg border px-3.5 py-3 text-left text-xs transition-colors ${
                             eq
-                              ? 'border-[#c89d54] bg-[#c89d54]/15'
-                              : 'border-white/10 bg-white/[0.03] hover:border-white/25'
+                              ? 'border-[#d9b574] bg-[#2a2014]'
+                              : 'border-[#5e472d]/35 bg-[#120f0c] hover:border-[#b88f4c]/60'
                           }`}
                         >
-                          <div className="flex justify-between font-semibold text-[#ebe3d3]">
+                          <div className="flex justify-between font-semibold text-[#efe4cf]">
                             <span>{lang === 'ru' ? rec.nameRu : rec.nameEn}</span>
                             <span className="text-[#d9b26a]">
                               {owned ? (eq ? t(lang, 'equipped') : t(lang, 'equipBtn')) : `${rec.goldCost}g`}
                             </span>
                           </div>
-                          <div className="mt-1 text-[11px] text-[#9c9488]">
+                          <div className="mt-1 text-[11px] text-[#9e917d]">
                             {lang === 'ru' ? rec.descRu : rec.descEn}
                           </div>
                         </button>
@@ -1396,9 +1399,9 @@ export const HubView: React.FC<HubViewProps> = ({
                           onMouseEnter={onUiHover}
                           onClick={() => handleUpgradeZoneRelic(zId)}
                           disabled={!canBuy}
-                          className="rounded-lg border border-white/10 bg-white/[0.03] px-3 py-2.5 text-left text-xs hover:border-[#c89d54]/50 disabled:opacity-45 transition-colors"
+                          className="rounded-lg border border-[#5e472d]/35 bg-[#120f0c] px-3 py-2.5 text-left text-xs hover:border-[#b88f4c]/60 disabled:opacity-45 transition-colors"
                         >
-                          <div className="font-semibold text-[#ebe3d3] truncate">{t(lang, `zone_${zId}`)}</div>
+                          <div className="font-semibold text-[#efe4cf] truncate">{t(lang, `zone_${zId}`)}</div>
                           <div className="mt-1 font-mono-num text-[11px] text-[#d9b26a]">
                             Lv.{lvl}/5 · {lvl >= 5 ? 'MAX' : `${cost}g + ${lvl + 1}`}
                           </div>
@@ -1419,12 +1422,12 @@ export const HubView: React.FC<HubViewProps> = ({
                       onMouseEnter={onUiHover}
                       onClick={() => handleBuyMeta(m.key)}
                       disabled={lvl >= 5 || save.gold < cost}
-                      className="rounded-xl border border-white/10 bg-white/[0.03] p-4 text-left hover:border-[#c89d54]/50 disabled:opacity-45 transition-colors"
+                      className="rounded-xl border border-[#5e472d]/35 bg-[#120f0c] p-4 text-left hover:border-[#b88f4c]/60 disabled:opacity-45 transition-colors"
                     >
-                      <div className="text-xs font-semibold text-[#ebe3d3]">
+                      <div className="text-xs font-semibold text-[#efe4cf]">
                         {lang === 'ru' ? m.labelRu : m.labelEn}
                       </div>
-                      <div className="mt-1 text-[11px] text-[#9ab89c] font-mono-num">{m.bonus}/lvl</div>
+                      <div className="mt-1 text-[11px] text-[#98b493] font-mono-num">{m.bonus}/lvl</div>
                       <div className="mt-2 text-xs font-mono-num font-bold text-[#d9b26a]">
                         Lv.{lvl}/5 · {lvl >= 5 ? 'MAX' : `${cost}g`}
                       </div>
@@ -1441,21 +1444,21 @@ export const HubView: React.FC<HubViewProps> = ({
   }
 
   // ==========================================================================
-  // 5. LOAD GAME & SETTINGS SUBSCREENS (Clean Minimal Obsidian Panels)
+  // 5. LOAD GAME & SETTINGS SUBSCREENS (Forged Obsidian & Brass Panels)
   // ==========================================================================
   return (
-    <div className="fixed inset-0 z-10 flex flex-col justify-between bg-[#08090e] p-5 md:p-8 text-[#ebe3d3]">
+    <div className="fixed inset-0 z-10 flex flex-col justify-between bg-[#0c0a09] p-5 md:p-8 text-[#e8decb]">
       <header className="mx-auto flex w-full max-w-[960px] items-center justify-between">
         <div className="flex items-center gap-3">
           <button
             onMouseEnter={onUiHover}
             onClick={() => navigate('main_menu')}
-            className="flex items-center gap-2 rounded-lg border border-white/15 bg-[#10131c] px-3.5 py-2 text-xs md:text-sm font-medium text-[#e7dfd1] hover:border-[#c89d54]/60 transition-colors"
+            className="df-btn-iron flex items-center gap-2 rounded-lg px-3.5 py-2 text-xs md:text-sm font-medium transition-all"
           >
             <ArrowLeft className="h-4 w-4 text-[#c89d54]" />
             <span>{t(lang, 'backToMenu')}</span>
           </button>
-          <h2 className="font-display text-xl font-bold text-[#f3ead8]">
+          <h2 className="font-display text-xl font-bold text-[#efe4cf]">
             {screen === 'load_menu' ? t(lang, 'menuLoad') : t(lang, 'menuSettings')}
           </h2>
         </div>
@@ -1463,7 +1466,7 @@ export const HubView: React.FC<HubViewProps> = ({
         <Sliders className="h-5 w-5 text-[#c89d54]" />
       </header>
 
-      <main className="mx-auto my-auto w-full max-w-[960px] rounded-xl border border-white/12 bg-[#10131c] p-6 shadow-2xl">
+      <main className="df-panel mx-auto my-auto w-full max-w-[960px] rounded-xl p-6">
         {screen === 'load_menu' ? (
           <div className="space-y-4">
             {slotNotice && <div className="text-xs font-medium text-[#d9b26a]">{slotNotice}</div>}
@@ -1471,15 +1474,15 @@ export const HubView: React.FC<HubViewProps> = ({
               {slots.map((slot) => (
                 <div
                   key={slot.slotId}
-                  className="flex flex-col justify-between rounded-xl border border-white/10 bg-white/[0.03] p-4"
+                  className="flex flex-col justify-between rounded-xl border border-[#5e472d]/40 bg-[#120f0c] p-4"
                 >
                   <div>
-                    <div className="flex items-center justify-between border-b border-white/10 pb-2">
-                      <span className="font-display text-sm font-bold text-[#ebe3d3]">
+                    <div className="flex items-center justify-between border-b border-[#7c5f35]/30 pb-2">
+                      <span className="font-display text-sm font-bold text-[#efe4cf]">
                         {t(lang, 'saveSlotLabel')} {slot.slotId}
                       </span>
                       {!slot.empty && slot.savedAt && (
-                        <span className="font-mono-num text-[11px] text-[#9c9488]">
+                        <span className="font-mono-num text-[11px] text-[#9e917d]">
                           {new Date(slot.savedAt).toLocaleTimeString([], {
                             hour: '2-digit',
                             minute: '2-digit',
@@ -1489,7 +1492,7 @@ export const HubView: React.FC<HubViewProps> = ({
                     </div>
 
                     {slot.empty ? (
-                      <div className="py-6 text-center text-xs text-[#8a8275]">{t(lang, 'emptySlot')}</div>
+                      <div className="py-6 text-center text-xs text-[#8a7d6c]">{t(lang, 'emptySlot')}</div>
                     ) : (
                       <div className="mt-3 space-y-1.5 text-xs">
                         <div className="font-semibold text-[#d9b26a]">
@@ -1514,7 +1517,7 @@ export const HubView: React.FC<HubViewProps> = ({
                           setScreen('prep_hub');
                         }
                       }}
-                      className="flex-1 flex items-center justify-center gap-1.5 rounded-lg bg-[#c89d54] py-2 text-xs font-semibold text-[#0b0b0f] hover:bg-[#dab168] disabled:opacity-35 transition-colors"
+                      className="df-btn-brass flex-1 flex items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-semibold disabled:opacity-35 transition-all"
                     >
                       <FolderDown className="h-3.5 w-3.5" />
                       <span>{t(lang, 'loadBtn')}</span>
@@ -1528,7 +1531,7 @@ export const HubView: React.FC<HubViewProps> = ({
                           deleteSaveSlot(slot.slotId);
                           setSlots(listSaveSlots());
                         }}
-                        className="rounded-lg border border-white/15 bg-white/[0.04] px-2.5 py-2 text-[#a89f92] hover:text-[#d9626e] transition-colors"
+                        className="df-btn-iron rounded-lg px-2.5 py-2 text-[#a89b87] hover:text-[#dfa0a6] transition-colors"
                         aria-label={t(lang, 'deleteBtn')}
                       >
                         <Trash2 className="h-3.5 w-3.5" />
@@ -1548,16 +1551,16 @@ export const HubView: React.FC<HubViewProps> = ({
                   onUiClick();
                   onUpdateSave((p) => ({ ...p, language: p.language === 'ru' ? 'en' : 'ru' }));
                 }}
-                className="rounded-xl border border-white/10 bg-white/[0.03] px-4 py-3 text-left hover:border-white/25 transition-colors"
+                className="rounded-xl border border-[#5e472d]/40 bg-[#120f0c] px-4 py-3 text-left hover:border-[#b88f4c]/60 transition-colors"
               >
-                <div className="text-[#9c9488]">{t(lang, 'settingLanguage')}</div>
-                <div className="mt-1 font-semibold text-sm text-[#f0e6d2]">
+                <div className="text-[#9e917d]">{t(lang, 'settingLanguage')}</div>
+                <div className="mt-1 font-semibold text-sm text-[#efe4cf]">
                   {save.language === 'ru' ? 'Русский (RU)' : 'English (EN)'}
                 </div>
               </button>
 
-              <div className="rounded-xl border border-white/10 bg-white/[0.03] px-4 py-3">
-                <div className="flex items-center justify-between text-[#9c9488]">
+              <div className="rounded-xl border border-[#5e472d]/40 bg-[#120f0c] px-4 py-3">
+                <div className="flex items-center justify-between text-[#9e917d]">
                   <span>{t(lang, 'settingVolume')}</span>
                   <span className="font-mono-num font-semibold text-[#e6be72]">
                     {Math.round(save.soundVolume * 100)}%
@@ -1585,10 +1588,10 @@ export const HubView: React.FC<HubViewProps> = ({
                       p.fpsLimit === 240 ? 0 : p.fpsLimit === 0 ? 60 : p.fpsLimit === 60 ? 120 : 240,
                   }));
                 }}
-                className="rounded-xl border border-white/10 bg-white/[0.03] px-4 py-3 text-left hover:border-white/25 transition-colors"
+                className="rounded-xl border border-[#5e472d]/40 bg-[#120f0c] px-4 py-3 text-left hover:border-[#b88f4c]/60 transition-colors"
               >
-                <div className="text-[#9c9488]">{t(lang, 'fpsLimitSetting')}</div>
-                <div className="mt-1 font-mono-num font-semibold text-sm text-[#9cb5c4]">
+                <div className="text-[#9e917d]">{t(lang, 'fpsLimitSetting')}</div>
+                <div className="mt-1 font-mono-num font-semibold text-sm text-[#d9b574]">
                   {save.fpsLimit === 0 ? t(lang, 'fpsUncapped') : `${save.fpsLimit} FPS`}
                 </div>
               </button>
@@ -1599,10 +1602,10 @@ export const HubView: React.FC<HubViewProps> = ({
                   onUiClick();
                   onUpdateSave((p) => ({ ...p, ultCutsceneEnabled: !p.ultCutsceneEnabled }));
                 }}
-                className="rounded-xl border border-white/10 bg-white/[0.03] px-4 py-3 text-left hover:border-white/25 transition-colors"
+                className="rounded-xl border border-[#5e472d]/40 bg-[#120f0c] px-4 py-3 text-left hover:border-[#b88f4c]/60 transition-colors"
               >
-                <div className="text-[#9c9488]">{t(lang, 'settingCutscene')}</div>
-                <div className="mt-1 font-semibold text-sm text-[#f0e6d2]">
+                <div className="text-[#9e917d]">{t(lang, 'settingCutscene')}</div>
+                <div className="mt-1 font-semibold text-sm text-[#efe4cf]">
                   {save.ultCutsceneEnabled ? 'ON' : 'OFF'}
                 </div>
               </button>
@@ -1621,10 +1624,10 @@ export const HubView: React.FC<HubViewProps> = ({
                         : 'auto',
                   }));
                 }}
-                className="rounded-xl border border-white/10 bg-white/[0.03] px-4 py-3 text-left hover:border-white/25 transition-colors"
+                className="rounded-xl border border-[#5e472d]/40 bg-[#120f0c] px-4 py-3 text-left hover:border-[#b88f4c]/60 transition-colors"
               >
-                <div className="text-[#9c9488]">{t(lang, 'settingHalloween')}</div>
-                <div className="mt-1 font-semibold text-sm text-[#f0e6d2]">
+                <div className="text-[#9e917d]">{t(lang, 'settingHalloween')}</div>
+                <div className="mt-1 font-semibold text-sm text-[#efe4cf]">
                   {save.halloweenOverride === 'auto'
                     ? t(lang, 'halloweenAuto')
                     : save.halloweenOverride === 'on'
@@ -1641,21 +1644,21 @@ export const HubView: React.FC<HubViewProps> = ({
                 }}
                 className={`rounded-xl border px-4 py-3 text-left transition-colors ${
                   save.invulnerable
-                    ? 'border-[#8aa88e]/55 bg-[#8aa88e]/10'
-                    : 'border-white/10 bg-white/[0.03] hover:border-white/25'
+                    ? 'border-[#8aa88e]/70 bg-[#1c261c]'
+                    : 'border-[#5e472d]/40 bg-[#120f0c] hover:border-[#b88f4c]/60'
                 }`}
               >
-                <div className="text-[#9c9488] flex items-center gap-1.5">
+                <div className="text-[#9e917d] flex items-center gap-1.5">
                   <Shield className="h-3.5 w-3.5" />
                   {t(lang, 'settingInvuln')}
                 </div>
-                <div className="mt-1 font-semibold text-sm text-[#f0e6d2]">
+                <div className="mt-1 font-semibold text-sm text-[#efe4cf]">
                   {save.invulnerable ? t(lang, 'invulnOn') : t(lang, 'invulnOff')}
                 </div>
               </button>
             </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-white/10 bg-white/[0.02] p-4 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#5e472d]/40 bg-[#120f0c] p-4 text-xs">
               <button
                 onMouseEnter={onUiHover}
                 onClick={() => {
@@ -1668,7 +1671,7 @@ export const HubView: React.FC<HubViewProps> = ({
                   className={`h-5 w-9 rounded-md border p-0.5 transition-colors ${
                     save.showDebugControls
                       ? 'border-[#c89d54] bg-[#c89d54]/30'
-                      : 'border-white/20 bg-white/[0.05]'
+                      : 'border-[#5e472d]/50 bg-[#1b1612]'
                   }`}
                 >
                   <div
@@ -1678,17 +1681,17 @@ export const HubView: React.FC<HubViewProps> = ({
                   />
                 </div>
                 <div>
-                  <div className="font-semibold text-[#f0e6d2]">
+                  <div className="font-semibold text-[#efe4cf]">
                     {t(lang, 'devModeSetting')}:{' '}
                     {save.showDebugControls ? t(lang, 'devModeOn') : t(lang, 'devModeOff')}
                   </div>
-                  <div className="text-[11px] text-[#9c9488]">{t(lang, 'devModeDesc')}</div>
+                  <div className="text-[11px] text-[#9e917d]">{t(lang, 'devModeDesc')}</div>
                 </div>
               </button>
 
               <div className="flex items-center gap-3">
                 {hapticStatus && (
-                  <span className="font-mono-num text-[11px] text-[#9cb5c4]">{hapticStatus}</span>
+                  <span className="font-mono-num text-[11px] text-[#d9b574]">{hapticStatus}</span>
                 )}
                 <button
                   onMouseEnter={onUiHover}
@@ -1697,7 +1700,7 @@ export const HubView: React.FC<HubViewProps> = ({
                     const res = await tauriBridge.testHapticsDiagnostic();
                     setHapticStatus(res);
                   }}
-                  className="flex items-center gap-2 rounded-lg border border-[#c89d54]/40 bg-[#c89d54]/15 px-3 py-2 font-medium text-[#e6be72] hover:bg-[#c89d54]/25 transition-colors"
+                  className="df-btn-iron flex items-center gap-2 rounded-lg px-3 py-2 font-medium text-[#e6be72] transition-all"
                 >
                   <Gamepad2 className="h-3.5 w-3.5" />
                   <span>{t(lang, 'testHapticsBtn')}</span>

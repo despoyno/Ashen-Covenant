@@ -1,8 +1,8 @@
 import React, { Component, useCallback, useEffect, useRef, useState } from 'react';
-import type { HudSnapshot, SaveData, UpgradeChoice } from './core/types';
+import type { HudSnapshot, PauseEmoteKind, SaveData, UpgradeChoice } from './core/types';
 import { createNewGameSave, loadSave, persistSave } from './core/SaveManager';
 import { GameEngine, type HubScreenMode } from './game/GameEngine';
-import type { ShowcaseWeaponKey } from './models/WeaponShowcaseModels';
+import type { ShowcaseItemKey, ShowcaseWeaponKey } from './models/WeaponShowcaseModels';
 import { HubView } from './ui/HubView';
 import { HudView } from './ui/HudView';
 import { Modals } from './ui/Modals';
@@ -112,6 +112,10 @@ function GameShell() {
     engineRef.current?.setInspectWeapon(key);
   }, []);
 
+  const handleSetPauseInspectItem = useCallback((key: ShowcaseItemKey | null) => {
+    engineRef.current?.setPauseInspectItem(key);
+  }, []);
+
   const handleRotatePreview = useCallback((deltaRad: number) => {
     engineRef.current?.rotateHubPreview(deltaRad);
   }, []);
@@ -133,7 +137,7 @@ function GameShell() {
   }, []);
 
   return (
-    <div className="relative h-screen w-screen overflow-hidden bg-[#0b0b0f]">
+    <div className="relative h-screen w-screen overflow-hidden bg-[#0c0a09]">
       {/* Dedicated isolated WebGPU/WebGL canvas container */}
       <div ref={canvasMountRef} className="absolute inset-0 h-full w-full" />
 
@@ -191,6 +195,9 @@ function GameShell() {
             onRestart={handleStartRun}
             onJumpWave={(sec) => engineRef.current?.jumpToWaveTime(sec)}
             onRotatePauseCamera={(deltaRad) => engineRef.current?.rotatePauseCamera(deltaRad)}
+            onCyclePauseEmote={(dir: -1 | 1) => engineRef.current?.triggerNextPauseEmote(dir)}
+            onSelectPauseEmote={(poseId: PauseEmoteKind) => engineRef.current?.setPauseEmote(poseId)}
+            onSetPauseInspectItem={handleSetPauseInspectItem}
             onUiClick={handleUiClick}
           />
         </>
