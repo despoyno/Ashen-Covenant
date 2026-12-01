@@ -2,6 +2,7 @@ import React, { Component, useCallback, useEffect, useRef, useState } from 'reac
 import type { HudSnapshot, PauseEmoteKind, SaveData, UpgradeChoice } from './core/types';
 import { createNewGameSave, loadSave, persistSave } from './core/SaveManager';
 import { GameEngine, type HubScreenMode } from './game/GameEngine';
+import { getDefaultPauseIdle } from './models/HeroAnimConfig';
 import type { ShowcaseItemKey, ShowcaseWeaponKey } from './models/WeaponShowcaseModels';
 import { HubView } from './ui/HubView';
 import { HudView } from './ui/HudView';
@@ -55,7 +56,8 @@ function GameShell() {
         canvasMountRef.current,
         damageOverlayRef.current,
         save,
-        (nextSnap) => setSnap(nextSnap)
+        (nextSnap) => setSnap(nextSnap),
+        (nextSave) => setSave(nextSave)
       );
       engineRef.current = engine;
       return () => {
@@ -169,6 +171,10 @@ function GameShell() {
           onUiClick={handleUiClick}
           onUiHover={handleUiHover}
           onForgeSound={handleForgeSound}
+          pauseEmote={snap?.pauseEmote ?? getDefaultPauseIdle(save.selectedHero)}
+          onCyclePauseEmote={(dir) => engineRef.current?.triggerNextPauseEmote(dir)}
+          onSelectPauseEmote={(poseId) => engineRef.current?.setPauseEmote(poseId)}
+          onSetShopAudio={(active) => engineRef.current?.setShopForgeAudio(active)}
         />
       )}
 

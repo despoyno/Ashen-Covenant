@@ -73,6 +73,29 @@
   box-shadow: inset 0 2px 4px rgba(0, 0, 0, 0.72);
 }
 
+.df-hud-frame {
+  background: linear-gradient(180deg, rgba(22, 18, 15, 0.94) 0%, rgba(12, 10, 8, 0.96) 100%);
+  border: 1px solid rgba(138, 104, 56, 0.58);
+  box-shadow: inset 0 1px 0 rgba(236, 222, 194, 0.1), inset 0 -2px 0 rgba(0, 0, 0, 0.78), 0 10px 24px rgba(0, 0, 0, 0.68);
+}
+
+.df-hud-gauge {
+  background: #0b0908;
+  border: 1px solid rgba(124, 95, 53, 0.44);
+  box-shadow: inset 0 2px 4px rgba(0, 0, 0, 0.88);
+}
+
+.df-medallion {
+  background: radial-gradient(circle at 50% 25%, #2b231b 0%, #13100d 100%);
+  border: 1px solid rgba(154, 118, 66, 0.62);
+  box-shadow: inset 0 1px 0 rgba(242, 223, 186, 0.16), 0 4px 10px rgba(0, 0, 0, 0.68);
+}
+
+.df-medallion-ready {
+  border-color: #e0b86d;
+  box-shadow: inset 0 1px 0 rgba(255, 240, 200, 0.35), 0 0 12px rgba(202, 152, 68, 0.34);
+}
+
 .dmg-float {
   position: absolute;
   pointer-events: none;
@@ -84,3 +107,4 @@
   transform: translate(-50%, -50%);
   white-space: nowrap;
 }
+

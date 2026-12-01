@@ -17,6 +17,8 @@ export class AudioSystem {
   private musicStarted = false;
   private musicTimer = 0;
   private stepIdx = 0;
+  private forgeActive = false;
+  private forgeTimer = 0;
 
   setVolume(v: number): void {
     this.volume = Math.max(0, Math.min(1, v));
@@ -354,6 +356,75 @@ export class AudioSystem {
     });
   }
 
+  playShieldKnock(): void {
+    if (!this.canPlay('shield_knock', 140)) return;
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    // Tactile gauntleted knock against heavy steel-trimmed oak tower shield
+    this.playFilteredNoise(ctx, 0.055, 'bandpass', 620, 220, 0.09, 0.34, 1.5);
+    const body = ctx.createOscillator();
+    const bg = ctx.createGain();
+    body.type = 'triangle';
+    body.frequency.setValueAtTime(165, now);
+    body.frequency.exponentialRampToValueAtTime(72, now + 0.085);
+    bg.gain.setValueAtTime(0.11, now);
+    bg.gain.exponentialRampToValueAtTime(0.0008, now + 0.1);
+    body.connect(bg).connect(this.outNode(ctx));
+    if (this.reverbSend) bg.connect(this.reverbSend);
+    body.start(now);
+    body.stop(now + 0.11);
+
+    const clang = ctx.createOscillator();
+    const cg = ctx.createGain();
+    clang.type = 'sine';
+    clang.frequency.setValueAtTime(420, now);
+    clang.frequency.exponentialRampToValueAtTime(340, now + 0.18);
+    cg.gain.setValueAtTime(0.025, now);
+    cg.gain.exponentialRampToValueAtTime(0.0008, now + 0.2);
+    clang.connect(cg).connect(this.outNode(ctx));
+    if (this.reverbSend) cg.connect(this.reverbSend);
+    clang.start(now);
+    clang.stop(now + 0.21);
+  }
+
+  private scheduleForgeStrike = (): void => {
+    if (!this.forgeActive) return;
+    const ctx = this.ctx;
+    if (ctx && this.volume > 0.01 && ctx.state === 'running') {
+      const now = ctx.currentTime;
+      const pitchShift = 0.94 + Math.random() * 0.12;
+      // Distant blacksmith hammer-on-anvil ring + soft hearth coal hiss
+      this.playFilteredNoise(ctx, 0.14, 'bandpass', 1200, 380, 0.045, 0.38, 1.3);
+      [560 * pitchShift, 875 * pitchShift, 1390 * pitchShift].forEach((freq, idx) => {
+        const osc = ctx.createOscillator();
+        const g = ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(freq, now);
+        g.gain.setValueAtTime(0.032 / (idx + 1), now);
+        g.gain.exponentialRampToValueAtTime(0.0006, now + 0.65);
+        osc.connect(g).connect(this.outNode(ctx));
+        if (this.reverbSend) g.connect(this.reverbSend);
+        osc.start(now);
+        osc.stop(now + 0.68);
+      });
+    }
+    const nextDelay = Math.random() < 0.34 ? 520 + Math.random() * 180 : 1350 + Math.random() * 850;
+    this.forgeTimer = window.setTimeout(this.scheduleForgeStrike, nextDelay);
+  };
+
+  startForgeAmbience(): void {
+    this.ensureContext();
+    if (this.forgeActive) return;
+    this.forgeActive = true;
+    this.forgeTimer = window.setTimeout(this.scheduleForgeStrike, 240);
+  }
+
+  stopForgeAmbience(): void {
+    this.forgeActive = false;
+    clearTimeout(this.forgeTimer);
+  }
+
   playVictory(): void {
     const ctx = this.ensureContext();
     if (!ctx) return;
@@ -541,7 +612,9 @@ export class AudioSystem {
 
   dispose(): void {
     this.musicStarted = false;
+    this.forgeActive = false;
     clearTimeout(this.musicTimer);
+    clearTimeout(this.forgeTimer);
     if (this.ctx) {
       void this.ctx.close().catch(() => {});
       this.ctx = null;

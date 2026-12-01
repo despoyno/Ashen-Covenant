@@ -47,7 +47,36 @@ export type EnemyType =
   | 'blight_archon'
   | 'void_sovereign';
 
-export type ObstacleKind = 'pillar' | 'obelisk' | 'brazier' | 'crate' | 'pumpkin';
+export type ObstacleKind =
+  | 'pillar'
+  | 'obelisk'
+  | 'brazier'
+  | 'crate'
+  | 'pumpkin'
+  | 'archway'
+  | 'dead_tree'
+  | 'gravestone'
+  | 'iron_fence'
+  | 'cart'
+  | 'barrel'
+  | 'swamp_pool'
+  | 'crypt'
+  | 'temple_column'
+  | 'throne_dais'
+  | 'wall_segment';
+
+export interface WallRect {
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+}
+
+export interface BestiaryProgress {
+  discovered: boolean;
+  kills: number;
+  seenTraits: string[];
+}
 
 export interface ArenaObstacle {
   id: number;
@@ -56,6 +85,7 @@ export interface ArenaObstacle {
   z: number;
   radius: number;
   height: number;
+  rotationY?: number;
   blocksProjectiles: boolean;
   hp?: number;
   maxHp?: number;
@@ -64,7 +94,7 @@ export interface ArenaObstacle {
 }
 
 export interface HoveredEntityInfo {
-  kind: 'enemy' | 'boss' | 'chest' | 'altar' | 'obelisk' | 'brazier' | 'crate' | 'pumpkin';
+  kind: 'enemy' | 'boss' | 'chest' | 'altar' | ObstacleKind;
   titleKey: string;
   subtitleKey?: string;
   hp?: number;
@@ -170,6 +200,7 @@ export interface SaveData {
   equippedGear: string[];
   clearedZonesBulletHell: number[];
   unlockedZones: number[];
+  bestiary: Record<string, BestiaryProgress>;
 }
 
 export interface SaveSlotMeta {

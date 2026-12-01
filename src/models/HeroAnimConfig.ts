@@ -26,9 +26,9 @@ const PALADIN_IDLES: HeroIdleDef[] = [
   {
     id: 'paladin_gauntlet_flex',
     index: 3,
-    usesWeapon: false,
-    labelRu: '3. Сжатие латной перчатки',
-    labelEn: '3. Gauntlet Flex',
+    usesWeapon: true,
+    labelRu: '3. Стук по башенному щиту',
+    labelEn: '3. Shield Knock',
   },
   {
     id: 'paladin_cape_settle',
@@ -41,8 +41,8 @@ const PALADIN_IDLES: HeroIdleDef[] = [
     id: 'paladin_blade_salute',
     index: 5,
     usesWeapon: true,
-    labelRu: '5. Салют клинком',
-    labelEn: '5. Greatsword Salute',
+    labelRu: '5. Осмотр клинка',
+    labelEn: '5. Blade Inspection',
   },
   {
     id: 'paladin_shield_brace',
@@ -208,7 +208,7 @@ export function stepNierDissolve(
   target: number,
   dt: number
 ): { value: number; ringActive: boolean; ringIntensity: number } {
-  const speed = target > current ? 4.2 : 4.8;
+  const speed = target > current ? 2.6 : 2.9;
   const delta = target - current;
   const step = Math.sign(delta) * Math.min(Math.abs(delta), dt * speed);
   const value = Math.max(0, Math.min(1, current + step));
@@ -222,9 +222,134 @@ export function smoothstep01(t: number): number {
   return c * c * (3 - 2 * c);
 }
 
-export function computePoseEnvelope(poseElapsed: number, fadeInSec = 0.58): number {
+export function computePoseEnvelope(poseElapsed: number, fadeInSec = 0.9): number {
   if (poseElapsed <= 0) return 0;
   return smoothstep01(poseElapsed / Math.max(0.05, fadeInSec));
+}
+
+export interface PaladinBladeInspectSample {
+  armRaise: number; // 0..1 sword lifted toward visor
+  bladeTilt: number; // subtle wrist turn while examining fuller rune
+  headInspectPitch: number;
+  headInspectYaw: number;
+  torsoTwistY: number;
+  runeFlare: number; // 0..1 crimson blade rune glow intensification
+  sheatheBlend: number; // 0 = weapon held, 1 = dissolved onto 2B back mount ring
+}
+
+/**
+ * Slow 9.6s mini-story: calm stance -> summon & raise greatsword before visor ->
+ * inspect crimson fuller rune intently -> lower blade -> dissolve cleanly onto back ring.
+ */
+export function computePaladinBladeInspectCycle(poseElapsed: number): PaladinBladeInspectSample {
+  const period = 9.6;
+  const t = Math.max(0, poseElapsed) % period;
+
+  let armRaise = 0;
+  let bladeTilt = 0;
+  let headInspectPitch = 0;
+  let headInspectYaw = 0;
+  let torsoTwistY = 0;
+  let runeFlare = 0;
+  let sheatheBlend = 0;
+
+  if (t < 1.3) {
+    // Grounded calm opening
+    const u = smoothstep01(t / 1.3);
+    torsoTwistY = -0.04 * u;
+  } else if (t < 3.1) {
+    // Smoothly lift blade toward visor height
+    const u = smoothstep01((t - 1.3) / 1.8);
+    armRaise = u;
+    torsoTwistY = -0.04 - 0.14 * u;
+    headInspectPitch = 0.08 * u;
+    headInspectYaw = 0.12 * u;
+    bladeTilt = -0.18 * u;
+    runeFlare = 0.35 * u;
+  } else if (t < 6.4) {
+    // Slow deliberate inspection scan along the crimson rune fuller
+    const u = (t - 3.1) / 3.3;
+    const scan = Math.sin(u * Math.PI * 1.5);
+    armRaise = 1;
+    torsoTwistY = -0.18 + scan * 0.04;
+    bladeTilt = -0.18 + Math.sin(u * Math.PI) * 0.34;
+    headInspectPitch = 0.08 + Math.sin(u * Math.PI) * 0.10;
+    headInspectYaw = 0.12 - scan * 0.08;
+    runeFlare = 0.35 + Math.sin(u * Math.PI) * 0.65;
+  } else if (t < 7.9) {
+    // Smoothly lower greatsword back down
+    const u = smoothstep01((t - 6.4) / 1.5);
+    const inv = 1 - u;
+    armRaise = inv;
+    torsoTwistY = -0.18 * inv;
+    headInspectPitch = 0.08 * inv;
+    headInspectYaw = 0.12 * inv;
+    bladeTilt = -0.18 * inv;
+    runeFlare = 0.35 * inv;
+  } else {
+    // Calmly dissolve greatsword into contour particles onto the 2B back mount ring
+    const u = smoothstep01((t - 7.9) / 0.85);
+    sheatheBlend = t < 9.25 ? u : 1 - smoothstep01((t - 9.25) / 0.35);
+  }
+
+  return {
+    armRaise,
+    bladeTilt,
+    headInspectPitch,
+    headInspectYaw,
+    torsoTwistY,
+    runeFlare,
+    sheatheBlend,
+  };
+}
+
+export interface PaladinShieldKnockSample {
+  shieldBringBlend: number;
+  armRaiseBlend: number;
+  knockPulse: number; // 0..1 strike curve peaking at each knock
+  knockNumber: 0 | 1 | 2 | 3;
+}
+
+/**
+ * Slow 7.4s mini-story: Knight steadies tower shield, raises armored gauntlet,
+ * knocks 3 deliberate times against the shield face, then relaxes calmly.
+ */
+export function computePaladinShieldKnockCycle(poseElapsed: number): PaladinShieldKnockSample {
+  const period = 7.4;
+  const t = Math.max(0, poseElapsed) % period;
+
+  let shieldBringBlend = 0;
+  let armRaiseBlend = 0;
+  let knockPulse = 0;
+  let knockNumber: 0 | 1 | 2 | 3 = 0;
+
+  if (t < 1.2) {
+    shieldBringBlend = smoothstep01(t / 1.2);
+  } else if (t < 2.1) {
+    shieldBringBlend = 1;
+    armRaiseBlend = smoothstep01((t - 1.2) / 0.9);
+  } else if (t < 5.5) {
+    shieldBringBlend = 1;
+    armRaiseBlend = 1;
+    const knockTimes = [2.45, 3.55, 4.65];
+    for (let i = 0; i < knockTimes.length; i++) {
+      const dt = Math.abs(t - knockTimes[i]);
+      if (dt < 0.34) {
+        const bell = Math.cos((dt / 0.34) * (Math.PI * 0.5));
+        knockPulse = Math.max(knockPulse, bell * bell);
+      }
+      if (t >= knockTimes[i] && t < knockTimes[i] + 0.25) {
+        knockNumber = (i + 1) as 1 | 2 | 3;
+      }
+    }
+  } else {
+    const u = smoothstep01((t - 5.5) / 1.9);
+    const inv = 1 - u;
+    shieldBringBlend = inv;
+    armRaiseBlend = inv;
+  }
+
+  return { shieldBringBlend, armRaiseBlend, knockPulse, knockNumber };
 }
 
 export interface PirouettePoseSample {

@@ -980,84 +980,159 @@ export function buildEnemyModel(
     };
   }
 
-  // FINAL ANOMALY BOSS: TUNG TUNG TUNG SAHUR
-  const woodMat = new THREE.MeshStandardMaterial({
-    color: 0xb07042,
+  // ZONE 1 FINAL BOSS: ANCIENT ELDER TREANT (Древень Мора, internal key 'sahur')
+  const barkMat = new THREE.MeshStandardMaterial({
+    color: 0x4b3425,
     map: textures.woodGrain,
-    roughness: 0.7,
-    metalness: 0.08,
+    roughness: 0.88,
+    metalness: 0.04,
   });
-  const darkWoodMat = new THREE.MeshStandardMaterial({
-    color: 0x6b3f20,
+  const darkBarkMat = new THREE.MeshStandardMaterial({
+    color: 0x2d1e15,
     map: textures.woodGrain,
-    roughness: 0.8,
-    metalness: 0.05,
+    roughness: 0.92,
+    metalness: 0.04,
   });
-  const scleraMat = new THREE.MeshStandardMaterial({ color: 0xf7f5ef, roughness: 0.25 });
-  const pupilMat = new THREE.MeshStandardMaterial({ color: 0x111111, roughness: 0.1 });
+  const mossCanopyMat = new THREE.MeshStandardMaterial({
+    color: 0x3b5828,
+    roughness: 0.82,
+    metalness: 0.04,
+  });
+  const blightCoreMat = new THREE.MeshStandardMaterial({
+    color: 0xffb238,
+    emissive: new THREE.Color(0xe87d14),
+    emissiveIntensity: 2.1,
+    roughness: 0.2,
+  });
 
   body.position.y = 1.05;
-  const logBody = track(new THREE.Mesh(new THREE.CylinderGeometry(0.56, 0.6, 2.35, 16), woodMat));
-  logBody.position.y = 1.08;
-  body.add(logBody);
+  // Gnarled twisted oak trunk (strictly ascending Y LatheGeometry!)
+  const trunkGeo = new THREE.LatheGeometry(
+    [
+      new THREE.Vector2(0.0, 0.0),
+      new THREE.Vector2(0.76, 0.05),
+      new THREE.Vector2(0.58, 0.45),
+      new THREE.Vector2(0.50, 1.05),
+      new THREE.Vector2(0.64, 1.72),
+      new THREE.Vector2(0.56, 2.28),
+      new THREE.Vector2(0.0, 2.42),
+    ],
+    12
+  );
+  const trunkMesh = track(new THREE.Mesh(trunkGeo, barkMat));
+  trunkMesh.scale.set(1.06, 1.0, 0.94);
+  body.add(trunkMesh);
 
-  const topCap = track(new THREE.Mesh(new THREE.CylinderGeometry(0.58, 0.56, 0.14, 16), darkWoodMat));
-  topCap.position.y = 2.26;
-  body.add(topCap);
+  // Flared root buttresses & vertical bark ribs + glowing amber blight heart cavity
+  for (let r = 0; r < 5; r++) {
+    const ang = (r * Math.PI * 2) / 5 + 0.2;
+    const ridge = track(new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.22, 1.85, 6), darkBarkMat));
+    ridge.position.set(Math.cos(ang) * 0.54, 0.92, Math.sin(ang) * 0.50);
+    ridge.rotation.z = Math.cos(ang) * -0.14;
+    ridge.rotation.x = Math.sin(ang) * 0.14;
+    body.add(ridge);
+  }
+  const heartCavity = new THREE.Mesh(new THREE.OctahedronGeometry(0.32, 0), blightCoreMat);
+  heartCavity.scale.set(0.95, 1.35, 0.55);
+  heartCavity.position.set(0, 1.18, 0.44);
+  body.add(heartCavity);
 
-  // Expressive angry wooden face
-  head.position.set(0, 1.65, 0.52);
-  const eyeL = new THREE.Mesh(new THREE.SphereGeometry(0.13, 10, 10), scleraMat);
-  eyeL.position.set(-0.2, 0.08, 0);
-  const eyeR = eyeL.clone();
-  eyeR.position.x = 0.2;
-  const pupL = new THREE.Mesh(new THREE.SphereGeometry(0.06, 8, 8), pupilMat);
-  pupL.position.set(-0.2, 0.08, 0.1);
-  const pupR = pupL.clone();
-  pupR.position.x = 0.2;
-  const browL = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.05, 0.06), darkWoodMat);
-  browL.position.set(-0.19, 0.24, 0.06);
-  browL.rotation.z = -0.25;
-  const browR = browL.clone();
-  browR.position.x = 0.19;
-  browR.rotation.z = 0.25;
-  const nose = track(new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.08, 0.28, 8), darkWoodMat));
-  nose.rotation.x = Math.PI / 2.3;
-  nose.position.set(0, -0.04, 0.1);
-  const mouth = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.06, 0.06), pupilMat);
-  mouth.position.set(0, -0.22, 0.04);
-  head.add(eyeL, eyeR, pupL, pupR, browL, browR, nose, mouth);
+  // Carved bark visage with glowing amber eyes, jagged brow & mossy crown
+  head.position.set(0, 1.92, 0.48);
+  const browRidge = track(new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.16, 0.28), darkBarkMat));
+  browRidge.position.set(0, 0.16, 0.06);
+  const treantEyeL = new THREE.Mesh(new THREE.SphereGeometry(0.09, 8, 8), blightCoreMat);
+  treantEyeL.scale.set(1.3, 0.72, 0.65);
+  treantEyeL.position.set(-0.19, 0.02, 0.11);
+  const treantEyeR = treantEyeL.clone();
+  treantEyeR.position.x = 0.19;
+  const mouthHollow = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.14, 0.12), blightCoreMat);
+  mouthHollow.position.set(0, -0.22, 0.06);
+  head.add(browRidge, treantEyeL, treantEyeR, mouthHollow);
   body.add(head);
 
-  const leftLeg = new THREE.Group();
-  leftLeg.position.set(-0.26, 0, 0);
-  leftLeg.add(track(new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.12, 1.02, 10), darkWoodMat)).translateY(-0.5));
-  const rightLeg = new THREE.Group();
-  rightLeg.position.set(0.26, 0, 0);
-  rightLeg.add(track(new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.12, 1.02, 10), darkWoodMat)).translateY(-0.5));
-  body.add(leftLeg, rightLeg);
+  // Antler canopy boughs & foliage clusters crowning the Elder Treant
+  const crownBoughs: Array<{ x: number; y: number; z: number; rz: number; rx: number; h: number }> = [
+    { x: -0.45, y: 2.38, z: -0.06, rz: 0.62, rx: -0.15, h: 1.15 },
+    { x: 0.46, y: 2.42, z: 0.05, rz: -0.58, rx: 0.18, h: 1.22 },
+    { x: -0.18, y: 2.52, z: -0.28, rz: 0.22, rx: -0.52, h: 0.98 },
+    { x: 0.22, y: 2.55, z: -0.24, rz: -0.25, rx: -0.46, h: 1.04 },
+  ];
+  for (const cb of crownBoughs) {
+    const bough = track(new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.18, cb.h, 7), darkBarkMat));
+    bough.position.set(cb.x, cb.y, cb.z);
+    bough.rotation.set(cb.rx, 0, cb.rz);
+    const leafCluster = track(new THREE.Mesh(new THREE.DodecahedronGeometry(0.42, 0), mossCanopyMat));
+    leafCluster.scale.set(1.25, 0.78, 1.15);
+    leafCluster.position.set(cb.x * 1.48, cb.y + cb.h * 0.46, cb.z * 1.4);
+    body.add(bough, leafCluster);
+  }
 
+  // Four heavy articulated root legs planted on the forest floor
+  const buildRootLeg = (lx: number, lz: number) => {
+    const leg = new THREE.Group();
+    leg.position.set(lx, 0.08, lz);
+    const upper = track(new THREE.Mesh(new THREE.CylinderGeometry(0.19, 0.14, 0.96, 8), darkBarkMat));
+    upper.position.y = -0.48;
+    const rootToe = track(new THREE.Mesh(new THREE.ConeGeometry(0.24, 0.38, 6), barkMat));
+    rootToe.position.set(0, -0.96, 0.08);
+    leg.add(upper, rootToe);
+    body.add(leg);
+    return leg;
+  };
+  const leftLeg = buildRootLeg(-0.42, 0.18);
+  const rightLeg = buildRootLeg(0.42, 0.18);
+  const backLeftLeg = buildRootLeg(-0.36, -0.30);
+  const backRightLeg = buildRootLeg(0.36, -0.30);
+
+  // Gnarled branch claw arms + massive Elder Root-Club weapon
   const leftArm = new THREE.Group();
-  leftArm.position.set(-0.66, 1.35, 0);
-  leftArm.add(track(new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.09, 0.92, 8), darkWoodMat)).translateY(-0.42));
+  leftArm.position.set(-0.76, 1.56, 0.06);
+  const lUpper = track(new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.11, 1.05, 8), barkMat));
+  lUpper.position.y = -0.48;
+  for (let cl = -1; cl <= 1; cl++) {
+    const claw = track(new THREE.Mesh(new THREE.ConeGeometry(0.045, 0.34, 5), darkBarkMat));
+    claw.rotation.x = Math.PI;
+    claw.position.set(cl * 0.09, -1.06, 0.06);
+    leftArm.add(claw);
+  }
+  leftArm.add(lUpper);
 
   const rightArm = new THREE.Group();
-  rightArm.position.set(0.66, 1.35, 0);
-  rightArm.add(track(new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.09, 0.92, 8), darkWoodMat)).translateY(-0.42));
+  rightArm.position.set(0.76, 1.56, 0.06);
+  const rUpper = track(new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.11, 1.05, 8), barkMat));
+  rUpper.position.y = -0.48;
+  rightArm.add(rUpper);
 
   const weaponPivot = new THREE.Group();
-  weaponPivot.position.set(0, -0.82, 0.12);
-  const bat = track(new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.09, 2.35, 10), woodMat));
-  bat.rotation.x = Math.PI / 2.2;
-  bat.position.z = 1.0;
-  weaponPivot.add(bat);
+  weaponPivot.position.set(0, -0.95, 0.12);
+  const rootClub = track(new THREE.Mesh(new THREE.CylinderGeometry(0.25, 0.11, 2.35, 9), darkBarkMat));
+  rootClub.rotation.x = Math.PI / 2.2;
+  rootClub.position.z = 1.0;
+  const clubKnot = track(new THREE.Mesh(new THREE.DodecahedronGeometry(0.31, 0), barkMat));
+  clubKnot.position.set(0, 0.25, 1.88);
+  const clubCore = new THREE.Mesh(new THREE.OctahedronGeometry(0.14, 0), blightCoreMat);
+  clubCore.position.set(0, 0.34, 1.98);
+  weaponPivot.add(rootClub, clubKnot, clubCore);
   rightArm.add(weaponPivot);
   body.add(leftArm, rightArm);
 
   return {
     group: root,
-    rig: { root, body, head, leftArm, rightArm, leftLeg, rightLeg, weaponPivot, hitMeshes },
-    radius: 1.28,
+    rig: {
+      root,
+      body,
+      head,
+      leftArm,
+      rightArm,
+      leftLeg,
+      rightLeg,
+      backLeftLeg,
+      backRightLeg,
+      weaponPivot,
+      hitMeshes,
+    },
+    radius: 1.32,
   };
 }
 
@@ -1101,6 +1176,8 @@ export function animateEnemyRig(
 
   if (rig.leftLeg) rig.leftLeg.rotation.x = swing;
   if (rig.rightLeg) rig.rightLeg.rotation.x = -swing;
+  if (rig.backLeftLeg) rig.backLeftLeg.rotation.x = -swing * 0.85;
+  if (rig.backRightLeg) rig.backRightLeg.rotation.x = swing * 0.85;
   if (rig.jaw) rig.jaw.position.y = Math.sin(time * 12) * 0.02;
   if (rig.tail) rig.tail.rotation.y = Math.sin(time * 10) * 0.42;
 

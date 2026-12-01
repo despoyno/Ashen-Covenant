@@ -46,6 +46,7 @@ export function createDefaultSave(): SaveData {
     equippedGear: [],
     clearedZonesBulletHell: [],
     unlockedZones: [1, 2, 3, 4, 5],
+    bestiary: {},
   };
 }
 
@@ -57,6 +58,17 @@ function sanitizeSave(parsed: Partial<SaveData>): SaveData {
     parsed.selectedHero === 'astrologer'
       ? parsed.selectedHero
       : def.selectedHero;
+  const rawBestiary = parsed.bestiary && typeof parsed.bestiary === 'object' ? parsed.bestiary : {};
+  const cleanBestiary: SaveData['bestiary'] = {};
+  for (const [k, v] of Object.entries(rawBestiary)) {
+    if (v && typeof v === 'object') {
+      cleanBestiary[k] = {
+        discovered: Boolean(v.discovered),
+        kills: typeof v.kills === 'number' && Number.isFinite(v.kills) ? Math.max(0, Math.floor(v.kills)) : 0,
+        seenTraits: Array.isArray(v.seenTraits) ? v.seenTraits.filter((x): x is string => typeof x === 'string') : [],
+      };
+    }
+  }
   return {
     ...def,
     ...parsed,
@@ -76,6 +88,7 @@ function sanitizeSave(parsed: Partial<SaveData>): SaveData {
     zoneRelics: { ...def.zoneRelics, ...(parsed.zoneRelics ?? {}) },
     heroRelics: { ...def.heroRelics, ...(parsed.heroRelics ?? {}) },
     materials: { ...def.materials, ...(parsed.materials ?? {}) },
+    bestiary: cleanBestiary,
   };
 }
 

@@ -1,8 +1,8 @@
 import * as THREE from 'three/webgpu';
-import type { ArenaObstacle, EnemyType, HeroId, SecondaryWeaponId } from '../core/types';
+import type { ArenaObstacle, EnemyType, HeroId, SecondaryWeaponId, WallRect } from '../core/types';
 import type { ComputedPlayerStats } from '../core/Stats';
 import { rollDamage } from '../core/Stats';
-import { checkProjectileObstacleHit } from '../physics/CollisionSystem';
+import { checkProjectileObstacleHit, checkProjectileWallHit } from '../physics/CollisionSystem';
 import type { AudioSystem } from './AudioSystem';
 
 export interface CombatEnemy {
@@ -295,7 +295,8 @@ export class WeaponManager {
     arenaRadius: number,
     onDamageEnemy: (enemy: CombatEnemy, rawDmg: number, knockX: number, knockZ: number) => void,
     onHeroAttackPulse: () => void,
-    onHitObstacle?: (obs: ArenaObstacle) => void
+    onHitObstacle?: (obs: ArenaObstacle) => void,
+    walls: WallRect[] = []
   ): void {
     // 1. Primary Hero Weapon
     this.primaryCd -= dt * (manualFire ? 1.22 : 1.0);
@@ -647,7 +648,12 @@ export class WeaponManager {
         p.mesh.rotation.y = Math.atan2(p.vx, p.vz);
       }
 
-      // Solid or interactive obstacle collision check
+      // Solid wall or obstacle collision check
+      if (walls.length > 0 && checkProjectileWallHit(p.x, p.z, p.radius, walls)) {
+        this.scene.remove(p.mesh);
+        this.projectiles.splice(i, 1);
+        continue;
+      }
       const hitObs = checkProjectileObstacleHit(p.x, p.z, p.radius, obstacles);
       if (hitObs) {
         onHitObstacle?.(hitObs);
@@ -660,7 +666,7 @@ export class WeaponManager {
         for (let oi = 0; oi < obstacles.length; oi++) {
           const obs = obstacles[oi];
           if (obs.destroyed || obs.blocksProjectiles) continue;
-          if (obs.kind !== 'crate' && obs.kind !== 'pumpkin' && obs.kind !== 'brazier') continue;
+          if (obs.kind !== 'crate' && obs.kind !== 'pumpkin' && obs.kind !== 'brazier' && obs.kind !== 'barrel') continue;
           const odx = p.x - obs.x;
           const odz = p.z - obs.z;
           const minR = p.radius + obs.radius;

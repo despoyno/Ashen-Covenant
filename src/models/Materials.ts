@@ -10,6 +10,8 @@ export interface ProceduralTexturePack {
   runeGlyphs: THREE.CanvasTexture[];
   leatherGrain: THREE.CanvasTexture;
   radialGlow: THREE.CanvasTexture;
+  featheredBokeh: THREE.CanvasTexture;
+  cobbleRoad: THREE.CanvasTexture;
   beamGradient: THREE.CanvasTexture;
   paladinTabard: THREE.CanvasTexture;
   paladinArmor: THREE.CanvasTexture;
@@ -514,6 +516,53 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
   const radialGlow = new THREE.CanvasTexture(glowCanvas);
   radialGlow.colorSpace = THREE.SRGBColorSpace;
 
+  // 6b. Soft Feathered Circular Bokeh / Snow Particle Texture (smooth Gaussian-like falloff, zero square edge)
+  const bokehCanvas = document.createElement('canvas');
+  bokehCanvas.width = 128;
+  bokehCanvas.height = 128;
+  const bkctx = bokehCanvas.getContext('2d')!;
+  const bkGrad = bkctx.createRadialGradient(64, 64, 0, 64, 64, 62);
+  bkGrad.addColorStop(0.0, 'rgba(255, 255, 255, 1.0)');
+  bkGrad.addColorStop(0.22, 'rgba(255, 255, 255, 0.84)');
+  bkGrad.addColorStop(0.48, 'rgba(255, 255, 255, 0.36)');
+  bkGrad.addColorStop(0.76, 'rgba(255, 255, 255, 0.08)');
+  bkGrad.addColorStop(1.0, 'rgba(255, 255, 255, 0.0)');
+  bkctx.fillStyle = bkGrad;
+  bkctx.fillRect(0, 0, 128, 128);
+  const featheredBokeh = new THREE.CanvasTexture(bokehCanvas);
+  featheredBokeh.colorSpace = THREE.SRGBColorSpace;
+
+  // 6c. Dota-style Weathered Gothic Cobblestone Road Texture (fine staggered stones + mossy mortar)
+  const roadCanvas = document.createElement('canvas');
+  roadCanvas.width = 256;
+  roadCanvas.height = 256;
+  const rdctx = roadCanvas.getContext('2d')!;
+  rdctx.fillStyle = '#23211e';
+  rdctx.fillRect(0, 0, 256, 256);
+  const cobW = 24;
+  const cobH = 18;
+  for (let row = 0; row < 15; row++) {
+    const shift = (row % 2) * (cobW * 0.5);
+    for (let col = -1; col < 12; col++) {
+      const x = col * cobW + shift;
+      const y = row * cobH;
+      const v = 50 + ((row * 19 + col * 37) % 22);
+      const moss = ((row * 11 + col * 7) % 9) === 0;
+      rdctx.fillStyle = moss ? `rgb(${v - 4}, ${v + 5}, ${v - 8})` : `rgb(${v + 2}, ${v}, ${v - 3})`;
+      rdctx.beginPath();
+      rdctx.roundRect(x + 1.5, y + 1.5, cobW - 3, cobH - 3, 3.5);
+      rdctx.fill();
+      rdctx.strokeStyle = 'rgba(14, 13, 12, 0.65)';
+      rdctx.lineWidth = 1.4;
+      rdctx.stroke();
+    }
+  }
+  const cobbleRoad = new THREE.CanvasTexture(roadCanvas);
+  cobbleRoad.colorSpace = THREE.SRGBColorSpace;
+  cobbleRoad.wrapS = THREE.RepeatWrapping;
+  cobbleRoad.wrapT = THREE.RepeatWrapping;
+  cobbleRoad.anisotropy = maxAnisotropy;
+
   // 7. Vertical Light Cone Gradient Texture
   const beamCanvas = document.createElement('canvas');
   beamCanvas.width = 64;
@@ -663,6 +712,8 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
     runeGlyphs,
     leatherGrain,
     radialGlow,
+    featheredBokeh,
+    cobbleRoad,
     beamGradient,
     paladinTabard,
     paladinArmor,
@@ -679,6 +730,8 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
       runeGlyphs.forEach((g) => g.dispose());
       leatherGrain.dispose();
       radialGlow.dispose();
+      featheredBokeh.dispose();
+      cobbleRoad.dispose();
       beamGradient.dispose();
       paladinTabard.dispose();
       paladinArmor.dispose();

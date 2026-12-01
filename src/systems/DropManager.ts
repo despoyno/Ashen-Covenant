@@ -90,6 +90,15 @@ export class DropManager {
     this.isHalloween = val;
   }
 
+  setVisible(visible: boolean): void {
+    this.gemMesh.visible = visible;
+    this.candyMesh.visible = visible;
+    this.goldMesh.visible = visible;
+    for (const c of this.chests) {
+      c.group.visible = visible;
+    }
+  }
+
   getChests(): ArenaChest[] {
     return this.chests;
   }

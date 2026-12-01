@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
+  BookOpen,
   ChevronLeft,
   ChevronRight,
   Compass,
@@ -18,12 +19,14 @@ import {
   Volume2,
   VolumeX,
 } from 'lucide-react';
-import type { HeroId, Language, SaveData, SaveSlotMeta } from '../core/types';
+import type { HeroId, Language, PauseEmoteKind, SaveData, SaveSlotMeta } from '../core/types';
 import { deleteSaveSlot, hasExistingSave, listSaveSlots, loadFromSlot } from '../core/SaveManager';
 import type { HubScreenMode } from '../game/GameEngine';
+import { getHeroIdleCatalog, getHeroIdleDef } from '../models/HeroAnimConfig';
 import type { ShowcaseWeaponKey } from '../models/WeaponShowcaseModels';
 import { computePlayerStats } from '../core/Stats';
 import { t } from '../i18n/translations';
+import { BestiaryView } from './BestiaryView';
 import { DIFFICULTIES, ZONES } from '../systems/ZoneManager';
 import { SECONDARY_WEAPONS } from '../systems/UpgradeSystem';
 import { tauriBridge } from '../systems/TauriBridge';
@@ -35,7 +38,7 @@ import {
   getZoneRelicMaterial,
 } from '../systems/CraftingSystem';
 
-import merchantDukeImg from '../assets/images/shop_merchant_duke_1795534404616.jpg';
+import dwarfBlacksmithImg from '../assets/images/shop_dwarf_blacksmith_1795947868890.jpg';
 import zoneImg1 from '../assets/images/zone_plague_outskirts_1795534397808.jpg';
 import zoneImg2 from '../assets/images/zone_shattered_abbey_1795534398075.jpg';
 import zoneImg3 from '../assets/images/zone_ash_catacombs_1795534398066.jpg';
@@ -57,6 +60,7 @@ type HubScreen =
   | 'weapon_viewer'
   | 'party_setup'
   | 'zone_select'
+  | 'bestiary'
   | 'load_menu'
   | 'shop'
   | 'settings';
@@ -76,6 +80,10 @@ interface HubViewProps {
   onUiClick: () => void;
   onUiHover: () => void;
   onForgeSound: () => void;
+  pauseEmote: PauseEmoteKind;
+  onCyclePauseEmote: (dir: -1 | 1) => void;
+  onSelectPauseEmote: (poseId: PauseEmoteKind) => void;
+  onSetShopAudio: (active: boolean) => void;
 }
 
 const HeroCrestSvg: React.FC<{ heroId: HeroId; className?: string }> = ({ heroId, className = 'h-6 w-6' }) => {
@@ -157,6 +165,10 @@ export const HubView: React.FC<HubViewProps> = ({
   onUiClick,
   onUiHover,
   onForgeSound,
+  pauseEmote,
+  onCyclePauseEmote,
+  onSelectPauseEmote,
+  onSetShopAudio,
 }) => {
   const [screen, setScreen] = useState<HubScreen>('main_menu');
   const [charTab, setCharTab] = useState<CharInspectTab>('attributes');
@@ -170,6 +182,7 @@ export const HubView: React.FC<HubViewProps> = ({
   const [selectedConstellationNode, setSelectedConstellationNode] = useState(0);
   const [merchantImgErr, setMerchantImgErr] = useState(false);
   const [zoneImgErr, setZoneImgErr] = useState(false);
+  const [bestiaryReturnTo, setBestiaryReturnTo] = useState<'main_menu' | 'prep_hub'>('main_menu');
 
   const dragRef = useRef<{ active: boolean; lastX: number }>({ active: false, lastX: 0 });
 
@@ -195,6 +208,11 @@ export const HubView: React.FC<HubViewProps> = ({
       onScreenModeChange('none');
     }
   }, [screen, charTab, onScreenModeChange, onSetConstellationMode]);
+
+  useEffect(() => {
+    onSetShopAudio(screen === 'shop');
+    return () => onSetShopAudio(false);
+  }, [screen, onSetShopAudio]);
 
   // Arrow keys for Party Setup switching
   useEffect(() => {
@@ -381,6 +399,17 @@ export const HubView: React.FC<HubViewProps> = ({
 
             <button
               onMouseEnter={onUiHover}
+              onClick={() => {
+                setBestiaryReturnTo('main_menu');
+                navigate('bestiary');
+              }}
+              className="df-btn-iron rounded-lg px-6 py-2.5 text-sm font-medium transition-all"
+            >
+              {t(lang, 'menuBestiary')}
+            </button>
+
+            <button
+              onMouseEnter={onUiHover}
               onClick={() => navigate('settings')}
               className="df-btn-iron rounded-lg px-6 py-2.5 text-sm font-medium transition-all"
             >
@@ -443,6 +472,15 @@ export const HubView: React.FC<HubViewProps> = ({
         label: t(lang, 'prepShop'),
         icon: Store,
         onClick: () => navigate('shop'),
+      },
+      {
+        id: 'bestiary',
+        label: t(lang, 'menuBestiary'),
+        icon: BookOpen,
+        onClick: () => {
+          setBestiaryReturnTo('prep_hub');
+          navigate('bestiary');
+        },
       },
     ];
 
@@ -509,10 +547,10 @@ export const HubView: React.FC<HubViewProps> = ({
 
         {/* Center Arched Iron & Brass Medallions */}
         <main className="relative z-10 my-auto flex flex-col items-center justify-center gap-12">
-          <div className="flex flex-wrap items-center justify-center gap-8 md:gap-14">
+          <div className="flex flex-wrap items-center justify-center gap-7 md:gap-11">
             {hubSections.map((sec, i) => {
               const Icon = sec.icon;
-              const arcOffset = i === 1 || i === 2 ? '-translate-y-4' : 'translate-y-1';
+              const arcOffset = i === 1 || i === 3 ? '-translate-y-3' : i === 2 ? '-translate-y-5' : 'translate-y-1';
               return (
                 <button
                   key={sec.id}
@@ -585,6 +623,9 @@ export const HubView: React.FC<HubViewProps> = ({
       { x: 58, y: 74, nameRu: 'Печать возвышения', nameEn: 'Seal of Ascension' },
       { x: 48, y: 88, nameRu: 'Истинная форма', nameEn: 'True Manifestation' },
     ];
+
+    const idleCatalog = getHeroIdleCatalog(save.selectedHero);
+    const activeIdle = getHeroIdleDef(save.selectedHero, pauseEmote);
 
     return (
       <div className="pointer-events-none fixed inset-0 z-10 flex flex-col justify-between p-4 md:p-7">
@@ -738,25 +779,91 @@ export const HubView: React.FC<HubViewProps> = ({
               </svg>
             </div>
           ) : (
-            <div
-              className="pointer-events-auto flex-1 min-h-[240px] cursor-grab active:cursor-grabbing"
-              onPointerDown={(e) => {
-                dragRef.current = { active: true, lastX: e.clientX };
-                e.currentTarget.setPointerCapture(e.pointerId);
-              }}
-              onPointerMove={(e) => {
-                if (!dragRef.current.active) return;
-                const dx = e.clientX - dragRef.current.lastX;
-                dragRef.current.lastX = e.clientX;
-                onRotatePreview(-dx * 0.011);
-              }}
-              onPointerUp={(e) => {
-                dragRef.current.active = false;
-                if (e.currentTarget.hasPointerCapture(e.pointerId)) {
-                  e.currentTarget.releasePointerCapture(e.pointerId);
-                }
-              }}
-            />
+            <div className="pointer-events-none flex flex-1 flex-col justify-end min-h-[240px]">
+              <div
+                className="pointer-events-auto flex-1 cursor-grab active:cursor-grabbing"
+                onPointerDown={(e) => {
+                  dragRef.current = { active: true, lastX: e.clientX };
+                  e.currentTarget.setPointerCapture(e.pointerId);
+                }}
+                onPointerMove={(e) => {
+                  if (!dragRef.current.active) return;
+                  const dx = e.clientX - dragRef.current.lastX;
+                  dragRef.current.lastX = e.clientX;
+                  onRotatePreview(-dx * 0.011);
+                }}
+                onPointerUp={(e) => {
+                  dragRef.current.active = false;
+                  if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+                    e.currentTarget.releasePointerCapture(e.pointerId);
+                  }
+                }}
+              />
+
+              <div className="pointer-events-auto mx-auto mb-1 flex flex-col items-center gap-2 rounded-xl border border-[#7c5f35]/55 bg-[#120f0d]/92 px-4 py-2.5 df-bevel">
+                <div className="flex items-center gap-3">
+                  <button
+                    onClick={() => {
+                      onUiClick();
+                      onCyclePauseEmote(-1);
+                    }}
+                    aria-label={t(lang, 'prevPoseAria')}
+                    className="df-btn-iron flex h-7 w-7 items-center justify-center rounded-md"
+                  >
+                    <ChevronLeft className="h-4 w-4" />
+                  </button>
+
+                  <div className="min-w-[205px] text-center">
+                    <div className="font-display text-xs font-bold text-[#efe4cf]">
+                      {lang === 'ru' ? activeIdle.labelRu : activeIdle.labelEn}
+                    </div>
+                    <div
+                      className={`mt-0.5 text-[10px] font-mono-num ${
+                        activeIdle.usesWeapon ? 'text-[#dfb76d]' : 'text-[#9e917d]'
+                      }`}
+                    >
+                      {activeIdle.usesWeapon ? t(lang, 'weaponVisibleTag') : t(lang, 'unarmedPoseTag')}
+                    </div>
+                  </div>
+
+                  <button
+                    onClick={() => {
+                      onUiClick();
+                      onCyclePauseEmote(1);
+                    }}
+                    aria-label={t(lang, 'nextPoseAria')}
+                    className="df-btn-iron flex h-7 w-7 items-center justify-center rounded-md"
+                  >
+                    <ChevronRight className="h-4 w-4" />
+                  </button>
+                </div>
+
+                <div className="flex items-center gap-1.5">
+                  {idleCatalog.map((pose) => {
+                    const selected = pose.id === activeIdle.id;
+                    return (
+                      <button
+                        key={pose.id}
+                        onClick={() => {
+                          onUiClick();
+                          onSelectPauseEmote(pose.id);
+                        }}
+                        title={lang === 'ru' ? pose.labelRu : pose.labelEn}
+                        className={`h-6 w-7 rounded border font-mono-num text-[11px] font-semibold transition-all active:translate-y-px ${
+                          selected
+                            ? 'border-[#d9b574] bg-[#b88f4c] text-[#14100c]'
+                            : pose.usesWeapon
+                            ? 'border-[#8c5a32]/65 bg-[#201610] text-[#dfb76d] hover:border-[#b88f4c]'
+                            : 'border-[#7c5f35]/35 bg-[#1a1612] text-[#a79983] hover:border-[#b88f4c]/60'
+                        }`}
+                      >
+                        {pose.index}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
           )}
 
           {/* Right Details Column */}
@@ -1219,6 +1326,7 @@ export const HubView: React.FC<HubViewProps> = ({
                 </p>
                 <div className="text-xs text-[#9e917d]">
                   {activeZone.mobPool.map((m) => t(lang, `enemy_${m}`)).join(' · ')}
+                  {activeZone.debuffType !== 'none' && ` · ${t(lang, `debuff_${activeZone.debuffType}`)}`}
                   {save.selectedZone > 1 && ` · Ward Lv.${zoneWard}/5`}
                 </div>
               </div>
@@ -1265,6 +1373,20 @@ export const HubView: React.FC<HubViewProps> = ({
   }
 
   // ==========================================================================
+  // 2Б. BESTIARY ARCHIVE SCREEN
+  // ==========================================================================
+  if (screen === 'bestiary') {
+    return (
+      <BestiaryView
+        save={save}
+        onClose={() => navigate(bestiaryReturnTo)}
+        onUiClick={onUiClick}
+        onUiHover={onUiHover}
+      />
+    );
+  }
+
+  // ==========================================================================
   // 4. SHOP SCREEN (Duke-Inspired 2D Merchant Artwork + Gear / Wards / Talents)
   // ==========================================================================
   if (screen === 'shop') {
@@ -1293,11 +1415,11 @@ export const HubView: React.FC<HubViewProps> = ({
           <div className="df-panel lg:col-span-4 relative flex flex-col justify-end overflow-hidden rounded-xl min-h-[260px]">
             {!merchantImgErr ? (
               <img
-                src={merchantDukeImg}
+                src={dwarfBlacksmithImg}
                 alt={t(lang, 'shopMerchantTitle')}
                 referrerPolicy="no-referrer"
                 onError={() => setMerchantImgErr(true)}
-                className="absolute inset-0 h-full w-full object-cover"
+                className="absolute inset-0 h-full w-full object-cover object-top"
               />
             ) : (
               <div className="absolute inset-0 flex items-center justify-center bg-[#18130f]">

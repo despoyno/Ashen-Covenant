@@ -44,12 +44,13 @@ export type HubScreenMode = 'none' | 'character_inspect' | 'weapon_viewer' | 'pa
 import { assetModelLoader } from '../models/AssetModelLoader';
 import { animateEnemyRig, buildEnemyModel, type EnemyRig } from '../models/EnemyModels';
 import {
+  buildChunkGroundDecals,
   buildObstacleMesh,
   buildStoryAltarModel,
   generateChunkObstacles,
   type AnimatedProp,
 } from '../models/PropModels';
-import { resolveActorCollisions, checkProjectileObstacleHit, reflectOffCircle } from '../physics/CollisionSystem';
+import { resolveActorCollisions, checkProjectileObstacleHit, reflectOffCircle, getZoneWallRects, resolveActorWallCollisions, checkProjectileWallHit, clampPointInsideZone } from '../physics/CollisionSystem';
 import { SpatialGrid } from '../physics/SpatialGrid';
 import { physicsBridge } from '../physics/PhysicsBridge';
 import { AudioSystem } from '../systems/AudioSystem';
@@ -65,6 +66,7 @@ import {
   isHalloweenActive,
 } from '../systems/ZoneManager';
 import { generateDraftChoices, SECONDARY_WEAPONS } from '../systems/UpgradeSystem';
+import { recordEncounterInMap, recordKillInMap, recordTraitInMap } from '../core/BestiaryCatalog';
 
 interface ActiveEnemy extends CombatEnemy {
   vx: number;
@@ -134,6 +136,7 @@ export class GameEngine {
 
   private save: SaveData;
   private onSnapshot: (snap: HudSnapshot) => void;
+  private onSaveUpdate?: (next: SaveData) => void;
 
   private phase: GamePhase = 'HUB';
   private frameId = 0;
@@ -150,12 +153,13 @@ export class GameEngine {
   private hemiLight: THREE.HemisphereLight;
   private keyLight: THREE.DirectionalLight;
   private rimLight: THREE.DirectionalLight;
+  private sceneBgColor = new THREE.Color(0x0b0a09);
+  private sceneFog = new THREE.FogExp2(0x0b0a09, 0.04);
   private arenaGroup = new THREE.Group();
-  private astralStarField!: THREE.Points;
-  private astralMirrorRing!: THREE.Mesh;
+  private astralStarGroup = new THREE.Group();
+  private astralStarSprites: Array<{ sprite: THREE.Sprite; baseX: number; speed: number; phase: number }> = [];
   private chunkGeo = new THREE.PlaneGeometry(CHUNK_SIZE, CHUNK_SIZE);
   private chunkFloorMat!: THREE.MeshStandardMaterial;
-  private chunkSeamMat!: THREE.MeshBasicMaterial;
   private chunkAccentColor = 0xc9953b;
   private loadedChunks = new Map<string, ChunkData>();
   private chunkObstacleState = new Map<number, { hp?: number; destroyed?: boolean; cooldown?: number }>();
@@ -259,6 +263,7 @@ export class GameEngine {
   private sahurIntroTimer = 0;
   private plagueDoctorRef: ActiveEnemy | null = null;
   private sahurSkyDropY = 26;
+  private sahurPdCastDone = false;
   private activeBoss: ActiveEnemy | null = null;
 
   // Modals
@@ -272,18 +277,19 @@ export class GameEngine {
     mountEl: HTMLDivElement,
     damageContainer: HTMLDivElement,
     save: SaveData,
-    onSnapshot: (snap: HudSnapshot) => void
+    onSnapshot: (snap: HudSnapshot) => void,
+    onSaveUpdate?: (next: SaveData) => void
   ) {
     this.mountEl = mountEl;
     this.damageContainer = damageContainer;
     this.save = save;
     this.onSnapshot = onSnapshot;
+    this.onSaveUpdate = onSaveUpdate;
     this.audio.setVolume(save.soundVolume);
 
-    // Software WebGL guard
+    // Software WebGL guard (do not trust navigator.gpu alone since headless browsers expose it with no adapters)
     this.isSoftwareGl = (() => {
       try {
-        if ('gpu' in navigator && navigator.gpu) return false;
         const gl = document.createElement('canvas').getContext('webgl2');
         if (!gl) return true;
         const ext = gl.getExtension('WEBGL_debug_renderer_info');
@@ -318,6 +324,8 @@ export class GameEngine {
     mountEl.appendChild(this.renderer.domElement);
 
     this.scene = new THREE.Scene();
+    this.scene.background = this.sceneBgColor;
+    this.scene.fog = this.sceneFog;
     this.camera = new THREE.PerspectiveCamera(
       48,
       (mountEl.clientWidth || window.innerWidth) / (mountEl.clientHeight || window.innerHeight),
@@ -387,41 +395,46 @@ export class GameEngine {
   }
 
   private initAstralBackdrop(): void {
-    // Calm starry astral field for Genshin-inspired Character, Party, Weapon & Pause views
-    const starCount = 220;
-    const starPos = new Float32Array(starCount * 3);
-    for (let i = 0; i < starCount; i++) {
-      const ang = (Math.random() - 0.5) * Math.PI * 1.8 + Math.PI;
-      const r = 6.5 + Math.random() * 14;
-      starPos[i * 3] = Math.sin(ang) * r;
-      starPos[i * 3 + 1] = -0.4 + Math.random() * 9.0;
-      starPos[i * 3 + 2] = Math.cos(ang) * r;
-    }
-    const starGeo = new THREE.BufferGeometry();
-    starGeo.setAttribute('position', new THREE.BufferAttribute(starPos, 3));
-    const starMat = new THREE.PointsMaterial({
+    // Round feathered bokeh sprites drifting softly upward in the astral space (UV-safe in WebGPU!)
+    const starCount = 72;
+    const mat = new THREE.SpriteMaterial({
       color: 0xe6d3a7,
-      size: 0.08,
+      map: this.textures.featheredBokeh,
       transparent: true,
-      opacity: 0.45,
+      opacity: 0.56,
+      blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
-    this.astralStarField = new THREE.Points(starGeo, starMat);
-    this.scene.add(this.astralStarField);
+    for (let i = 0; i < starCount; i++) {
+      const ang = (i / starCount) * Math.PI * 2 + Math.random() * 0.5;
+      const r = 3.2 + Math.random() * 11.5;
+      const sprite = new THREE.Sprite(mat);
+      const scale = 0.24 + (i % 4) * 0.09;
+      sprite.scale.set(scale, scale, 1);
+      const bx = Math.sin(ang) * r;
+      const by = -0.6 + Math.random() * 9.4;
+      const bz = Math.cos(ang) * r;
+      sprite.position.set(bx, by, bz);
+      this.astralStarGroup.add(sprite);
+      this.astralStarSprites.push({
+        sprite,
+        baseX: bx,
+        speed: 0.22 + (i % 5) * 0.06,
+        phase: i * 1.15,
+      });
+    }
+    this.scene.add(this.astralStarGroup);
+  }
 
-    // Subtle dark obsidian floor sheen directly below the hero (no magic floor circles)
-    const mirrorMat = new THREE.MeshStandardMaterial({
-      color: 0x0b0a09,
-      roughness: 0.78,
-      metalness: 0.12,
-      transparent: true,
-      opacity: 0.64,
-    });
-    this.astralMirrorRing = new THREE.Mesh(new THREE.CircleGeometry(14, 48), mirrorMat);
-    this.astralMirrorRing.rotation.x = -Math.PI / 2;
-    this.astralMirrorRing.position.y = -0.005;
-    this.astralMirrorRing.receiveShadow = true;
-    this.scene.add(this.astralMirrorRing);
+  private animateAstralStarField(dt: number): void {
+    if (!this.astralStarGroup.visible) return;
+    for (let i = 0; i < this.astralStarSprites.length; i++) {
+      const item = this.astralStarSprites[i];
+      let y = item.sprite.position.y + dt * item.speed;
+      if (y > 9.0) y = -0.6;
+      item.sprite.position.y = y;
+      item.sprite.position.x = item.baseX + Math.sin(this.elapsedTotal * 0.65 + item.phase) * 0.24;
+    }
   }
 
   private buildPartyLineup(): void {
@@ -477,22 +490,22 @@ export class GameEngine {
     if (this.phase !== 'HUB') return;
     if (this.hubMode === 'none') {
       const voidColor = 0x0b0a09;
-      this.scene.background = new THREE.Color(voidColor);
-      this.scene.fog = new THREE.FogExp2(voidColor, 0.04);
-      this.astralStarField.visible = false;
-      this.astralMirrorRing.visible = false;
+      this.sceneBgColor.setHex(voidColor);
+      this.sceneFog.color.setHex(voidColor);
+      this.sceneFog.density = 0.04;
+      this.astralStarGroup.visible = false;
       this.astralGlow.root.visible = false;
-      this.heroRig && (this.heroRig.root.visible = false);
+      if (this.heroRig) this.heroRig.root.visible = false;
       this.partyGroup.visible = false;
       this.weaponShowcaseGroup.visible = false;
     } else if (this.hubMode === 'character_inspect') {
       const bg = this.getAstralColorForHero();
-      this.scene.background = new THREE.Color(bg);
-      this.scene.fog = new THREE.FogExp2(bg, 0.042);
+      this.sceneBgColor.setHex(bg);
+      this.sceneFog.color.setHex(bg);
+      this.sceneFog.density = 0.042;
       this.hemiLight.intensity = 0.84;
       this.rimLight.intensity = 0.78;
-      this.astralStarField.visible = true;
-      this.astralMirrorRing.visible = !this.inspectConstellationMode;
+      this.astralStarGroup.visible = true;
       this.astralGlow.root.visible = !this.inspectConstellationMode;
       this.astralGlow.root.position.set(0, 0, 0);
       if (this.heroRig) this.heroRig.root.visible = !this.inspectConstellationMode;
@@ -500,12 +513,12 @@ export class GameEngine {
       this.weaponShowcaseGroup.visible = false;
     } else if (this.hubMode === 'weapon_viewer') {
       const bg = 0x141214;
-      this.scene.background = new THREE.Color(bg);
-      this.scene.fog = new THREE.FogExp2(bg, 0.042);
+      this.sceneBgColor.setHex(bg);
+      this.sceneFog.color.setHex(bg);
+      this.sceneFog.density = 0.042;
       this.hemiLight.intensity = 1.1;
       this.rimLight.intensity = 1.0;
-      this.astralStarField.visible = true;
-      this.astralMirrorRing.visible = true;
+      this.astralStarGroup.visible = true;
       this.astralGlow.root.visible = true;
       this.astralGlow.root.position.set(0, 0, 0);
       if (this.heroRig) this.heroRig.root.visible = false;
@@ -513,12 +526,12 @@ export class GameEngine {
       this.weaponShowcaseGroup.visible = true;
     } else if (this.hubMode === 'party_setup') {
       const bg = 0x151314;
-      this.scene.background = new THREE.Color(bg);
-      this.scene.fog = new THREE.FogExp2(bg, 0.036);
+      this.sceneBgColor.setHex(bg);
+      this.sceneFog.color.setHex(bg);
+      this.sceneFog.density = 0.036;
       this.hemiLight.intensity = 0.88;
       this.rimLight.intensity = 0.82;
-      this.astralStarField.visible = true;
-      this.astralMirrorRing.visible = true;
+      this.astralStarGroup.visible = true;
       this.astralGlow.root.visible = true;
       if (this.heroRig) this.heroRig.root.visible = false;
       this.partyGroup.visible = true;
@@ -675,6 +688,8 @@ export class GameEngine {
           this.buildPartyLineup();
         }
 
+        this.pauseEmote = getDefaultPauseIdle(newSave.selectedHero);
+        this.pauseEmoteTimer = 9.5;
         this.rebuildHeroMesh();
         this.applyHubBackdropTheme();
         setAstralGlowTheme(
@@ -732,23 +747,16 @@ export class GameEngine {
     const groundColor = isHw ? 0x211917 : zone.groundColor;
     this.chunkAccentColor = isHw ? 0xff7b29 : zone.accentColor;
 
-    this.scene.background = new THREE.Color(fogColor);
-    this.scene.fog = new THREE.FogExp2(fogColor, isHw ? 0.013 : 0.011);
+    this.sceneBgColor.setHex(fogColor);
+    this.sceneFog.color.setHex(fogColor);
+    this.sceneFog.density = isHw ? 0.013 : 0.011;
 
     this.chunkFloorMat?.dispose();
-    this.chunkSeamMat?.dispose();
     this.chunkFloorMat = new THREE.MeshStandardMaterial({
       color: groundColor,
       map: this.textures.stoneFloor,
       roughness: 0.88,
       metalness: 0.08,
-    });
-    this.chunkSeamMat = new THREE.MeshBasicMaterial({
-      color: this.chunkAccentColor,
-      transparent: true,
-      opacity: 0.14,
-      side: THREE.DoubleSide,
-      depthWrite: false,
     });
 
     this.updateStreamingChunks(true);
@@ -777,17 +785,18 @@ export class GameEngine {
           tile.receiveShadow = true;
           chunkGroup.add(tile);
 
-          // Subtle architectural rune grid border per chunk
-          const border = new THREE.Mesh(
-            new THREE.RingGeometry(CHUNK_SIZE * 0.48, CHUNK_SIZE * 0.49, 4),
-            this.chunkSeamMat
+          // Non-blocking gothic cobblestone crossroads & stone plaza patches
+          chunkGroup.add(
+            buildChunkGroundDecals(cx, cz, CHUNK_SIZE, this.textures, this.save.selectedZone)
           );
-          border.rotation.x = -Math.PI / 2;
-          border.rotation.z = Math.PI / 4;
-          border.position.set(cx * CHUNK_SIZE, 0.015, cz * CHUNK_SIZE);
-          chunkGroup.add(border);
 
-          const obstacles = generateChunkObstacles(cx, cz, CHUNK_SIZE, isHw);
+          const obstacles = generateChunkObstacles(
+            cx,
+            cz,
+            CHUNK_SIZE,
+            isHw,
+            this.save.selectedZone
+          );
           const animProps: AnimatedProp[] = [];
           for (const obs of obstacles) {
             const savedState = this.chunkObstacleState.get(obs.id);
@@ -837,9 +846,46 @@ export class GameEngine {
     }
   }
 
+  private recordBestiaryEncounter(type: EnemyType): void {
+    const res = recordEncounterInMap(this.save.bestiary, type);
+    if (!res.changed) return;
+    this.save = { ...this.save, bestiary: res.next };
+    persistSave(this.save);
+    this.onSaveUpdate?.(this.save);
+  }
+
+  private recordBestiaryKill(type: EnemyType): void {
+    const res = recordKillInMap(this.save.bestiary, type);
+    if (!res.changed) return;
+    this.save = { ...this.save, bestiary: res.next };
+    persistSave(this.save);
+    this.onSaveUpdate?.(this.save);
+  }
+
+  private recordBestiaryTrait(type: EnemyType, traitId: string): void {
+    const res = recordTraitInMap(this.save.bestiary, type, traitId);
+    if (!res.changed) return;
+    this.save = { ...this.save, bestiary: res.next };
+    persistSave(this.save);
+    this.onSaveUpdate?.(this.save);
+  }
+
   private recomputeStats(healFull = false): void {
     const prevMax = this.stats?.maxHp ?? 180;
-    this.stats = computePlayerStats(this.save.selectedHero, this.save, this.passiveLevels);
+    const base = computePlayerStats(this.save.selectedHero, this.save, this.passiveLevels);
+    const zone = getZoneDefinition(this.save.selectedZone);
+    const debuffFactor = getZoneDebuffFactor(this.save.selectedZone, this.save);
+
+    if (this.phase !== 'HUB' && zone.debuffType === 'curse' && debuffFactor > 0) {
+      this.stats = {
+        ...base,
+        cooldownMult: base.cooldownMult * (1 + zone.debuffStrength * debuffFactor),
+        regenPerSec: base.regenPerSec * Math.max(0, 1 - 0.5 * debuffFactor),
+      };
+    } else {
+      this.stats = base;
+    }
+
     if (healFull) {
       this.hp = this.stats.maxHp;
     } else if (this.stats.maxHp > prevMax) {
@@ -882,6 +928,7 @@ export class GameEngine {
     this.storyAltarSpawned = false;
     this.storyRelicClaimed = false;
     this.sahurIntroTimer = 0;
+    this.sahurPdCastDone = false;
     this.plagueDoctorRef = null;
     this.activeBoss = null;
     this.hoveredEntity = null;
@@ -892,21 +939,22 @@ export class GameEngine {
     this.cutsceneTextKey = null;
 
     this.astralGlow.root.visible = false;
-    this.astralStarField.visible = false;
-    this.astralMirrorRing.visible = false;
+    this.astralStarGroup.visible = false;
     this.partyGroup.visible = false;
     this.pauseInspectItem = null;
     this.weaponShowcaseGroup.visible = false;
     this.weaponShowcaseGroup.position.set(0, 0, 0);
     this.arenaGroup.visible = true;
+    this.dropManager.setVisible(true);
     this.hemiLight.intensity = 0.78;
     this.rimLight.intensity = 0.68;
+    this.phase = 'PLAYING';
     this.rebuildHeroMesh();
     this.heroRig.root.visible = true;
     this.recomputeStats(true);
-    this.phase = 'PLAYING';
     this.aimReticleGroup.visible = true;
     this.input.clearTransient();
+    this.audio.stopForgeAmbience();
     this.audio.unlockAndStartAmbient();
     this.audio.setMusicMood('combat');
     this.emitSnapshot();
@@ -923,6 +971,7 @@ export class GameEngine {
     this.pauseEmote = getDefaultPauseIdle(this.save.selectedHero);
     this.rebuildArenaEnvironment();
     this.arenaGroup.visible = false;
+    this.dropManager.setVisible(false);
     this.aimReticleGroup.visible = false;
     this.targetHoverRing.visible = false;
     this.hoveredEntity = null;
@@ -934,6 +983,7 @@ export class GameEngine {
       isHalloweenActive(this.save.halloweenOverride),
       false
     );
+    this.audio.stopForgeAmbience();
     this.audio.setMusicMood('menu');
     this.rebuildHeroMesh();
     this.emitSnapshot();
@@ -944,6 +994,8 @@ export class GameEngine {
     if (mode === 'character_inspect') {
       this.hubZoom = 1.0;
       this.hubOrbitOffset = 0.08;
+      this.pauseEmote = getDefaultPauseIdle(this.save.selectedHero);
+      this.pauseEmoteTimer = 9.5;
       this.audio.unlockAndStartAmbient();
       this.audio.playMenuOpen();
     } else if (mode === 'weapon_viewer') {
@@ -1021,6 +1073,15 @@ export class GameEngine {
     this.audio.playForge();
   }
 
+  setShopForgeAudio(active: boolean): void {
+    if (active) {
+      this.audio.unlockAndStartAmbient();
+      this.audio.startForgeAmbience();
+    } else {
+      this.audio.stopForgeAmbience();
+    }
+  }
+
   triggerHeroFlourish(): void {
     this.heroFlourishTimer = 0.65;
     this.audio.unlockAndStartAmbient();
@@ -1035,7 +1096,7 @@ export class GameEngine {
   triggerNextPauseEmote(step: -1 | 1 = 1): void {
     const next = getNextHeroIdle(this.save.selectedHero, this.pauseEmote, step);
     this.pauseEmote = next.id;
-    this.pauseEmoteTimer = next.usesWeapon ? 6.0 : 7.0;
+    this.pauseEmoteTimer = 10.5;
     this.audio.playHover();
     if (this.heroRig?.glbHero) {
       assetModelLoader.playGlbState(this.heroRig.glbHero, this.pauseEmote);
@@ -1045,7 +1106,7 @@ export class GameEngine {
 
   setPauseEmote(poseId: PauseEmoteKind): void {
     this.pauseEmote = poseId;
-    this.pauseEmoteTimer = 8.0;
+    this.pauseEmoteTimer = 10.5;
     this.audio.playClick();
     if (this.heroRig?.glbHero) {
       assetModelLoader.playGlbState(this.heroRig.glbHero, this.pauseEmote);
@@ -1090,13 +1151,13 @@ export class GameEngine {
 
       // Switch to clean Dark Fantasy Astral Space so arena/mobs do not distract during Pause
       this.arenaGroup.visible = false;
+      this.dropManager.setVisible(false);
       const pauseBg = this.getAstralColorForHero();
-      this.scene.background = new THREE.Color(pauseBg);
-      this.scene.fog = new THREE.FogExp2(pauseBg, 0.042);
-      this.astralStarField.visible = true;
-      this.astralStarField.position.set(this.playerX, 0, this.playerZ);
-      this.astralMirrorRing.visible = true;
-      this.astralMirrorRing.position.set(this.playerX, -0.005, this.playerZ);
+      this.sceneBgColor.setHex(pauseBg);
+      this.sceneFog.color.setHex(pauseBg);
+      this.sceneFog.density = 0.042;
+      this.astralStarGroup.visible = true;
+      this.astralStarGroup.position.set(this.playerX, 0, this.playerZ);
       this.astralGlow.root.visible = true;
       this.astralGlow.root.position.set(this.playerX, 0, this.playerZ);
       setAstralGlowTheme(
@@ -1138,13 +1199,13 @@ export class GameEngine {
       const zone = getZoneDefinition(this.save.selectedZone);
       const isHw = isHalloweenActive(this.save.halloweenOverride);
       const fogColor = isHw ? 0x24130b : zone.fogColor;
-      this.scene.background = new THREE.Color(fogColor);
-      this.scene.fog = new THREE.FogExp2(fogColor, isHw ? 0.013 : 0.011);
+      this.sceneBgColor.setHex(fogColor);
+      this.sceneFog.color.setHex(fogColor);
+      this.sceneFog.density = isHw ? 0.013 : 0.011;
       this.arenaGroup.visible = true;
-      this.astralStarField.visible = false;
-      this.astralStarField.position.set(0, 0, 0);
-      this.astralMirrorRing.visible = false;
-      this.astralMirrorRing.position.set(0, -0.005, 0);
+      this.dropManager.setVisible(true);
+      this.astralStarGroup.visible = false;
+      this.astralStarGroup.position.set(0, 0, 0);
       this.astralGlow.root.visible = false;
 
       this.hemiLight.intensity = 0.78;
@@ -1153,7 +1214,13 @@ export class GameEngine {
       this.heroRig.weaponDissolve = 1;
       this.heroRig.weaponPivot.visible = true;
       this.heroRig.shieldPivot.visible = true;
-      for (const e of this.enemies) e.group.visible = true;
+      for (const e of this.enemies) {
+        e.group.visible = true;
+        e.group.traverse((obj) => {
+          obj.visible = true;
+        });
+        e.group.updateMatrixWorld(true);
+      }
       for (const b of this.enemyBullets) b.mesh.visible = true;
       for (const sc of this.saintUltCircles) {
         sc.mesh.visible = true;
@@ -1180,15 +1247,16 @@ export class GameEngine {
     this.weaponShowcaseGroup.position.set(0, 0, 0);
     this.heroRig.root.visible = true;
     this.pauseEmote = getDefaultPauseIdle(this.save.selectedHero);
+    this.dropManager.setVisible(true);
     if (wasPaused) {
       const zone = getZoneDefinition(this.save.selectedZone);
       const isHw = isHalloweenActive(this.save.halloweenOverride);
       const fogColor = isHw ? 0x24130b : zone.fogColor;
-      this.scene.background = new THREE.Color(fogColor);
-      this.scene.fog = new THREE.FogExp2(fogColor, isHw ? 0.013 : 0.011);
+      this.sceneBgColor.setHex(fogColor);
+      this.sceneFog.color.setHex(fogColor);
+      this.sceneFog.density = isHw ? 0.013 : 0.011;
       this.arenaGroup.visible = true;
-      this.astralStarField.visible = false;
-      this.astralMirrorRing.visible = false;
+      this.astralStarGroup.visible = false;
       this.astralGlow.root.visible = false;
       this.weaponManager.setCombatVisualsVisible(true, this.save.selectedHero === 'saint');
       this.heroRig.weaponDissolve = 1;
@@ -1197,7 +1265,13 @@ export class GameEngine {
     }
     this.hemiLight.intensity = 0.78;
     this.rimLight.intensity = 0.62;
-    for (const e of this.enemies) e.group.visible = true;
+    for (const e of this.enemies) {
+      e.group.visible = true;
+      e.group.traverse((obj) => {
+        obj.visible = true;
+      });
+      e.group.updateMatrixWorld(true);
+    }
     for (const b of this.enemyBullets) b.mesh.visible = true;
     if (this.storyAltarObj) this.storyAltarObj.group.visible = true;
     this.runTime = seconds;
@@ -1408,6 +1482,7 @@ export class GameEngine {
       this.mountEl.clientHeight || window.innerHeight
     );
 
+    this.scene.updateMatrixWorld(true);
     this.renderer.render(this.scene, this.camera);
 
     this.snapshotTimer += rawDt;
@@ -1443,6 +1518,7 @@ export class GameEngine {
     }
 
     animateAstralGroundGlow(this.astralGlow, this.elapsedTotal, dt);
+    this.animateAstralStarField(dt);
 
     if (this.hubMode === 'weapon_viewer') {
       const dist = 3.2 * this.hubZoom;
@@ -1522,10 +1598,10 @@ export class GameEngine {
     const camZ = Math.cos(baseAngle) * dist;
 
     this.camera.position.x = THREE.MathUtils.damp(this.camera.position.x, camX, 9, dt);
-    this.camera.position.y = THREE.MathUtils.damp(this.camera.position.y, 1.24 + (this.hubZoom - 1) * 0.35, 9, dt);
+    this.camera.position.y = THREE.MathUtils.damp(this.camera.position.y, 1.15 + (this.hubZoom - 1) * 0.35, 9, dt);
     this.camera.position.z = THREE.MathUtils.damp(this.camera.position.z, camZ, 9, dt);
     this.camTarget.x = THREE.MathUtils.damp(this.camTarget.x, 0.08, 9, dt);
-    this.camTarget.y = THREE.MathUtils.damp(this.camTarget.y, 1.02, 9, dt);
+    this.camTarget.y = THREE.MathUtils.damp(this.camTarget.y, 0.90, 9, dt);
     this.camTarget.z = THREE.MathUtils.damp(this.camTarget.z, 0, 9, dt);
     this.camera.lookAt(this.camTarget);
 
@@ -1534,8 +1610,19 @@ export class GameEngine {
 
     this.heroRig.root.position.set(0, 0, 0);
     this.heroRig.root.rotation.y = 0;
+
+    if (!this.inspectConstellationMode) {
+      this.pauseEmoteTimer -= dt;
+      if (this.pauseEmoteTimer <= 0) {
+        const next = getNextHeroIdle(this.save.selectedHero, this.pauseEmote, 1);
+        this.pauseEmote = next.id;
+        this.pauseEmoteTimer = next.usesWeapon ? 9.8 : 7.5;
+        this.emitSnapshot();
+      }
+    }
+
     if (this.heroRig.glbHero) {
-      assetModelLoader.playGlbState(this.heroRig.glbHero, 'pose', 0);
+      assetModelLoader.playGlbState(this.heroRig.glbHero, this.pauseEmote, 0);
     }
 
     animateHeroRig(this.heroRig, {
@@ -1545,8 +1632,10 @@ export class GameEngine {
       attackPulse: 0,
       ultTimer: 0,
       switchTimer: this.heroSwitchTimer,
-      partyState: 'pose',
+      pauseEmote: this.pauseEmote,
+      inPause: true,
       heroId: this.save.selectedHero,
+      onShieldKnock: () => this.audio.playShieldKnock(),
     });
   }
 
@@ -1562,6 +1651,7 @@ export class GameEngine {
     }
 
     animateAstralGroundGlow(this.astralGlow, this.elapsedTotal, dt);
+    this.animateAstralStarField(dt);
 
     if (this.pauseInspectItem !== null) {
       if (this.heroRig) this.heroRig.root.visible = false;
@@ -1589,12 +1679,12 @@ export class GameEngine {
     if (this.heroRig) this.heroRig.root.visible = true;
     this.weaponShowcaseGroup.visible = false;
 
-    // Cycle calmly through all 6 hero idle animations (unarmed by default, weapon materializes on poses 5 & 6)
+    // Cycle calmly through all 6 hero idle animations (weapons materialize cleanly with contour particles)
     this.pauseEmoteTimer -= dt;
     if (this.pauseEmoteTimer <= 0) {
       const next = getNextHeroIdle(this.save.selectedHero, this.pauseEmote, 1);
       this.pauseEmote = next.id;
-      this.pauseEmoteTimer = next.usesWeapon ? 5.2 : 6.0;
+      this.pauseEmoteTimer = next.usesWeapon ? 9.8 : 7.5;
       if (this.heroRig?.glbHero) {
         assetModelLoader.playGlbState(this.heroRig.glbHero, this.pauseEmote);
       }
@@ -1606,11 +1696,11 @@ export class GameEngine {
     const dist = 2.9 * this.pauseZoom;
     const targetCamX = this.playerX + Math.sin(orbitAngle) * dist;
     const targetCamZ = this.playerZ + Math.cos(orbitAngle) * dist;
-    const targetCamY = 1.18 + (this.pauseZoom - 1) * 0.3;
+    const targetCamY = 1.10 + (this.pauseZoom - 1) * 0.3;
     this.camera.position.x = THREE.MathUtils.damp(this.camera.position.x, targetCamX, 11, dt);
     this.camera.position.y = THREE.MathUtils.damp(this.camera.position.y, targetCamY, 11, dt);
     this.camera.position.z = THREE.MathUtils.damp(this.camera.position.z, targetCamZ, 11, dt);
-    this.camera.lookAt(this.playerX, 1.0, this.playerZ);
+    this.camera.lookAt(this.playerX, 0.88, this.playerZ);
 
     this.keyLight.position.set(this.playerX + 8, 14, this.playerZ + 10);
     this.keyLight.target.position.set(this.playerX, 0.9, this.playerZ);
@@ -1624,6 +1714,7 @@ export class GameEngine {
       pauseEmote: this.pauseEmote,
       inPause: true,
       heroId: this.save.selectedHero,
+      onShieldKnock: () => this.audio.playShieldKnock(),
     });
   }
 
@@ -1788,8 +1879,15 @@ export class GameEngine {
     // Stream infinite ground & interactive chunks around player!
     this.updateStreamingChunks(false);
 
+    const activeWalls = getZoneWallRects(this.save.selectedZone, this.playerZ - 64, this.playerZ + 64);
     const pBody = { x: this.playerX, z: this.playerZ, radius: 0.68 };
     resolveActorCollisions(pBody, this.obstacles, Infinity);
+    resolveActorWallCollisions(pBody, activeWalls);
+    if (activeWalls.length > 0) {
+      const clampedP = clampPointInsideZone(pBody.x, pBody.z, pBody.radius, this.save.selectedZone, []);
+      pBody.x = clampedP.x;
+      pBody.z = clampedP.z;
+    }
     this.playerX = pBody.x;
     this.playerZ = pBody.z;
 
@@ -1920,11 +2018,12 @@ export class GameEngine {
       () => {
         this.attackPulse = 1.0;
       },
-      (obs) => this.handleObstacleHit(obs)
+      (obs) => this.handleObstacleHit(obs),
+      activeWalls
     );
 
-    this.updateEnemies(dt);
-    this.updateEnemyBullets(dt);
+    this.updateEnemies(dt, activeWalls);
+    this.updateEnemyBullets(dt, activeWalls);
 
     this.dropManager.update(
       dt,
@@ -1947,12 +2046,11 @@ export class GameEngine {
   private spawnStoryAltar(): void {
     this.storyAltarSpawned = true;
     const built = buildStoryAltarModel(this.textures);
-    const x = this.playerX;
-    const z = this.playerZ - 10;
-    built.group.position.set(x, 0, z);
+    const pos = clampPointInsideZone(this.playerX, this.playerZ - 10, 1.4, this.save.selectedZone, this.obstacles);
+    built.group.position.set(pos.x, 0, pos.z);
     this.scene.add(built.group);
-    this.storyAltarObj = { ...built, x, z };
-    this.spawnShockwave(x, z, 6, 0xc278ff);
+    this.storyAltarObj = { ...built, x: pos.x, z: pos.z };
+    this.spawnShockwave(pos.x, pos.z, 6, 0xc278ff);
   }
 
   private updateWorldHoverAndInteraction(inp: InputState): void {
@@ -2024,7 +2122,21 @@ export class GameEngine {
 
     if (!bestHover) {
       for (const obs of this.obstacles) {
-        if (obs.destroyed || obs.kind === 'pillar') continue;
+        if (
+          obs.destroyed ||
+          obs.kind === 'pillar' ||
+          obs.kind === 'archway' ||
+          obs.kind === 'dead_tree' ||
+          obs.kind === 'gravestone' ||
+          obs.kind === 'iron_fence' ||
+          obs.kind === 'cart' ||
+          obs.kind === 'swamp_pool' ||
+          obs.kind === 'crypt' ||
+          obs.kind === 'temple_column' ||
+          obs.kind === 'throne_dais'
+        ) {
+          continue;
+        }
         if (Math.hypot(obs.x - inp.aimWorldX, obs.z - inp.aimWorldZ) <= obs.radius + 0.85) {
           this.hoveredObstacleId = obs.id;
           bestHover = {
@@ -2069,7 +2181,21 @@ export class GameEngine {
       if (!targetObs && inp.interactPressed) {
         let nearestD = 4.2;
         for (const o of this.obstacles) {
-          if (o.destroyed || o.kind === 'pillar') continue;
+          if (
+            o.destroyed ||
+            o.kind === 'pillar' ||
+            o.kind === 'archway' ||
+            o.kind === 'dead_tree' ||
+            o.kind === 'gravestone' ||
+            o.kind === 'iron_fence' ||
+            o.kind === 'cart' ||
+            o.kind === 'swamp_pool' ||
+            o.kind === 'crypt' ||
+            o.kind === 'temple_column' ||
+            o.kind === 'throne_dais'
+          ) {
+            continue;
+          }
           const d = Math.hypot(o.x - this.playerX, o.z - this.playerZ);
           if (d < nearestD) {
             nearestD = d;
@@ -2108,7 +2234,7 @@ export class GameEngine {
           this.applyDamageToEnemy(e, 95 * this.stats.damageMult, (dx / d) * 3.5, (dz / d) * 3.5, false);
         }
       }
-    } else if (obs.kind === 'crate' || obs.kind === 'pumpkin') {
+    } else if (obs.kind === 'crate' || obs.kind === 'pumpkin' || obs.kind === 'barrel') {
       this.handleObstacleHit(obs);
     }
   }
@@ -2119,7 +2245,7 @@ export class GameEngine {
       this.activateInteractiveProp(obs);
       return;
     }
-    if (obs.kind !== 'crate' && obs.kind !== 'pumpkin') return;
+    if (obs.kind !== 'crate' && obs.kind !== 'pumpkin' && obs.kind !== 'barrel') return;
 
     obs.hp = (obs.hp ?? 1) - 1;
     const prop = this.animProps.find((p) => p.obsId === obs.id);
@@ -2252,23 +2378,22 @@ export class GameEngine {
       this.cutsceneTextKey = 'cutscene_sahur';
       this.sahurIntroTimer = 3.2;
       this.sahurSkyDropY = 26;
+      this.sahurPdCastDone = false;
 
-      const pdx = this.playerX + 7;
-      const pdz = this.playerZ - 5;
-      this.plagueDoctorRef = this.spawnEnemyAt('plague_doctor', pdx, pdz, true, true);
-      this.activeBoss = this.spawnEnemyAt('sahur', pdx, pdz, true, true);
+      const pdPos = clampPointInsideZone(this.playerX + 7, this.playerZ - 5, 2.2, this.save.selectedZone, this.obstacles);
+      this.plagueDoctorRef = this.spawnEnemyAt('plague_doctor', pdPos.x, pdPos.z, true, true);
+      this.activeBoss = this.spawnEnemyAt('sahur', pdPos.x, pdPos.z, true, true);
       this.activeBoss.group.position.y = this.sahurSkyDropY;
       this.emitSnapshot();
       return;
     }
 
-    const bx = this.playerX + 9;
-    const bz = this.playerZ - 6;
-    this.activeBoss = this.spawnEnemyAt(zone.finalBoss, bx, bz, true, true);
+    const bPos = clampPointInsideZone(this.playerX + 9, this.playerZ - 6, 2.2, this.save.selectedZone, this.obstacles);
+    this.activeBoss = this.spawnEnemyAt(zone.finalBoss, bPos.x, bPos.z, true, true);
     this.audio.playSahurThud();
     tauriBridge.triggerHaptic('boss_slam');
     this.screenShake = 1.1;
-    this.spawnShockwave(bx, bz, 8, zone.accentColor);
+    this.spawnShockwave(bPos.x, bPos.z, 8, zone.accentColor);
     this.cutsceneTextKey = `boss_intro_${zone.finalBoss}`;
     this.bannerClearTimer = 3.2;
     this.emitSnapshot();
@@ -2286,6 +2411,15 @@ export class GameEngine {
 
       if (this.sahurSkyDropY > 0.2) {
         animateEnemyRig(this.plagueDoctorRef.rig, 'plague_doctor', this.elapsedTotal, 0);
+        if (!this.sahurPdCastDone && this.sahurIntroTimer < 2.8) {
+          this.sahurPdCastDone = true;
+          this.recordBestiaryTrait('plague_doctor', 'pd_fan');
+          this.spawnShockwave(tx, tz, 4.2, 0x52d669);
+          for (let k = -1; k <= 1; k++) {
+            const ang = k * 0.35 + Math.PI * 0.5;
+            this.spawnEnemyBullet(tx, tz, Math.cos(ang) * 7.5, Math.sin(ang) * 7.5, 0.32, 12, 0x52d669);
+          }
+        }
       }
 
       if (this.sahurIntroTimer < 2.2 && this.sahurSkyDropY > 0) {
@@ -2295,9 +2429,9 @@ export class GameEngine {
           this.audio.playSahurThud();
           tauriBridge.triggerHaptic('boss_slam');
           this.screenShake = 1.6;
-          this.spawnShockwave(tx, tz, 9, 0xd98032);
+          this.spawnShockwave(tx, tz, 9, 0x8ac93e);
           this.plagueDoctorRef.group.scale.set(1.8, 0.08, 1.8);
-          this.damageNumbers.spawn(tx, 2.2, tz, 'SMASHED!', 'super');
+          this.damageNumbers.spawn(tx, 2.2, tz, 'TIMBER!', 'super');
         }
       }
     }
@@ -2347,9 +2481,10 @@ export class GameEngine {
   private spawnEnemy(type: EnemyType, isElite: boolean, isBoss: boolean): ActiveEnemy {
     const ang = Math.random() * Math.PI * 2;
     const dist = 19 + Math.random() * 7;
-    const x = this.playerX + Math.cos(ang) * dist;
-    const z = this.playerZ + Math.sin(ang) * dist;
-    return this.spawnEnemyAt(type, x, z, isElite, isBoss);
+    const rawX = this.playerX + Math.cos(ang) * dist;
+    const rawZ = this.playerZ + Math.sin(ang) * dist;
+    const pos = clampPointInsideZone(rawX, rawZ, isBoss ? 2.1 : 1.0, this.save.selectedZone, this.obstacles);
+    return this.spawnEnemyAt(type, pos.x, pos.z, isElite, isBoss);
   }
 
   private spawnEnemyAt(
@@ -2471,13 +2606,14 @@ export class GameEngine {
       rig: built.rig,
     };
     this.enemies.push(enemy);
+    this.recordBestiaryEncounter(type);
     if (isBoss && type !== 'plague_doctor') {
       this.activeBoss = enemy;
     }
     return enemy;
   }
 
-  private updateEnemies(dt: number): void {
+  private updateEnemies(dt: number, walls: ReturnType<typeof getZoneWallRects> = []): void {
     for (let i = this.enemies.length - 1; i >= 0; i--) {
       const e = this.enemies[i];
       if (e.type === 'plague_doctor') continue;
@@ -2522,22 +2658,39 @@ export class GameEngine {
         this.updateZoneBoss(e, dt, dirX, dirZ, dist);
       } else if (e.type === 'mini_boss_1' || e.type === 'mini_boss_2' || (e.isBoss && !e.type.includes('sahur'))) {
         this.updateMiniBoss(e, dt, dirX, dirZ);
-      } else if (e.type === 'fanatic' || e.type === 'ash_wraith' || e.type === 'astral_sentinel') {
+      } else if (e.type === 'fanatic' || e.type === 'ash_wraith' || e.type === 'astral_sentinel' || e.type === 'cinder_imp') {
         e.attackTimer -= dt;
         if (dist > 9.0) {
           const spd = e.speed * (e.slowTimer > 0 ? 0.55 : 1);
           e.x += dirX * spd * dt;
           e.z += dirZ * spd * dt;
         } else if (e.attackTimer <= 0) {
-          e.attackTimer = e.type === 'astral_sentinel' ? 2.1 : 2.5;
+          e.attackTimer = e.type === 'astral_sentinel' ? 2.1 : e.type === 'cinder_imp' ? 2.2 : 2.5;
           const bCol =
-            e.type === 'ash_wraith' ? 0xff6b2b : e.type === 'astral_sentinel' ? 0x62b6ff : 0xff4d6d;
+            e.type === 'ash_wraith'
+              ? 0xff6b2b
+              : e.type === 'astral_sentinel'
+              ? 0x62b6ff
+              : e.type === 'cinder_imp'
+              ? 0xff8a24
+              : 0xff4d6d;
           this.spawnEnemyBullet(e.x, e.z, dirX * 8.8, dirZ * 8.8, 0.34, e.damage, bCol);
+          if (e.type === 'fanatic') this.recordBestiaryTrait('fanatic', 'fanatic_bolt');
+          else if (e.type === 'ash_wraith') this.recordBestiaryTrait('ash_wraith', 'wraith_cast');
+          else if (e.type === 'astral_sentinel') this.recordBestiaryTrait('astral_sentinel', 'sentinel_orb');
+          else if (e.type === 'cinder_imp') this.recordBestiaryTrait('cinder_imp', 'imp_ember');
         }
       } else {
         const spd = e.speed * (e.slowTimer > 0 ? 0.55 : 1);
         e.x += dirX * spd * dt;
         e.z += dirZ * spd * dt;
+        if (dist < 4.5) {
+          if (e.type === 'rat') this.recordBestiaryTrait('rat', 'rat_swarm');
+          else if (e.type === 'skeleton') this.recordBestiaryTrait('skeleton', 'skeleton_march');
+          else if (e.type === 'mire_crawler') this.recordBestiaryTrait('mire_crawler', 'mire_skitter');
+          else if (e.type === 'gargoyle') this.recordBestiaryTrait('gargoyle', 'gargoyle_stone');
+          else if (e.type === 'void_stalker') this.recordBestiaryTrait('void_stalker', 'stalker_hunt');
+        }
       }
 
       this.enemyGrid.queryRadius(e.x, e.z, e.radius * 2.2, _tmpQuery);
@@ -2558,6 +2711,7 @@ export class GameEngine {
 
       const eBody = { x: e.x, z: e.z, radius: e.radius };
       resolveActorCollisions(eBody, this.obstacles, Infinity);
+      resolveActorWallCollisions(eBody, walls);
       e.x = eBody.x;
       e.z = eBody.z;
 
@@ -2615,6 +2769,10 @@ export class GameEngine {
       e.speed *= 1.24;
       this.audio.playSahurThud();
       this.spawnShockwave(e.x, e.z, 10, bulletColor);
+      if (e.type === 'blight_matriarch') this.recordBestiaryTrait(e.type, 'matriarch_phase2');
+      else if (e.type === 'ashen_behemoth') this.recordBestiaryTrait(e.type, 'behemoth_phase2');
+      else if (e.type === 'blight_archon') this.recordBestiaryTrait(e.type, 'archon_phase2');
+      else if (e.type === 'void_sovereign') this.recordBestiaryTrait(e.type, 'sovereign_phase2');
     }
 
     const spd = e.speed * (e.slowTimer > 0 ? 0.65 : 1);
@@ -2628,6 +2786,11 @@ export class GameEngine {
 
       if (e.patternIndex === 0) {
         // Radial bullet ring
+        if (e.type === 'blight_matriarch') this.recordBestiaryTrait(e.type, 'matriarch_radial');
+        else if (e.type === 'ashen_behemoth') this.recordBestiaryTrait(e.type, 'behemoth_radial');
+        else if (e.type === 'blight_archon') this.recordBestiaryTrait(e.type, 'archon_radial');
+        else if (e.type === 'void_sovereign') this.recordBestiaryTrait(e.type, 'sovereign_radial');
+
         const count = e.phase === 2 ? 18 : 12;
         for (let k = 0; k < count; k++) {
           const ang = this.elapsedTotal + (k * Math.PI * 2) / count;
@@ -2643,6 +2806,11 @@ export class GameEngine {
         }
       } else if (e.patternIndex === 1) {
         // Targeted 5-way fan volley
+        if (e.type === 'blight_matriarch') this.recordBestiaryTrait(e.type, 'matriarch_fan');
+        else if (e.type === 'ashen_behemoth') this.recordBestiaryTrait(e.type, 'behemoth_slam');
+        else if (e.type === 'blight_archon') this.recordBestiaryTrait(e.type, 'archon_fan');
+        else if (e.type === 'void_sovereign') this.recordBestiaryTrait(e.type, 'sovereign_fan');
+
         const baseAng = Math.atan2(dirZ, dirX);
         for (let k = -2; k <= 2; k++) {
           const ang = baseAng + k * 0.22;
@@ -2681,6 +2849,8 @@ export class GameEngine {
     e.attackTimer -= dt;
     if (e.attackTimer <= 0) {
       e.attackTimer = e.type === 'mini_boss_2' ? 2.2 : 2.8;
+      if (e.type === 'mini_boss_1') this.recordBestiaryTrait('mini_boss_1', 'mini1_ring');
+      else if (e.type === 'mini_boss_2') this.recordBestiaryTrait('mini_boss_2', 'mini2_ring');
       const count = e.type === 'mini_boss_2' ? 14 : 8;
       for (let k = 0; k < count; k++) {
         const ang = this.elapsedTotal + (k * Math.PI * 2) / count;
@@ -2708,7 +2878,8 @@ export class GameEngine {
       e.phase = 2;
       e.speed *= 1.25;
       this.audio.playSahurThud();
-      this.spawnShockwave(e.x, e.z, 10, 0xff385c);
+      this.spawnShockwave(e.x, e.z, 10, 0x8ac93e);
+      this.recordBestiaryTrait('sahur', 'treant_phase2');
       for (let m = 0; m < 6; m++) {
         this.spawnEnemy('plague_knight', true, false);
       }
@@ -2729,37 +2900,43 @@ export class GameEngine {
           this.audio.playSahurThud();
           this.screenShake = 0.65;
           if (e.patternIndex === 0) {
+            this.recordBestiaryTrait('sahur', 'treant_dash');
             e.x += dirX * 4.2;
             e.z += dirZ * 4.2;
-            this.spawnShockwave(e.x, e.z, 3.8, 0xd98032);
+            this.spawnShockwave(e.x, e.z, 3.8, 0xd48d2a);
             if (Math.hypot(this.playerX - e.x, this.playerZ - e.z) < 3.8) {
               this.damagePlayer(e.damage);
             }
             this.applySahurSplashToMobs(e.x, e.z, 4.0, e.damage * 2.5);
           } else if (e.patternIndex === 1) {
+            this.recordBestiaryTrait('sahur', 'treant_slam');
             const slamX = e.x + dirX * 2;
             const slamZ = e.z + dirZ * 2;
-            this.spawnShockwave(slamX, slamZ, 4.8, 0xff7b29);
+            this.spawnShockwave(slamX, slamZ, 4.8, 0x8ac93e);
             tauriBridge.triggerHaptic('boss_slam');
             if (Math.hypot(this.playerX - slamX, this.playerZ - slamZ) < 4.8) {
               this.damagePlayer(e.damage * 1.15);
             }
             this.applySahurSplashToMobs(slamX, slamZ, 4.8, e.damage * 3);
             for (const obs of this.obstacles) {
-              if ((obs.kind === 'crate' || obs.kind === 'pumpkin') && !obs.destroyed) {
+              if ((obs.kind === 'crate' || obs.kind === 'pumpkin' || obs.kind === 'barrel') && !obs.destroyed) {
                 if (Math.hypot(obs.x - slamX, obs.z - slamZ) < 4.8) {
                   this.handleObstacleHit(obs);
                 }
               }
             }
           } else if (e.patternIndex === 2) {
+            this.recordBestiaryTrait('sahur', 'treant_whirlwind');
             e.actionState = 'spin';
             e.actionTimer = 1.1;
           } else if (e.patternIndex === 3) {
-            this.spawnEnemyBullet(e.x, e.z, dirX * 15, dirZ * 15, 0.52, e.damage, 0xc27c42);
+            this.recordBestiaryTrait('sahur', 'treant_bolts');
+            this.spawnEnemyBullet(e.x, e.z, dirX * 15, dirZ * 15, 0.52, e.damage, 0xe08d28);
           } else if (e.patternIndex === 4) {
-            this.spawnEnemyBullet(e.x, e.z, dirX * 13, dirZ * 13, 0.95, e.damage * 1.2, 0x8f5326, true, 5);
+            this.recordBestiaryTrait('sahur', 'treant_log');
+            this.spawnEnemyBullet(e.x, e.z, dirX * 13, dirZ * 13, 0.95, e.damage * 1.2, 0x5c3c22, true, 5);
           } else {
+            this.recordBestiaryTrait('sahur', 'treant_ring');
             e.actionState = 'point';
             e.actionTimer = 0.9;
             for (let k = 0; k < 10; k++) {
@@ -2771,7 +2948,7 @@ export class GameEngine {
                 -Math.sin(ang) * 7.5,
                 0.42,
                 e.damage * 0.75,
-                0xffa94d
+                0x7ed94a
               );
             }
           }
@@ -2849,7 +3026,7 @@ export class GameEngine {
     });
   }
 
-  private updateEnemyBullets(dt: number): void {
+  private updateEnemyBullets(dt: number, walls: ReturnType<typeof getZoneWallRects> = []): void {
     for (let i = this.enemyBullets.length - 1; i >= 0; i--) {
       const b = this.enemyBullets[i];
       b.age += dt;
@@ -2861,6 +3038,19 @@ export class GameEngine {
         b.mesh.rotation.x += dt * 10;
         b.mesh.rotation.y = Math.atan2(b.vx, b.vz);
         this.applySahurSplashToMobs(b.x, b.z, b.radius + 0.6, b.damage * dt * 8);
+      }
+
+      const wallHit = checkProjectileWallHit(b.x, b.z, b.radius, walls);
+      if (wallHit) {
+        if (b.isRollingLog && (b.bouncesLeft ?? 0) > 0) {
+          b.vx = -b.vx;
+          b.bouncesLeft = (b.bouncesLeft ?? 1) - 1;
+          this.audio.playHeavyImpact();
+        } else {
+          this.scene.remove(b.mesh);
+          this.enemyBullets.splice(i, 1);
+          continue;
+        }
       }
 
       const obsHit = checkProjectileObstacleHit(b.x, b.z, b.radius, this.obstacles);
@@ -2921,6 +3111,7 @@ export class GameEngine {
       const d = Math.hypot(toPlayerX, toPlayerZ) || 1;
       const dot = (toPlayerX / d) * enemy.shieldDirX + (toPlayerZ / d) * enemy.shieldDirZ;
       if (dot > 0.65 && Math.random() < 0.4) {
+        this.recordBestiaryTrait('plague_knight', 'knight_front_shield');
         this.audio.playHit(false);
         this.damageNumbers.spawn(enemy.x, 1.8, enemy.z, 'BLOCK', 'block');
         return;
@@ -2958,6 +3149,7 @@ export class GameEngine {
 
     if (killedByBoss) return;
 
+    this.recordBestiaryKill(e.type);
     this.kills++;
     this.ultCharge = Math.min(100, this.ultCharge + 2.5);
 
@@ -3000,10 +3192,17 @@ export class GameEngine {
       return;
     }
 
+    const zone = getZoneDefinition(this.save.selectedZone);
+    const debuffFactor = getZoneDebuffFactor(this.save.selectedZone, this.save);
+    const corrodedRaw =
+      zone.debuffType === 'corrosion' && debuffFactor > 0
+        ? rawDmg * (1 + zone.debuffStrength * debuffFactor)
+        : rawDmg;
+
     const finalDmg =
       this.save.selectedZone === 5
-        ? Math.max(this.stats.maxHp * 0.55, applyFlatArmor(rawDmg, this.stats.armor))
-        : applyFlatArmor(rawDmg, this.stats.armor);
+        ? Math.max(this.stats.maxHp * (0.25 + 0.3 * debuffFactor), applyFlatArmor(corrodedRaw, this.stats.armor))
+        : applyFlatArmor(corrodedRaw, this.stats.armor);
 
     this.hp -= finalDmg;
     this.screenShake = Math.max(this.screenShake, 0.35);
@@ -3288,7 +3487,7 @@ export class GameEngine {
       cutsceneTextKey: this.cutsceneTextKey,
       activeDebuffWarning:
         debuffFactor > 0 && zone.debuffType !== 'none'
-          ? `${zone.debuffType} (${Math.round(debuffFactor * 100)}%)`
+          ? `${zone.debuffType}:${Math.round(debuffFactor * 100)}`
           : null,
       physicsBackend: physicsBridge.backend,
       graphicsBackend: this.graphicsBackend,
@@ -3306,7 +3505,6 @@ export class GameEngine {
     window.removeEventListener('keydown', this.handleAudioUnlock);
     this.chunkGeo.dispose();
     this.chunkFloorMat?.dispose();
-    this.chunkSeamMat?.dispose();
     this.audio.dispose();
     this.input.dispose();
     this.dropManager.dispose();

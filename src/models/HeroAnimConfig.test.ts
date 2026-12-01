@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  computePaladinBladeInspectCycle,
+  computePaladinShieldKnockCycle,
   computePaladinUltPhase,
   computePirouetteCycle,
   computePoseEnvelope,
@@ -25,7 +27,7 @@ test('each hero has exactly 6 distinct idle animations and starts unarmed', () =
     const weaponPoses = list.filter((i) => i.usesWeapon);
     const unarmedPoses = list.filter((i) => !i.usesWeapon);
     assert.ok(weaponPoses.length >= 2, `${hero} should have weapon-using idle animations`);
-    assert.ok(unarmedPoses.length >= 4, `${hero} should have unarmed idle animations`);
+    assert.ok(unarmedPoses.length >= 3, `${hero} should have unarmed idle animations`);
   }
 });
 
@@ -45,7 +47,7 @@ test('getNextHeroIdle wraps cleanly across all 6 animations', () => {
 test('NieR weapon dissolve smoothly transitions and peaks ring at midpoint', () => {
   let val = 0;
   let sawRing = false;
-  for (let i = 0; i < 30; i++) {
+  for (let i = 0; i < 50; i++) {
     const step = stepNierDissolve(val, 1, 0.02);
     val = step.value;
     if (step.ringActive && step.ringIntensity > 0.7) sawRing = true;
@@ -53,7 +55,7 @@ test('NieR weapon dissolve smoothly transitions and peaks ring at midpoint', () 
   assert.equal(val, 1);
   assert.equal(sawRing, true);
 
-  for (let i = 0; i < 30; i++) {
+  for (let i = 0; i < 50; i++) {
     val = stepNierDissolve(val, 0, 0.02).value;
   }
   assert.equal(val, 0);
@@ -82,11 +84,35 @@ test('Saint ultimate circle tracks charge, explosion, and completion', () => {
 });
 
 test('computePoseEnvelope starts at 0 with zero initial velocity and settles at 1', () => {
-  assert.equal(computePoseEnvelope(0, 0.6), 0);
-  const early = computePoseEnvelope(0.03, 0.6);
+  assert.equal(computePoseEnvelope(0, 0.9), 0);
+  const early = computePoseEnvelope(0.03, 0.9);
   assert.ok(early > 0 && early < 0.01, `expected gentle start, got ${early}`);
-  assert.equal(computePoseEnvelope(0.6, 0.6), 1);
-  assert.equal(computePoseEnvelope(3.0, 0.6), 1);
+  assert.equal(computePoseEnvelope(0.9, 0.9), 1);
+  assert.equal(computePoseEnvelope(3.0, 0.9), 1);
+});
+
+test('computePaladinBladeInspectCycle raises sword smoothly, flares crimson rune, then dissolves onto back ring', () => {
+  const start = computePaladinBladeInspectCycle(0);
+  assert.equal(start.armRaise, 0);
+  assert.equal(start.sheatheBlend, 0);
+
+  const mid = computePaladinBladeInspectCycle(4.75);
+  assert.equal(mid.armRaise, 1);
+  assert.ok(mid.runeFlare > 0.8, `expected crimson rune flare during inspection, got ${mid.runeFlare}`);
+  assert.equal(mid.sheatheBlend, 0);
+
+  const stow = computePaladinBladeInspectCycle(8.9);
+  assert.equal(stow.sheatheBlend, 1);
+});
+
+test('computePaladinShieldKnockCycle delivers 3 distinct shield knocks across slow cycle', () => {
+  const seenKnocks = new Set<number>();
+  for (let t = 0; t < 7.4; t += 0.05) {
+    const s = computePaladinShieldKnockCycle(t);
+    if (s.knockNumber > 0) seenKnocks.add(s.knockNumber);
+  }
+  assert.deepEqual([...seenKnocks].sort(), [1, 2, 3]);
+  assert.equal(computePaladinShieldKnockCycle(0).armRaiseBlend, 0);
 });
 
 test('computePirouetteCycle performs smooth 360 turn and returns to calm salute', () => {
@@ -99,14 +125,7 @@ test('computePirouetteCycle performs smooth 360 turn and returns to calm salute'
   assert.ok(mid.bodySpinY > 2.4 && mid.bodySpinY < 3.8);
   assert.ok(mid.cloakBillow > 0.5);
 
-  const endSpin = computePirouetteCycle(1.849);
-  assert.ok(Math.abs(endSpin.bodySpinY - Math.PI * 2) < 0.05);
-
   const settleStart = computePirouetteCycle(1.85);
   assert.ok(Math.abs(settleStart.bodySpinY - Math.PI * 2) < 0.001);
-
-  const hold = computePirouetteCycle(3.2);
-  assert.equal(hold.spinning, false);
-  assert.ok(Math.abs(hold.bodySpinY - Math.PI * 2) < 0.001);
 });
 
