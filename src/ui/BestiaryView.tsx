@@ -69,6 +69,7 @@ export const BestiaryView: React.FC<BestiaryViewProps> = ({
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-4">
             <button
+              data-pad-back="true"
               onMouseEnter={onUiHover}
               onClick={() => {
                 onUiClick();
@@ -100,12 +101,13 @@ export const BestiaryView: React.FC<BestiaryViewProps> = ({
       <main className="relative z-10 mx-auto my-4 grid min-h-0 w-full max-w-[1160px] flex-1 grid-cols-1 gap-5 lg:grid-cols-12 items-stretch">
         {/* Left Entry List & Filters */}
         <aside className="co-panel flex min-h-0 flex-col p-4 lg:col-span-5">
-          <div className="mb-3 flex flex-wrap gap-1.5 border-b border-[#c7ab76]/20 pb-3">
+          <div data-pad-tab-group="true" className="mb-3 flex flex-wrap gap-1.5 border-b border-[#c7ab76]/20 pb-3">
             {filterTabs.map((tab) => {
               const active = filter === tab.id;
               return (
                 <button
                   key={tab.id}
+                  data-pad-tab-active={active ? 'true' : 'false'}
                   onMouseEnter={onUiHover}
                   onClick={() => {
                     onUiClick();

@@ -40,6 +40,7 @@ import { computePlayerStats } from '../core/Stats';
 import { t } from '../i18n/translations';
 import { BestiaryView } from './BestiaryView';
 import { ClairObscurAtmosphere } from './ClairObscurAtmosphere';
+import { AstralRuleOrnament, BarFiligreeCap, CornerFiligree, FiligreeWing, GildedUnderlineOrnament } from './Ornaments';
 import { SettingsPanel } from './SettingsPanel';
 import {
   DIFFICULTIES,
@@ -65,20 +66,7 @@ import {
   type RotatingShopOffer,
 } from '../systems/CraftingSystem';
 
-import dwarfBlacksmithImg from '../assets/images/shop_dwarf_blacksmith_1795947868890.jpg';
-import zoneImg1 from '../assets/images/zone_plague_outskirts_1795534397808.jpg';
-import zoneImg2 from '../assets/images/zone_shattered_abbey_1795534398075.jpg';
-import zoneImg3 from '../assets/images/zone_ash_catacombs_1795534398066.jpg';
-import zoneImg4 from '../assets/images/zone_blighted_bastion_1795534399013.jpg';
-import zoneImg5 from '../assets/images/zone_void_core_1795534399433.jpg';
-
-const ZONE_PREVIEWS: Record<number, string> = {
-  1: zoneImg1,
-  2: zoneImg2,
-  3: zoneImg3,
-  4: zoneImg4,
-  5: zoneImg5,
-};
+import { ASSET_SLOTS } from '../config/AssetSlots';
 
 type HubScreen =
   | 'main_menu'
@@ -213,12 +201,13 @@ export const HubView: React.FC<HubViewProps> = ({
   onLoadActiveRunSlot,
   onLoadAutosave,
 }) => {
-  const [screen, setScreen] = useState<HubScreen>('main_menu');
+  const [history, setHistory] = useState<HubScreen[]>(['main_menu']);
+  const screen: HubScreen = history[history.length - 1] ?? 'main_menu';
+  const previousScreen: HubScreen | null = history.length > 1 ? history[history.length - 2] : null;
   const [charTab, setCharTab] = useState<CharInspectTab>('attributes');
   const [selectedWeapon, setSelectedWeapon] = useState<ShowcaseWeaponKey>('hero_paladin');
   const [shopTab, setShopTab] = useState<'gear' | 'universal' | 'artifacts' | 'stock' | 'talents'>('gear');
   const [archiveTab, setArchiveTab] = useState<'lore' | 'curse' | 'mobs' | 'boss'>('lore');
-  const [expeditionFlow, setExpeditionFlow] = useState(false);
   const [slots, setSlots] = useState<SaveSlotMeta[]>(() => listSaveSlots());
   const [autosaveMeta, setAutosaveMeta] = useState<SaveSlotMeta>(() => getAutosaveMeta());
   const [slotNotice, setSlotNotice] = useState<string | null>(null);
@@ -226,8 +215,6 @@ export const HubView: React.FC<HubViewProps> = ({
   const [selectedConstellationNode, setSelectedConstellationNode] = useState(0);
   const [merchantImgErr, setMerchantImgErr] = useState(false);
   const [zoneImgErr, setZoneImgErr] = useState(false);
-  const [bestiaryReturnTo, setBestiaryReturnTo] = useState<'main_menu' | 'prep_hub' | 'shop'>('main_menu');
-  const [shopReturnTo, setShopReturnTo] = useState<'main_menu' | 'prep_hub' | 'zone_select'>('main_menu');
 
   const dragRef = useRef<{ active: boolean; lastX: number }>({ active: false, lastX: 0 });
 
@@ -285,10 +272,17 @@ export const HubView: React.FC<HubViewProps> = ({
     onMenuTrackChange(trackMap[screen]);
   }, [screen, onMenuTrackChange]);
 
-  // Arrow keys for Party Setup switching
+  // Escape key returns cleanly to the exact previous screen
   useEffect(() => {
-    if (screen !== 'party_setup') return;
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && history.length > 1) {
+        e.preventDefault();
+        onUiClick();
+        setExitNotice(null);
+        setHistory((prev) => (prev.length > 1 ? prev.slice(0, -1) : prev));
+        return;
+      }
+      if (screen !== 'party_setup') return;
       if (e.key === 'ArrowLeft') {
         const idx = heroIds.indexOf(save.selectedHero);
         const next = heroIds[(idx - 1 + heroIds.length) % heroIds.length];
@@ -301,7 +295,7 @@ export const HubView: React.FC<HubViewProps> = ({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [screen, save.selectedHero, onUpdateSave]);
+  }, [screen, history.length, save.selectedHero, onUpdateSave, onUiClick]);
 
   const navigate = (next: HubScreen) => {
     onUiClick();
@@ -314,7 +308,45 @@ export const HubView: React.FC<HubViewProps> = ({
     if (next === 'weapon_viewer') {
       onSetInspectWeapon(selectedWeapon);
     }
-    setScreen(next);
+    setHistory((prev) => (prev[prev.length - 1] === next ? prev : [...prev, next]));
+  };
+
+  const enterPrepHub = () => {
+    setExitNotice(null);
+    setHistory(['main_menu', 'prep_hub']);
+  };
+
+  const goBack = () => {
+    onUiClick();
+    setExitNotice(null);
+    setHistory((prev) => (prev.length > 1 ? prev.slice(0, -1) : ['main_menu']));
+  };
+
+  const getScreenBackLabel = (target: HubScreen | null): string => {
+    switch (target) {
+      case 'main_menu':
+        return t(lang, 'backToMenu');
+      case 'prep_hub':
+        return t(lang, 'backToHub');
+      case 'shop':
+        return t(lang, 'backToShop');
+      case 'zone_select':
+        return t(lang, 'campaignMapTitle');
+      case 'party_setup':
+        return t(lang, 'partySelectTitle');
+      case 'character_inspect':
+        return t(lang, 'prepChars');
+      case 'weapon_viewer':
+        return t(lang, 'weaponViewerTitle');
+      case 'bestiary':
+        return t(lang, 'bestiaryTitle');
+      case 'load_menu':
+        return t(lang, 'menuLoad');
+      case 'settings':
+        return t(lang, 'menuSettings');
+      default:
+        return t(lang, 'backToMenu');
+    }
   };
 
   const stepPartyHero = (dir: -1 | 1) => {
@@ -490,7 +522,10 @@ export const HubView: React.FC<HubViewProps> = ({
             {
               id: 'continue',
               label: t(lang, 'menuContinue'),
-              onClick: () => navigate('prep_hub'),
+              onClick: () => {
+                onUiClick();
+                enterPrepHub();
+              },
             },
           ]
         : []),
@@ -500,7 +535,7 @@ export const HubView: React.FC<HubViewProps> = ({
         onClick: () => {
           onUiClick();
           onNewGame();
-          setScreen('prep_hub');
+          enterPrepHub();
         },
       },
       {
@@ -511,18 +546,12 @@ export const HubView: React.FC<HubViewProps> = ({
       {
         id: 'shop',
         label: t(lang, 'menuShop'),
-        onClick: () => {
-          setShopReturnTo('main_menu');
-          navigate('shop');
-        },
+        onClick: () => navigate('shop'),
       },
       {
         id: 'bestiary',
         label: t(lang, 'menuBestiary'),
-        onClick: () => {
-          setBestiaryReturnTo('main_menu');
-          navigate('bestiary');
-        },
+        onClick: () => navigate('bestiary'),
       },
       {
         id: 'settings',
@@ -550,6 +579,13 @@ export const HubView: React.FC<HubViewProps> = ({
 
     return (
       <div className="fixed inset-0 z-10 flex flex-col items-center justify-between overflow-hidden bg-[#060506] px-6 py-10 md:py-14 text-[#e8decb]">
+        {ASSET_SLOTS.images.mainMenuBackdrop && (
+          <img
+            src={ASSET_SLOTS.images.mainMenuBackdrop}
+            alt=""
+            className="pointer-events-none absolute inset-0 h-full w-full object-cover opacity-55"
+          />
+        )}
         <ClairObscurAtmosphere />
 
         {/* Top Spacer */}
@@ -577,9 +613,11 @@ export const HubView: React.FC<HubViewProps> = ({
         {/* Bottom-Centered Unboxed Vertical Serif Menu */}
         <div className="relative z-10 flex flex-col items-center">
           <nav className="flex flex-col items-center gap-1.5 sm:gap-2">
-            {menuItems.map((item) => (
+            {menuItems.map((item, idx) => (
               <button
                 key={item.id}
+                data-pad-default={idx === 0 ? 'true' : undefined}
+                data-pad-settings={item.id === 'settings' ? 'true' : undefined}
                 onMouseEnter={onUiHover}
                 onClick={item.onClick}
                 className={`group relative px-6 py-1 font-display text-base sm:text-lg tracking-[0.22em] uppercase transition-all duration-200 ${
@@ -628,28 +666,19 @@ export const HubView: React.FC<HubViewProps> = ({
         id: 'zones',
         label: t(lang, 'prepZones'),
         icon: Compass,
-        onClick: () => {
-          setExpeditionFlow(false);
-          navigate('zone_select');
-        },
+        onClick: () => navigate('zone_select'),
       },
       {
         id: 'shop',
         label: t(lang, 'prepShop'),
         icon: Store,
-        onClick: () => {
-          setShopReturnTo('prep_hub');
-          navigate('shop');
-        },
+        onClick: () => navigate('shop'),
       },
       {
         id: 'bestiary',
         label: t(lang, 'menuBestiary'),
         icon: BookOpen,
-        onClick: () => {
-          setBestiaryReturnTo('prep_hub');
-          navigate('bestiary');
-        },
+        onClick: () => navigate('bestiary'),
       },
     ];
 
@@ -661,22 +690,29 @@ export const HubView: React.FC<HubViewProps> = ({
             'radial-gradient(circle at 50% 48%, rgba(10, 9, 10, 0.0) 32%, rgba(8, 7, 8, 0.42) 74%, rgba(6, 5, 6, 0.84) 100%)',
         }}
       >
+        <CornerFiligree corner="tl" className="fixed left-3 top-3 z-20 opacity-80" />
+        <CornerFiligree corner="tr" className="fixed right-3 top-3 z-20 opacity-80" />
+        <CornerFiligree corner="bl" className="fixed bottom-3 left-3 z-20 opacity-80" />
+        <CornerFiligree corner="br" className="fixed bottom-3 right-3 z-20 opacity-80" />
 
         {/* Top Bar */}
         <header className="pointer-events-auto relative z-10 flex items-center justify-between gap-4">
           <div className="flex items-center gap-4">
             <button
+              data-pad-back="true"
               onMouseEnter={onUiHover}
-              onClick={() => navigate('main_menu')}
+              onClick={goBack}
               className="co-btn-ghost flex items-center gap-2 px-3.5 py-2 font-display text-xs tracking-[0.16em] uppercase transition-all whitespace-nowrap shrink-0"
             >
               <ArrowLeft className="h-3.5 w-3.5 text-[#d4b67d]" />
-              <span>{t(lang, 'backToMenu')}</span>
+              <span>{getScreenBackLabel(previousScreen)}</span>
             </button>
-            <div>
+            <div className="flex items-center gap-2.5">
+              <FiligreeWing side="left" className="hidden sm:block opacity-90" />
               <h2 className="co-title-gold font-display text-lg md:text-2xl font-bold tracking-[0.14em] uppercase">
                 {t(lang, 'prepHubTitle')}
               </h2>
+              <FiligreeWing side="right" className="hidden sm:block opacity-90" />
             </div>
           </div>
 
@@ -686,6 +722,17 @@ export const HubView: React.FC<HubViewProps> = ({
             </span>
             <span className="h-3 w-px bg-[#c7ab76]/35" />
             <span className="font-mono-num font-semibold text-[#ecd08f]">{save.gold}g</span>
+            <button
+              data-pad-settings="true"
+              data-pad-secondary="true"
+              onMouseEnter={onUiHover}
+              onClick={() => navigate('settings')}
+              className="text-[#d8ccb8] hover:text-[#f7e2b2] transition-colors"
+              aria-label={t(lang, 'menuSettings')}
+              title={t(lang, 'menuSettings')}
+            >
+              <Sliders className="h-4 w-4" />
+            </button>
             <button
               onMouseEnter={onUiHover}
               onClick={() => {
@@ -744,7 +791,9 @@ export const HubView: React.FC<HubViewProps> = ({
           />
 
           {/* Right Quick Summary Plaque */}
-          <aside className="co-panel-stage pointer-events-auto hidden lg:flex w-[250px] flex-col gap-3 p-4 text-xs">
+          <aside className="co-panel-stage pointer-events-auto relative hidden lg:flex w-[250px] flex-col gap-3 p-4 text-xs">
+            <CornerFiligree corner="tl" size="sm" className="absolute left-1 top-1 opacity-75" />
+            <CornerFiligree corner="br" size="sm" className="absolute bottom-1 right-1 opacity-75" />
             <div>
               <div className={`font-display text-[10px] uppercase tracking-[0.24em] ${activeTheme.accent}`}>
                 {t(lang, `element_${save.selectedHero}`)}
@@ -752,7 +801,7 @@ export const HubView: React.FC<HubViewProps> = ({
               <div className="co-title-gold mt-0.5 font-display text-lg font-bold tracking-wide">
                 {t(lang, `hero_${save.selectedHero}`)}
               </div>
-              <div className="co-rule-left mt-2 w-full" />
+              <GildedUnderlineOrnament className="mt-1.5 w-full opacity-85" />
             </div>
             <div className="space-y-2 font-mono-num text-[11px] text-[#cfc3ae]">
               <div className="flex justify-between">
@@ -778,17 +827,19 @@ export const HubView: React.FC<HubViewProps> = ({
 
         {/* Bottom Primary Expedition CTA */}
         <footer className="pointer-events-auto relative z-10 flex flex-col items-center gap-2 pb-1">
-          <button
-            onMouseEnter={onUiHover}
-            onClick={() => {
-              setExpeditionFlow(true);
-              navigate('party_setup');
-            }}
-            className="co-btn-gold flex items-center gap-3 px-14 py-3.5 font-display text-base md:text-lg font-bold tracking-[0.2em] uppercase transition-all whitespace-nowrap shrink-0"
-          >
-            <Play className="h-4 w-4 fill-current" />
-            <span>{t(lang, 'prepBegin')}</span>
-          </button>
+          <div className="flex items-center gap-2.5">
+            <BarFiligreeCap side="left" tone="gold" className="hidden sm:block opacity-85" />
+            <button
+              data-pad-default="true"
+              onMouseEnter={onUiHover}
+              onClick={() => navigate('party_setup')}
+              className="co-btn-gold flex items-center gap-3 px-14 py-3.5 font-display text-base md:text-lg font-bold tracking-[0.2em] uppercase transition-all whitespace-nowrap shrink-0"
+            >
+              <Play className="h-4 w-4 fill-current" />
+              <span>{t(lang, 'prepBegin')}</span>
+            </button>
+            <BarFiligreeCap side="right" tone="gold" className="hidden sm:block opacity-85" />
+          </div>
           {save.showDebugControls && (
             <div className="text-xs text-[#b5a790] drop-shadow-[0_1px_4px_rgba(0,0,0,0.9)]">
               {t(lang, 'prepBeginHint')}
@@ -830,12 +881,13 @@ export const HubView: React.FC<HubViewProps> = ({
         <header className="pointer-events-auto flex items-center justify-between gap-4">
           <div className="flex items-center gap-3.5">
             <button
+              data-pad-back="true"
               onMouseEnter={onUiHover}
-              onClick={() => navigate('prep_hub')}
+              onClick={goBack}
               className="co-btn-ghost flex items-center gap-2 px-3.5 py-2 font-display text-xs tracking-[0.16em] uppercase transition-all whitespace-nowrap shrink-0"
             >
               <ArrowLeft className="h-3.5 w-3.5 text-[#d4b67d]" />
-              <span>{t(lang, 'backToHub')}</span>
+              <span>{getScreenBackLabel(previousScreen)}</span>
             </button>
             <div className="co-panel-stage px-3.5 py-1.5 text-xs md:text-sm text-[#e4d9c5]">
               <span className={`font-display tracking-wider ${activeTheme.accent}`}>
@@ -857,29 +909,58 @@ export const HubView: React.FC<HubViewProps> = ({
         <div className="my-auto flex flex-1 flex-col md:flex-row items-stretch justify-between gap-4 py-4 min-h-0">
           {/* Left Character Switcher + Clair Obscur Editorial Tabs */}
           <div className="pointer-events-auto flex gap-4">
-            <div className="flex flex-col gap-3 justify-center">
+            <div className="flex flex-col gap-2 items-center justify-center">
+              <button
+                type="button"
+                data-pad-hero-prev="true"
+                aria-label="Previous Hero"
+                onClick={() => {
+                  onUiClick();
+                  stepPartyHero(-1);
+                }}
+                className="co-btn-ghost flex h-6 w-12 items-center justify-center text-[#c7ab76]"
+              >
+                <ChevronLeft className="h-3.5 w-3.5 rotate-90" />
+              </button>
               {heroIds.map((hId) => {
                 const active = save.selectedHero === hId;
                 const theme = HERO_THEME[hId];
+                const customPortrait = ASSET_SLOTS.images.heroPortraits[hId];
                 return (
                   <button
                     key={hId}
                     onMouseEnter={onUiHover}
                     onClick={() => onUpdateSave((p) => ({ ...p, selectedHero: hId }))}
                     title={t(lang, `hero_${hId}`)}
-                    className={`flex h-12 w-12 items-center justify-center border transition-all ${
+                    className={`flex h-12 w-12 items-center justify-center overflow-hidden border transition-all ${
                       active
                         ? `${theme.border} ${theme.glowBg} ${theme.accent} scale-105 shadow-[0_8px_22px_rgba(0,0,0,0.85)]`
                         : 'co-btn-ghost text-[#9e917d] hover:text-[#f2e4c9]'
                     }`}
                   >
-                    <HeroCrestSvg heroId={hId} className="h-5 w-5" />
+                    {customPortrait ? (
+                      <img src={customPortrait} alt={t(lang, `hero_${hId}`)} className="h-full w-full object-cover" />
+                    ) : (
+                      <HeroCrestSvg heroId={hId} className="h-5 w-5" />
+                    )}
                   </button>
                 );
               })}
+              <button
+                type="button"
+                data-pad-hero-next="true"
+                aria-label="Next Hero"
+                onClick={() => {
+                  onUiClick();
+                  stepPartyHero(1);
+                }}
+                className="co-btn-ghost flex h-6 w-12 items-center justify-center text-[#c7ab76]"
+              >
+                <ChevronRight className="h-3.5 w-3.5 rotate-90" />
+              </button>
             </div>
 
-            <nav className="my-auto flex flex-col justify-center gap-1.5 px-1 py-2 text-sm">
+            <nav data-pad-tab-group="true" className="my-auto flex flex-col justify-center gap-1.5 px-1 py-2 text-sm">
               {(
                 [
                   { id: 'attributes', label: t(lang, 'charTabAttributes') },
@@ -887,11 +968,13 @@ export const HubView: React.FC<HubViewProps> = ({
                   { id: 'constellation', label: t(lang, 'charTabConstellation') },
                   { id: 'lore', label: t(lang, 'charTabLore') },
                 ] as const
-              ).map((item) => {
+              ).map((item, idx) => {
                 const active = charTab === item.id;
                 return (
                   <button
                     key={item.id}
+                    data-pad-default={idx === 0 ? 'true' : undefined}
+                    data-pad-tab-active={active ? 'true' : 'false'}
                     onMouseEnter={onUiHover}
                     onClick={() => {
                       onUiClick();
@@ -1286,12 +1369,13 @@ export const HubView: React.FC<HubViewProps> = ({
         <header className="pointer-events-auto flex items-center justify-between">
           <div className="flex items-center gap-4">
             <button
+              data-pad-back="true"
               onMouseEnter={onUiHover}
-              onClick={() => navigate('prep_hub')}
+              onClick={goBack}
               className="co-btn-ghost flex items-center gap-2 px-3.5 py-2 font-display text-xs tracking-[0.16em] uppercase transition-all whitespace-nowrap shrink-0"
             >
               <ArrowLeft className="h-3.5 w-3.5 text-[#d4b67d]" />
-              <span>{t(lang, 'backToHub')}</span>
+              <span>{getScreenBackLabel(previousScreen)}</span>
             </button>
             <h2 className="co-title-gold font-display text-lg md:text-2xl font-bold tracking-[0.12em] uppercase">
               {t(lang, 'weaponViewerTitle')}
@@ -1315,6 +1399,7 @@ export const HubView: React.FC<HubViewProps> = ({
               return (
                 <button
                   key={w.key}
+                  data-pad-default={active ? 'true' : undefined}
                   onMouseEnter={onUiHover}
                   onClick={() => {
                     onUiClick();
@@ -1398,23 +1483,33 @@ export const HubView: React.FC<HubViewProps> = ({
   if (screen === 'party_setup') {
     return (
       <div className="pointer-events-none fixed inset-0 z-10 flex flex-col justify-between p-5 md:p-8 text-[#ebe0cb]">
+        <CornerFiligree corner="tl" className="fixed left-3 top-3 z-20 opacity-85" />
+        <CornerFiligree corner="tr" className="fixed right-3 top-3 z-20 opacity-85" />
+        <CornerFiligree corner="bl" className="fixed bottom-3 left-3 z-20 opacity-85" />
+        <CornerFiligree corner="br" className="fixed bottom-3 right-3 z-20 opacity-85" />
+
         {/* Top Bar */}
         <header className="pointer-events-auto flex items-center justify-between">
           <button
+            data-pad-back="true"
             onMouseEnter={onUiHover}
-            onClick={() => navigate('prep_hub')}
+            onClick={goBack}
             className="co-btn-ghost flex items-center gap-2 px-4 py-2 font-display text-xs tracking-[0.16em] uppercase transition-all whitespace-nowrap shrink-0"
           >
             <ArrowLeft className="h-3.5 w-3.5 text-[#d4b67d]" />
-            <span>{t(lang, 'backToHub')}</span>
+            <span>{getScreenBackLabel(previousScreen)}</span>
           </button>
 
           <div className="text-center">
             <div className="font-display text-[10px] uppercase tracking-[0.34em] text-[#d4b67d]">
               {t(lang, 'partySelectTitle')}
             </div>
-            <div className="co-title-gold mt-0.5 font-display text-xl md:text-2xl font-bold tracking-[0.12em]">
-              {t(lang, `hero_${save.selectedHero}`)}
+            <div className="mt-0.5 flex items-center justify-center gap-2.5">
+              <FiligreeWing side="left" className="hidden sm:block opacity-90" />
+              <div className="co-title-gold font-display text-xl md:text-2xl font-bold tracking-[0.12em]">
+                {t(lang, `hero_${save.selectedHero}`)}
+              </div>
+              <FiligreeWing side="right" className="hidden sm:block opacity-90" />
             </div>
           </div>
 
@@ -1426,6 +1521,7 @@ export const HubView: React.FC<HubViewProps> = ({
         {/* Middle Left/Right Arrow Controls */}
         <div className="my-auto flex items-center justify-between px-2 md:px-6">
           <button
+            data-pad-hero-prev="true"
             onMouseEnter={onUiHover}
             onClick={() => stepPartyHero(-1)}
             aria-label="Previous Hero"
@@ -1435,6 +1531,7 @@ export const HubView: React.FC<HubViewProps> = ({
           </button>
 
           <button
+            data-pad-hero-next="true"
             onMouseEnter={onUiHover}
             onClick={() => stepPartyHero(1)}
             aria-label="Next Hero"
@@ -1445,7 +1542,9 @@ export const HubView: React.FC<HubViewProps> = ({
         </div>
 
         {/* Bottom Summary & Expedition Next Step */}
-        <footer className="co-panel pointer-events-auto mx-auto flex w-full max-w-[840px] flex-col md:flex-row items-center justify-between gap-4 px-6 py-4">
+        <footer className="co-panel pointer-events-auto relative mx-auto flex w-full max-w-[840px] flex-col md:flex-row items-center justify-between gap-4 px-6 py-4">
+          <CornerFiligree corner="tl" size="sm" className="absolute left-1 top-1 opacity-80" />
+          <CornerFiligree corner="br" size="sm" className="absolute bottom-1 right-1 opacity-80" />
           <div className="space-y-1 text-center md:text-left">
             <div className={`font-display text-xs tracking-wider ${activeTheme.accent}`}>
               {t(lang, `element_${save.selectedHero}`)} · {t(lang, `hero_${save.selectedHero}_weapon`)}
@@ -1455,14 +1554,18 @@ export const HubView: React.FC<HubViewProps> = ({
             </div>
           </div>
 
-          <button
-            onMouseEnter={onUiHover}
-            onClick={() => navigate('zone_select')}
-            className="co-btn-gold shrink-0 flex items-center gap-2 px-7 py-3 font-display text-xs md:text-sm font-bold tracking-[0.16em] uppercase transition-all whitespace-nowrap"
-          >
-            <span>{expeditionFlow ? t(lang, 'proceedToZone') : t(lang, 'menuZones')}</span>
-            <ChevronRight className="h-4 w-4" />
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            <BarFiligreeCap side="left" tone="gold" className="hidden sm:block opacity-85" />
+            <button
+              data-pad-default="true"
+              onMouseEnter={onUiHover}
+              onClick={() => navigate('zone_select')}
+              className="co-btn-gold shrink-0 flex items-center gap-2 px-7 py-3 font-display text-xs md:text-sm font-bold tracking-[0.16em] uppercase transition-all whitespace-nowrap"
+            >
+              <span>{previousScreen === 'prep_hub' ? t(lang, 'proceedToZone') : t(lang, 'menuZones')}</span>
+              <ChevronRight className="h-4 w-4" />
+            </button>
+          </div>
         </footer>
       </div>
     );
@@ -1473,7 +1576,7 @@ export const HubView: React.FC<HubViewProps> = ({
   // ==========================================================================
   if (screen === 'zone_select') {
     const activeZone = ZONES[save.selectedZone - 1] ?? ZONES[0];
-    const zoneImg = ZONE_PREVIEWS[save.selectedZone];
+    const zoneImg = ASSET_SLOTS.images.zonePreviews[save.selectedZone];
     const zoneWard = save.zoneRelics[save.selectedZone] ?? 0;
     const curseTier = getZoneCurseTier(save, activeZone.id);
     const zoneVisited = (save.visitedZones ?? [1]).includes(activeZone.id);
@@ -1513,18 +1616,23 @@ export const HubView: React.FC<HubViewProps> = ({
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-4">
               <button
+                data-pad-back="true"
                 onMouseEnter={onUiHover}
-                onClick={() => navigate(expeditionFlow ? 'party_setup' : 'prep_hub')}
+                onClick={goBack}
                 className="co-btn-ghost flex items-center gap-2 px-3.5 py-2 font-display text-xs tracking-[0.16em] uppercase transition-all whitespace-nowrap shrink-0"
               >
                 <ArrowLeft className="h-3.5 w-3.5 text-[#d4b67d]" />
-                <span>{expeditionFlow ? t(lang, 'partySelectTitle') : t(lang, 'backToHub')}</span>
+                <span>{getScreenBackLabel(previousScreen)}</span>
               </button>
-              <div>
-                <h2 className="co-title-gold font-display text-xl md:text-2xl font-bold tracking-[0.12em] uppercase">
-                  {t(lang, 'campaignMapTitle')}
-                </h2>
-                <p className="hidden sm:block text-xs text-[#9e917d]">{t(lang, 'campaignMapSubtitle')}</p>
+              <div className="flex items-center gap-3">
+                <FiligreeWing side="left" className="hidden md:block opacity-85" />
+                <div>
+                  <h2 className="co-title-gold font-display text-xl md:text-2xl font-bold tracking-[0.12em] uppercase">
+                    {t(lang, 'campaignMapTitle')}
+                  </h2>
+                  <p className="hidden sm:block text-xs text-[#9e917d]">{t(lang, 'campaignMapSubtitle')}</p>
+                </div>
+                <FiligreeWing side="right" className="hidden md:block opacity-85" />
               </div>
             </div>
 
@@ -1538,7 +1646,11 @@ export const HubView: React.FC<HubViewProps> = ({
               <span className="font-mono-num font-semibold text-[#ecd08f]">{save.gold}g</span>
             </div>
           </div>
-          <div className="co-rule mt-3 w-full opacity-65" />
+          <div className="mt-2.5 flex items-center gap-3">
+            <div className="co-rule flex-1 opacity-60" />
+            <AstralRuleOrnament compact className="opacity-85" />
+            <div className="co-rule flex-1 opacity-60" />
+          </div>
         </header>
 
         <main className="relative z-10 mx-auto my-auto grid min-h-0 w-full max-w-[1260px] flex-1 grid-cols-1 lg:grid-cols-12 gap-5 py-3 items-stretch">
@@ -1621,7 +1733,7 @@ export const HubView: React.FC<HubViewProps> = ({
                   >
                     <div className="relative h-14 w-full overflow-hidden bg-[#120e0c]">
                       <img
-                        src={ZONE_PREVIEWS[z.id]}
+                        src={ASSET_SLOTS.images.zonePreviews[z.id]}
                         alt={t(lang, z.key)}
                         className={`h-full w-full object-cover transition-transform duration-300 group-hover:scale-105 ${
                           !isUnlocked ? 'grayscale' : ''
@@ -1656,16 +1768,13 @@ export const HubView: React.FC<HubViewProps> = ({
               <button
                 type="button"
                 onMouseEnter={onUiHover}
-                onClick={() => {
-                  setShopReturnTo('zone_select');
-                  navigate('shop');
-                }}
+                onClick={() => navigate('shop')}
                 style={{ left: '78%', top: '78%' }}
                 className="group absolute -translate-x-1/2 -translate-y-1/2 w-[184px] border border-[#e3b868]/75 bg-[#19120b]/95 p-1.5 text-left shadow-[0_8px_24px_rgba(0,0,0,0.85)] transition-all hover:border-[#f8db98] hover:scale-[1.03] z-10"
               >
                 <div className="relative h-14 w-full overflow-hidden bg-[#120e0c]">
                   <img
-                    src={dwarfBlacksmithImg}
+                    src={ASSET_SLOTS.images.shopMerchantPortrait}
                     alt={t(lang, 'dwarfShopNode')}
                     className="h-full w-full object-cover object-top transition-transform duration-300 group-hover:scale-105"
                   />
@@ -1715,10 +1824,7 @@ export const HubView: React.FC<HubViewProps> = ({
               })}
               <button
                 type="button"
-                onClick={() => {
-                  setShopReturnTo('zone_select');
-                  navigate('shop');
-                }}
+                onClick={() => navigate('shop')}
                 className="co-card border-[#e3b868]/60 p-3 text-left text-xs font-display text-[#f4d084]"
               >
                 <div className="flex items-center gap-2">
@@ -1768,11 +1874,12 @@ export const HubView: React.FC<HubViewProps> = ({
             >
               {/* Progressive Location Archive Tabs */}
               <div className="space-y-2.5">
-                <div className="flex flex-wrap gap-1 border-b border-[#c7ab76]/20 pb-2">
+                <div data-pad-tab-group="true" className="flex flex-wrap gap-1 border-b border-[#c7ab76]/20 pb-2">
                   {archiveTabs.map((tab) => (
                     <button
                       key={tab.id}
                       type="button"
+                      data-pad-tab-active={archiveTab === tab.id ? 'true' : 'false'}
                       onMouseEnter={onUiHover}
                       onClick={() => {
                         onUiClick();
@@ -1872,6 +1979,7 @@ export const HubView: React.FC<HubViewProps> = ({
               {/* Abyssal Curse (×3 Rewards) Toggle */}
               <button
                 type="button"
+                data-pad-secondary="true"
                 disabled={!curseUnlocked}
                 onMouseEnter={onUiHover}
                 onClick={() => {
@@ -1969,6 +2077,7 @@ export const HubView: React.FC<HubViewProps> = ({
 
                 <button
                   type="button"
+                  data-pad-default="true"
                   disabled={!selectedDiffReq.unlocked}
                   onMouseEnter={onUiHover}
                   onClick={() => {
@@ -1997,16 +2106,10 @@ export const HubView: React.FC<HubViewProps> = ({
     return (
       <BestiaryView
         save={save}
-        onClose={() => navigate(bestiaryReturnTo)}
+        onClose={goBack}
         onUiClick={onUiClick}
         onUiHover={onUiHover}
-        backLabel={
-          bestiaryReturnTo === 'shop'
-            ? t(lang, 'backToShop')
-            : bestiaryReturnTo === 'main_menu'
-            ? t(lang, 'backToMenu')
-            : t(lang, 'backToHub')
-        }
+        backLabel={getScreenBackLabel(previousScreen)}
       />
     );
   }
@@ -2036,21 +2139,13 @@ export const HubView: React.FC<HubViewProps> = ({
           <div className="flex flex-wrap items-center justify-between gap-4">
             <div className="flex items-center gap-4">
               <button
+                data-pad-back="true"
                 onMouseEnter={onUiHover}
-                onClick={() => navigate(shopReturnTo)}
+                onClick={goBack}
                 className="co-btn-ghost flex items-center gap-2 px-3.5 py-2 font-display text-xs tracking-[0.16em] uppercase transition-all whitespace-nowrap shrink-0"
               >
                 <ArrowLeft className="h-3.5 w-3.5 text-[#d4b67d]" />
-                <span>
-                  {t(
-                    lang,
-                    shopReturnTo === 'zone_select'
-                      ? 'campaignMapTitle'
-                      : shopReturnTo === 'prep_hub'
-                      ? 'backToHub'
-                      : 'backToMenu'
-                  )}
-                </span>
+                <span>{getScreenBackLabel(previousScreen)}</span>
               </button>
               <h2 className="co-title-gold font-display text-xl md:text-2xl font-bold tracking-[0.12em] uppercase">
                 {t(lang, 'shopMerchantTitle')}
@@ -2060,11 +2155,9 @@ export const HubView: React.FC<HubViewProps> = ({
             <div className="flex items-center gap-3">
               <button
                 type="button"
+                data-pad-secondary="true"
                 onMouseEnter={onUiHover}
-                onClick={() => {
-                  setBestiaryReturnTo('shop');
-                  navigate('bestiary');
-                }}
+                onClick={() => navigate('bestiary')}
                 className="co-btn-ghost flex items-center gap-2 px-3.5 py-1.5 font-display text-xs tracking-[0.14em] uppercase text-[#e9cb8c] whitespace-nowrap shrink-0"
               >
                 <BookOpen className="h-3.5 w-3.5 text-[#d4b67d]" />
@@ -2081,7 +2174,7 @@ export const HubView: React.FC<HubViewProps> = ({
           <div className="co-panel lg:col-span-4 relative flex flex-col justify-between overflow-hidden min-h-[260px]">
             {!merchantImgErr ? (
               <img
-                src={dwarfBlacksmithImg}
+                src={ASSET_SLOTS.images.shopMerchantPortrait}
                 alt={t(lang, 'shopMerchantTitle')}
                 onError={() => setMerchantImgErr(true)}
                 className="absolute inset-0 h-full w-full object-cover object-top"
@@ -2097,10 +2190,7 @@ export const HubView: React.FC<HubViewProps> = ({
               <button
                 type="button"
                 onMouseEnter={onUiHover}
-                onClick={() => {
-                  setBestiaryReturnTo('shop');
-                  navigate('bestiary');
-                }}
+                onClick={() => navigate('bestiary')}
                 className="flex items-center gap-2 border border-[#c7ab76]/60 bg-[#0b0908]/92 px-3 py-2 text-left transition-all hover:border-[#f4d794]"
               >
                 <BookOpen className="h-4 w-4 text-[#e3bf76]" />
@@ -2127,10 +2217,11 @@ export const HubView: React.FC<HubViewProps> = ({
             className="co-panel lg:col-span-8 flex flex-col p-5 md:p-6 overflow-y-auto"
           >
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#c7ab76]/20 pb-3.5 mb-4">
-              <div className="flex flex-wrap gap-1.5 text-xs">
+              <div data-pad-tab-group="true" className="flex flex-wrap gap-1.5 text-xs">
                 {shopTabs.map((st) => (
                   <button
                     key={st.id}
+                    data-pad-tab-active={shopTab === st.id ? 'true' : 'false'}
                     onMouseEnter={onUiHover}
                     onClick={() => {
                       onUiClick();
@@ -2437,12 +2528,13 @@ export const HubView: React.FC<HubViewProps> = ({
         <div className="flex items-center justify-between gap-4">
           <div className="flex items-center gap-4">
             <button
+              data-pad-back="true"
               onMouseEnter={onUiHover}
-              onClick={() => navigate('main_menu')}
+              onClick={goBack}
               className="co-btn-ghost flex items-center gap-2 px-3.5 py-2 font-display text-xs tracking-[0.16em] uppercase transition-all whitespace-nowrap shrink-0"
             >
               <ArrowLeft className="h-3.5 w-3.5 text-[#d4b67d]" />
-              <span>{t(lang, 'backToMenu')}</span>
+              <span>{getScreenBackLabel(previousScreen)}</span>
             </button>
             <h2 className="co-title-gold font-display text-xl md:text-2xl font-bold tracking-[0.12em] uppercase">
               {screen === 'load_menu' ? t(lang, 'menuLoad') : t(lang, 'menuSettings')}
@@ -2502,13 +2594,13 @@ export const HubView: React.FC<HubViewProps> = ({
                     onUiClick();
                     if (onLoadAutosave) {
                       onLoadAutosave();
-                      setScreen('prep_hub');
+                      enterPrepHub();
                       return;
                     }
                     const loaded = loadAutosave();
                     if (loaded) {
                       onUpdateSave(() => loaded);
-                      setScreen('prep_hub');
+                      enterPrepHub();
                     }
                   }}
                   className="co-btn-gold flex items-center gap-1.5 px-4 py-2 font-display text-xs font-bold tracking-wider uppercase disabled:opacity-35 transition-all whitespace-nowrap shrink-0"
@@ -2583,7 +2675,7 @@ export const HubView: React.FC<HubViewProps> = ({
                           const loaded = loadFromSlot(slot.slotId);
                           if (loaded) {
                             onUpdateSave(() => loaded);
-                            setScreen('prep_hub');
+                            enterPrepHub();
                           }
                         }}
                         className="co-btn-gold flex-1 flex items-center justify-center gap-1.5 py-2 font-display text-xs font-bold tracking-wider uppercase disabled:opacity-35 transition-all"

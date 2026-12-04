@@ -1,8 +1,10 @@
 import React, { Component, useCallback, useEffect, useRef, useState } from 'react';
-import type { HudSnapshot, PauseEmoteKind, SaveData, UpgradeChoice } from './core/types';
+import type { HudSnapshot, InputDevice, PauseEmoteKind, SaveData, UpgradeChoice } from './core/types';
 import { createNewGameSave, loadAutosave, loadSave, loadSlotEntry, persistSave, saveToSlot } from './core/SaveManager';
 import { GameEngine, type HubScreenMode } from './game/GameEngine';
 import type { MenuTrackId } from './systems/AudioSystem';
+import { GamepadUiNavigator } from './systems/GamepadUiNavigator';
+import { t } from './i18n/translations';
 import { getDefaultPauseIdle } from './models/HeroAnimConfig';
 import type { ShowcaseItemKey, ShowcaseWeaponKey } from './models/WeaponShowcaseModels';
 import { HubView } from './ui/HubView';
@@ -49,6 +51,12 @@ function GameShell() {
   const [save, setSave] = useState<SaveData>(() => loadSave());
   const [snap, setSnap] = useState<HudSnapshot | null>(null);
   const [webglError, setWebglError] = useState<string | null>(null);
+  const [uiInputDevice, setUiInputDevice] = useState<InputDevice>('kbm');
+
+  const saveRef = useRef<SaveData>(save);
+  saveRef.current = save;
+  const snapRef = useRef<HudSnapshot | null>(snap);
+  snapRef.current = snap;
 
   useEffect(() => {
     if (!canvasMountRef.current || !damageOverlayRef.current) return;
@@ -72,6 +80,28 @@ function GameShell() {
       return undefined;
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    const padNav = new GamepadUiNavigator({
+      isActive: () => {
+        const s = snapRef.current;
+        return !s || s.phase !== 'PLAYING' || Boolean(s.storyLoreKey);
+      },
+      isHapticsEnabled: () => saveRef.current.hapticsEnabled,
+      onRotate3d: (deltaRad) => {
+        if (snapRef.current?.phase === 'PAUSED') {
+          engineRef.current?.rotatePauseCamera(deltaRad);
+        } else {
+          engineRef.current?.rotateHubPreview(deltaRad);
+        }
+      },
+      onActiveInputChange: (device) => {
+        setUiInputDevice(device);
+        engineRef.current?.notifyInputDevice(device);
+      },
+    });
+    return () => padNav.dispose();
   }, []);
 
   const handleUpdateSave = useCallback((updater: (prev: SaveData) => SaveData) => {
@@ -256,6 +286,13 @@ function GameShell() {
           />
         </>
       )}
+
+      {(!snap || snap.phase !== 'PLAYING' || Boolean(snap.storyLoreKey)) &&
+        (uiInputDevice === 'gamepad' || snap?.activeInput === 'gamepad') && (
+          <div className="pointer-events-none fixed bottom-1.5 left-1/2 z-[26] -translate-x-1/2 border border-[#c7ab76]/35 bg-[#090808]/92 px-3.5 py-1 font-mono-num text-[10px] md:text-[11px] tracking-wider text-[#e9d5aa] whitespace-nowrap shadow-[0_6px_18px_rgba(0,0,0,0.85)]">
+            {t(save.language, 'gamepadUiLegend')}
+          </div>
+        )}
     </div>
   );
 }

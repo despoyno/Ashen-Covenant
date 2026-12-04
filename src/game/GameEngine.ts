@@ -7,6 +7,7 @@ import type {
   GamePhase,
   HoveredEntityInfo,
   HudSnapshot,
+  InputDevice,
   PartyAnimState,
   PassiveId,
   PauseEmoteKind,
@@ -20,6 +21,7 @@ import { persistSave, saveToSlot, writeAutosave } from '../core/SaveManager';
 import { createProceduralTextures, type ProceduralTexturePack } from '../models/Materials';
 import {
   buildAstralStage,
+  getAstralHorizonHex,
   resizeAstralReflection,
   setAstralPartyVista,
   setAstralStageTheme,
@@ -87,6 +89,7 @@ import {
 import { SpatialGrid } from '../physics/SpatialGrid';
 import { physicsBridge } from '../physics/PhysicsBridge';
 import { AudioSystem, type MenuTrackId } from '../systems/AudioSystem';
+import { ASSET_SLOTS } from '../config/AssetSlots';
 import { InputManager, type InputState } from '../systems/InputManager';
 import { DamageNumbers } from '../systems/DamageNumbers';
 import { DropManager } from '../systems/DropManager';
@@ -387,6 +390,7 @@ export class GameEngine {
   private midWaveLineShown = false;
   private debugTimeScale = 1;
   private debuffTimer = 0;
+  private coldHapticTimer = 0;
 
   constructor(
     mountEl: HTMLDivElement,
@@ -472,7 +476,15 @@ export class GameEngine {
     this.rimLight = new THREE.DirectionalLight(0xc29e6c, 0.72);
     this.rimLight.position.set(-16, 12, -18);
 
-    this.scene.add(this.hemiLight, this.keyLight, this.keyLight.target, this.fillLight, this.rimLight);
+    this.scene.add(
+      this.hemiLight,
+      this.keyLight,
+      this.keyLight.target,
+      this.fillLight,
+      this.fillLight.target,
+      this.rimLight,
+      this.rimLight.target
+    );
     this.scene.add(this.arenaGroup, this.partyGroup, this.weaponShowcaseGroup);
     this.arenaGroup.visible = false;
     this.partyGroup.visible = false;
@@ -615,7 +627,7 @@ export class GameEngine {
 
   private getOrLoadPartyVistaTexture(): THREE.Texture {
     if (this.partyVistaTexture) return this.partyVistaTexture;
-    const tex = this.textureLoader.load('/assets/aistudio/Gemini_Generated_Image_g416pig416pig416_73df9106.jpg', () => {
+    const tex = this.textureLoader.load(ASSET_SLOTS.images.partySetupVista, () => {
       if (!this.disposed && this.phase === 'HUB' && this.hubMode === 'party_setup') {
         setAstralPartyVista(this.astralStage, tex);
         setAstralStageTheme(this.astralStage, this.save.selectedHero);
@@ -682,13 +694,33 @@ export class GameEngine {
     return { bg: 0x4f131d, star: 0xe83b4c, rim: 0xff6578 };
   }
 
+  private updateOrbitStudioLights(cx: number, cy: number, cz: number, camAngle: number): void {
+    const keyAngle = camAngle + 0.58;
+    const fillAngle = camAngle - 0.85;
+    const rimAngle = camAngle + Math.PI + 0.25;
+    this.keyLight.position.set(cx + Math.sin(keyAngle) * 10, 12, cz + Math.cos(keyAngle) * 10);
+    this.keyLight.target.position.set(cx, cy, cz);
+    this.fillLight.position.set(cx + Math.sin(fillAngle) * 11, 7, cz + Math.cos(fillAngle) * 11);
+    this.fillLight.target.position.set(cx, cy, cz);
+    this.rimLight.position.set(cx + Math.sin(rimAngle) * 14, 10, cz + Math.cos(rimAngle) * 14);
+    this.rimLight.target.position.set(cx, cy, cz);
+  }
+
+  private resetCombatLightPositions(): void {
+    this.fillLight.position.set(-9, 6, 10);
+    this.fillLight.target.position.set(0, 0, 0);
+    this.rimLight.position.set(-16, 12, -18);
+    this.rimLight.target.position.set(0, 0, 0);
+  }
+
   private applyLuminousAstralAtmosphere(heroThemed: boolean): void {
     const theme = heroThemed
       ? this.getAstralThemeForHero()
-      : { bg: 0x262030, star: 0xedd39b, rim: 0xd9b87a };
-    this.sceneBgColor.setHex(theme.bg);
-    this.sceneFog.color.setHex(theme.bg);
-    this.sceneFog.density = 0.014;
+      : { bg: 0x182135, star: 0xedd39b, rim: 0xd9b87a };
+    const horizonHex = heroThemed ? getAstralHorizonHex(this.save.selectedHero, false) : 0x182135;
+    this.sceneBgColor.setHex(horizonHex);
+    this.sceneFog.color.setHex(horizonHex);
+    this.sceneFog.density = 0.022;
     if (this.astralStarMat) {
       this.astralStarMat.uniforms.uColor.value.setHex(theme.star);
     }
@@ -715,6 +747,7 @@ export class GameEngine {
       this.fillLight.intensity = 0.72;
       this.rimLight.color.setHex(0xc29e6c);
       this.rimLight.intensity = 0.62;
+      this.resetCombatLightPositions();
       this.astralStarGroup.visible = false;
       this.astralGlow.root.visible = false;
       this.astralStage.root.visible = false;
@@ -738,6 +771,7 @@ export class GameEngine {
       setAstralStageTheme(this.astralStage, this.save.selectedHero);
       this.astralGlow.root.visible = !this.inspectConstellationMode;
       this.astralGlow.root.position.set(0, 0, 0);
+      for (const s of this.astralGlow.auraSprites) s.visible = true;
       if (this.heroRig) this.heroRig.root.visible = !this.inspectConstellationMode;
       this.partyGroup.visible = false;
       this.weaponShowcaseGroup.visible = false;
@@ -752,15 +786,17 @@ export class GameEngine {
       setAstralStageTheme(this.astralStage, this.save.selectedHero);
       this.astralGlow.root.visible = true;
       this.astralGlow.root.position.set(0, 0, 0);
+      for (const s of this.astralGlow.auraSprites) s.visible = true;
       if (this.heroRig) this.heroRig.root.visible = false;
       this.partyGroup.visible = false;
       this.weaponShowcaseGroup.visible = true;
     } else if (this.hubMode === 'party_setup') {
-      // Match nocturnal indigo-slate sky, horizon mist, and golden dust motes of the expedition vista
+      // Match nocturnal indigo-slate sky, dense depth-obscuring horizon mist, and golden dust motes
       const heroTheme = this.getAstralThemeForHero();
-      this.sceneBgColor.setHex(0x090b12);
-      this.sceneFog.color.setHex(0x1b2335);
-      this.sceneFog.density = 0.014;
+      const partyHorizon = getAstralHorizonHex(this.save.selectedHero, true);
+      this.sceneBgColor.setHex(partyHorizon);
+      this.sceneFog.color.setHex(partyHorizon);
+      this.sceneFog.density = 0.024;
       if (this.astralStarMat) {
         this.astralStarMat.uniforms.uColor.value.setHex(0xf2d18a);
       }
@@ -780,6 +816,8 @@ export class GameEngine {
       setAstralPartyVista(this.astralStage, this.getOrLoadPartyVistaTexture());
       setAstralStageTheme(this.astralStage, this.save.selectedHero);
       this.astralGlow.root.visible = true;
+      this.astralGlow.root.position.set(0, 0, 0);
+      for (const s of this.astralGlow.auraSprites) s.visible = false;
       if (this.heroRig) this.heroRig.root.visible = false;
       this.partyGroup.visible = true;
       this.weaponShowcaseGroup.visible = false;
@@ -1312,6 +1350,7 @@ export class GameEngine {
     this.fillLight.intensity = 0.62;
     this.rimLight.color.setHex(0xc29e6c);
     this.rimLight.intensity = 0.68;
+    this.resetCombatLightPositions();
     this.phase = 'PLAYING';
     this.rebuildHeroMesh();
     this.heroRig.root.visible = true;
@@ -1322,7 +1361,7 @@ export class GameEngine {
     this.audio.stopForgeAmbience();
     this.audio.setMenuTrack(null);
     this.audio.unlockAndStartAmbient();
-    this.audio.setMusicMood('combat');
+    this.audio.setMusicMood('combat', this.save.selectedZone);
     this.emitSnapshot();
   }
 
@@ -1443,6 +1482,7 @@ export class GameEngine {
     this.fillLight.intensity = 0.62;
     this.rimLight.color.setHex(0xc29e6c);
     this.rimLight.intensity = 0.68;
+    this.resetCombatLightPositions();
 
     this.phase = 'PLAYING';
     this.rebuildHeroMesh();
@@ -1462,7 +1502,7 @@ export class GameEngine {
     this.audio.stopForgeAmbience();
     this.audio.setMenuTrack(null);
     this.audio.unlockAndStartAmbient();
-    this.audio.setMusicMood('combat');
+    this.audio.setMusicMood('combat', this.save.selectedZone);
     this.showNarrative('hud_run_loaded_toast', 2.8);
     this.emitSnapshot();
   }
@@ -1598,6 +1638,27 @@ export class GameEngine {
     this.audio.playHover();
   }
 
+  notifyInputDevice(device: InputDevice): void {
+    if (device === 'gamepad') {
+      if (this.input.notifyGamepadActive()) {
+        this.emitSnapshot();
+      }
+    }
+  }
+
+  private syncDualSenseContext(): void {
+    const zone = getZoneDefinition(this.save.selectedZone);
+    const debuffFactor = getZoneDebuffFactor(this.save.selectedZone, this.save);
+    tauriBridge.setDualSenseContext({
+      heroId: this.save.selectedHero,
+      phase: this.phase,
+      debuffType: this.phase === 'PLAYING' && debuffFactor > 0 ? zone.debuffType : 'none',
+      hpRatio: this.stats?.maxHp > 0 ? Math.max(0, Math.min(1, this.hp / this.stats.maxHp)) : 1,
+      ultReady: this.ultCharge >= 100 && this.ultTimer <= 0,
+      hapticsEnabled: this.save.hapticsEnabled,
+    });
+  }
+
   playForgeSound(): void {
     this.audio.unlockAndStartAmbient();
     this.audio.playForge();
@@ -1698,6 +1759,7 @@ export class GameEngine {
       setAstralStageTheme(this.astralStage, this.save.selectedHero);
       this.astralGlow.root.visible = true;
       this.astralGlow.root.position.set(this.playerX, 0, this.playerZ);
+      for (const s of this.astralGlow.auraSprites) s.visible = true;
       setAstralGlowTheme(
         this.astralGlow,
         this.save.selectedHero,
@@ -1757,6 +1819,7 @@ export class GameEngine {
       this.fillLight.intensity = 0.62;
       this.rimLight.color.setHex(0xc29e6c);
       this.rimLight.intensity = 0.62;
+      this.resetCombatLightPositions();
       this.weaponManager.setCombatVisualsVisible(
         true,
         this.save.selectedHero === 'saint' && !this.save.equippedUniversalWeapon
@@ -1779,7 +1842,7 @@ export class GameEngine {
       for (const sd of this.stellarisDomains) sd.group.visible = true;
       if (this.storyAltarObj) this.storyAltarObj.group.visible = true;
 
-      this.audio.setMusicMood('combat');
+      this.audio.setMusicMood('combat', this.save.selectedZone);
       this.audio.playClick();
       if (this.heroRig?.glbHero) {
         assetModelLoader.playGlbState(this.heroRig.glbHero, 'idle');
@@ -1824,6 +1887,7 @@ export class GameEngine {
     this.audio.setBulletTime(false);
     this.hemiLight.intensity = 0.78;
     this.rimLight.intensity = 0.62;
+    this.resetCombatLightPositions();
     for (const e of this.enemies) {
       e.group.visible = true;
       e.group.traverse((obj) => {
@@ -2087,6 +2151,7 @@ export class GameEngine {
 
   private tick = () => {
     if (this.disposed || !this.rendererReady) return;
+    this.input.setUiMode(this.phase !== 'PLAYING' || Boolean(this.storyLoreKey));
     const now = performance.now();
 
     // Respect optional FPS limit (60 or 120); 240 or 0 run at full native display refresh up to 240+ Hz
@@ -2210,6 +2275,7 @@ export class GameEngine {
     this.snapshotTimer += rawDt;
     if (this.snapshotTimer >= 0.08) {
       this.snapshotTimer = 0;
+      this.syncDualSenseContext();
       this.emitSnapshot();
     }
 
@@ -2268,8 +2334,7 @@ export class GameEngine {
       this.camera.position.z = camPos.z;
       this.camTarget.set(0, 1.25, 0);
       this.camera.lookAt(this.camTarget);
-      this.keyLight.position.set(5, 10, 8);
-      this.keyLight.target.position.set(0, 1.2, 0);
+      this.updateOrbitStudioLights(0, 1.2, 0, polar.angle);
       if (this.weaponShowcaseRig) {
         this.weaponShowcaseRig.innerSpin.rotation.y += dt * 0.65;
         this.weaponShowcaseRig.root.position.y = 1.25 + Math.sin(this.elapsedTotal * 1.6) * 0.04;
@@ -2328,8 +2393,7 @@ export class GameEngine {
       this.camTarget.y = THREE.MathUtils.damp(this.camTarget.y, 1.02, 8, dt);
       this.camTarget.z = THREE.MathUtils.damp(this.camTarget.z, 0, 8, dt);
       this.camera.lookAt(this.camTarget);
-      this.keyLight.position.set(targetX + 6, 12, 10);
-      this.keyLight.target.position.set(targetX, 1, 0);
+      this.updateOrbitStudioLights(targetX, 1, 0, polar.angle);
       return;
     }
 
@@ -2361,8 +2425,7 @@ export class GameEngine {
     this.camTarget.z = THREE.MathUtils.damp(this.camTarget.z, 0, 10, dt);
     this.camera.lookAt(this.camTarget);
 
-    this.keyLight.position.set(6, 12, 10);
-    this.keyLight.target.position.set(0, 1, 0);
+    this.updateOrbitStudioLights(0, 1, 0, polar.angle);
 
     this.heroRig.root.position.set(0, 0, 0);
     this.heroRig.root.rotation.y = 0;
@@ -2457,8 +2520,7 @@ export class GameEngine {
       this.camera.position.y = THREE.MathUtils.damp(this.camera.position.y, 1.32, 11, dt);
       this.camera.position.z = camPos.z;
       this.camera.lookAt(this.playerX, 1.22, this.playerZ);
-      this.keyLight.position.set(this.playerX + 6, 12, this.playerZ + 8);
-      this.keyLight.target.position.set(this.playerX, 1.22, this.playerZ);
+      this.updateOrbitStudioLights(this.playerX, 1.22, this.playerZ, polar.angle);
       return;
     }
 
@@ -2482,8 +2544,7 @@ export class GameEngine {
     this.camera.position.z = camPos.z;
     this.camera.lookAt(this.playerX, pauseLookY, this.playerZ);
 
-    this.keyLight.position.set(this.playerX + 8, 14, this.playerZ + 10);
-    this.keyLight.target.position.set(this.playerX, 0.9, this.playerZ);
+    this.updateOrbitStudioLights(this.playerX, 0.9, this.playerZ, polar.angle);
 
     animateHeroRig(this.heroRig, {
       time: this.elapsedTotal,
@@ -2622,6 +2683,7 @@ export class GameEngine {
         const healAmt = Math.round(8 + this.runLevel * 1.4);
         this.hp = Math.min(this.stats.maxHp, this.hp + healAmt);
         this.damageNumbers.spawn(this.playerX, 2.2, this.playerZ, `+${healAmt}`, 'heal');
+        if (this.save.hapticsEnabled) tauriBridge.triggerHaptic('heal');
         this.spawnShockwave(this.playerX, this.playerZ, 5.2, 0xf4c44e);
         for (let bi = this.enemyBullets.length - 1; bi >= 0; bi--) {
           const b = this.enemyBullets[bi];
@@ -2741,7 +2803,14 @@ export class GameEngine {
         this.debuffTimer = 0;
         if (!this.save.invulnerable && this.ultTimer <= 0 && this.dashTimer <= 0) {
           this.damagePlayer(zone.debuffStrength * debuffFactor);
+          if (this.save.hapticsEnabled) tauriBridge.triggerHaptic('poison');
         }
+      }
+    } else if (debuffFactor > 0 && zone.debuffType === 'curse') {
+      this.coldHapticTimer += dt;
+      if (this.coldHapticTimer >= 3.8) {
+        this.coldHapticTimer = 0;
+        if (this.save.hapticsEnabled) tauriBridge.triggerHaptic('cold');
       }
     }
 
@@ -2791,7 +2860,7 @@ export class GameEngine {
         this.playerX += this.paladinUltDirX * 1.15;
         this.playerZ += this.paladinUltDirZ * 1.15;
         this.audio.playHeavyImpact();
-        tauriBridge.triggerHaptic('ult');
+        if (this.save.hapticsEnabled) tauriBridge.triggerHaptic('ult');
         this.screenShake = 1.35;
         this.spawnShockwave(this.playerX, this.playerZ, 9.6, 0xff4444);
         this.spawnShockwave(this.playerX, this.playerZ, 6.8, 0xe8bc66);
@@ -2904,7 +2973,7 @@ export class GameEngine {
         this.storyLoreKey = `story_${this.save.selectedHero}`;
         this.phase = 'PAUSED';
         this.audio.playLevelUp();
-        tauriBridge.triggerHaptic('ult');
+        if (this.save.hapticsEnabled) tauriBridge.triggerHaptic('ult');
         this.emitSnapshot();
         return;
       }
@@ -2980,6 +3049,7 @@ export class GameEngine {
       (enemy, rawDmg, kx, kz) => this.applyDamageToEnemy(enemy as ActiveEnemy, rawDmg, kx, kz, false),
       () => {
         this.attackPulse = 1.0;
+        if (this.save.hapticsEnabled) tauriBridge.triggerHaptic('attack_swing');
       },
       (obs) => this.handleObstacleHit(obs),
       activeWalls,
@@ -3192,14 +3262,14 @@ export class GameEngine {
       obs.cooldown = 15;
       this.arcaneSurgeTimer = 8.0;
       this.audio.playLevelUp();
-      tauriBridge.triggerHaptic('interact');
+      if (this.save.hapticsEnabled) tauriBridge.triggerHaptic('interact');
       this.spawnShockwave(obs.x, obs.z, 7.5, 0x62b6ff);
       this.damageNumbers.spawn(obs.x, 2.5, obs.z, 'SURGE!', 'heal');
     } else if (obs.kind === 'brazier') {
       if ((obs.cooldown ?? 0) > 0) return;
       obs.cooldown = 8;
       this.audio.playHeavyImpact();
-      tauriBridge.triggerHaptic('interact');
+      if (this.save.hapticsEnabled) tauriBridge.triggerHaptic('interact');
       this.spawnShockwave(obs.x, obs.z, 6.2, 0xff6b2b);
       for (let i = this.enemies.length - 1; i >= 0; i--) {
         const e = this.enemies[i];
@@ -3232,7 +3302,7 @@ export class GameEngine {
       obs.destroyed = true;
       this.chunkObstacleState.set(obs.id, { hp: 0, destroyed: true });
       this.audio.playBreak();
-      tauriBridge.triggerHaptic('interact');
+      if (this.save.hapticsEnabled) tauriBridge.triggerHaptic('interact');
       this.spawnShockwave(obs.x, obs.z, 2.8, obs.kind === 'pumpkin' ? 0xff7b29 : 0xd4a448);
       this.dropManager.spawnXp(obs.x, obs.z, 18);
       this.dropManager.spawnGold(obs.x, obs.z, obs.kind === 'pumpkin' ? 14 : 9);
@@ -3266,7 +3336,7 @@ export class GameEngine {
     }
 
     this.audio.playHeavyImpact();
-    tauriBridge.triggerHaptic('ult');
+    if (this.save.hapticsEnabled) tauriBridge.triggerHaptic('ult');
     if (this.save.ultCutsceneEnabled) {
       this.ultCutsceneTimer = 0.75;
     } else {
@@ -3546,7 +3616,7 @@ export class GameEngine {
     const bPos = clampPointInsideZone(this.playerX + 9, this.playerZ - 6, 2.2, this.save.selectedZone, this.obstacles);
     this.activeBoss = this.spawnEnemyAt(zone.finalBoss, bPos.x, bPos.z, true, true);
     this.audio.playSahurThud();
-    tauriBridge.triggerHaptic('boss_slam');
+    if (this.save.hapticsEnabled) tauriBridge.triggerHaptic('boss_slam');
     this.screenShake = 1.1;
     this.spawnShockwave(bPos.x, bPos.z, 8, zone.accentColor);
     this.cutsceneTextKey = `boss_intro_${zone.finalBoss}`;
@@ -3582,7 +3652,7 @@ export class GameEngine {
         this.activeBoss.group.position.y = this.sahurSkyDropY;
         if (this.sahurSkyDropY === 0) {
           this.audio.playSahurThud();
-          tauriBridge.triggerHaptic('boss_slam');
+          if (this.save.hapticsEnabled) tauriBridge.triggerHaptic('boss_slam');
           this.screenShake = 1.6;
           this.spawnShockwave(tx, tz, 9, 0x8ac93e);
           this.plagueDoctorRef.group.scale.set(1.8, 0.08, 1.8);
@@ -4279,7 +4349,7 @@ export class GameEngine {
             const slamX = e.x + dirX * 2;
             const slamZ = e.z + dirZ * 2;
             this.spawnShockwave(slamX, slamZ, 4.8, 0x8ac93e);
-            tauriBridge.triggerHaptic('boss_slam');
+            if (this.save.hapticsEnabled) tauriBridge.triggerHaptic('boss_slam');
             if (Math.hypot(this.playerX - slamX, this.playerZ - slamZ) < 4.8) {
               this.damagePlayer(e.damage * 1.15);
             }
@@ -4505,6 +4575,9 @@ export class GameEngine {
 
     if (!killedByBoss) {
       this.audio.playHit(roll.tier !== 'normal');
+      if (this.save.hapticsEnabled) {
+        tauriBridge.triggerHaptic(roll.tier !== 'normal' ? 'hit_crit' : 'hit_light');
+      }
       this.ultCharge = Math.min(100, this.ultCharge + 1.1);
       this.damageNumbers.spawn(enemy.x, enemy.isBoss ? 3.1 : 1.6, enemy.z, roll.amount, roll.tier);
       this.flowScore = Math.min(100, this.flowScore + (roll.tier === 'normal' ? 0.8 : 2.4));
@@ -4552,6 +4625,9 @@ export class GameEngine {
     this.flowIdleTimer = 0;
     if (e.isElite && !e.isBoss && !this.save.lowVfx) {
       this.hitStopTimer = Math.max(this.hitStopTimer, 0.036);
+    }
+    if ((e.isElite || e.isBoss) && this.save.hapticsEnabled) {
+      tauriBridge.triggerHaptic('kill_elite');
     }
     gameEvents.emit('combat:kill', {
       x: e.x,
@@ -4621,6 +4697,7 @@ export class GameEngine {
       this.spawnShockwave(this.playerX, this.playerZ, 4.6, 0x62d4ff);
       this.damageNumbers.spawn(this.playerX, 2.2, this.playerZ, 'AEGIS!', 'block');
       this.audio.playHeavyImpact();
+      if (this.save.hapticsEnabled) tauriBridge.triggerHaptic('shield_block');
       gameEvents.emit('combat:playerHit', { amount: 0, blocked: true });
       return;
     }
@@ -4639,7 +4716,9 @@ export class GameEngine {
 
     this.hp -= finalDmg;
     this.screenShake = Math.max(this.screenShake, 0.35);
-    if (this.save.hapticsEnabled) tauriBridge.triggerHaptic('damage');
+    if (this.save.hapticsEnabled) {
+      tauriBridge.triggerHaptic(this.save.selectedZone === 5 && debuffFactor > 0 ? 'void' : 'damage');
+    }
     gameEvents.emit('combat:playerHit', { amount: finalDmg, blocked: false });
 
     if (this.hp <= 0) {
@@ -4721,6 +4800,7 @@ export class GameEngine {
       this.runLevel++;
       this.xpToNext = Math.round(this.xpToNext * 1.28 + 12);
       this.audio.playLevelUp();
+      if (this.save.hapticsEnabled) tauriBridge.triggerHaptic('level_up');
 
       const heroRelic = this.save.heroRelics[this.save.selectedHero] ?? 0;
       const primaryMax = heroRelic >= 1 ? 10 : 8;
@@ -4742,6 +4822,7 @@ export class GameEngine {
 
   private openChestModal(): void {
     this.audio.playLevelUp();
+    if (this.save.hapticsEnabled) tauriBridge.triggerHaptic('chest');
     const diff = getDifficultyDefinition(this.save.selectedDifficulty);
     const goldGain = Math.round((35 + Math.random() * 35) * diff.goldMult);
     this.runGold += goldGain;
@@ -4837,7 +4918,7 @@ export class GameEngine {
         if (!sc.exploded) {
           sc.exploded = true;
           this.audio.playHeavyImpact();
-          tauriBridge.triggerHaptic('ult');
+          if (this.save.hapticsEnabled) tauriBridge.triggerHaptic('ult');
           this.screenShake = 1.35;
           this.spawnShockwave(sc.x, sc.z, sc.maxRadius, 0xffe484);
           this.spawnShockwave(sc.x, sc.z, sc.maxRadius * 0.7, 0xff9b38);

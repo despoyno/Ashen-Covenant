@@ -23,7 +23,9 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
 }) => {
   const lang: Language = save.language;
   const [category, setCategory] = useState<SettingsCategory>('controls');
-  const [hapticStatus, setHapticStatus] = useState<string | null>(null);
+  const [hapticStatus, setHapticStatus] = useState<string | null>(() =>
+    tauriBridge.getDualSenseSummary(lang)
+  );
 
   const tabs: Array<{ id: SettingsCategory; label: string; icon: React.ReactNode }> = [
     { id: 'controls', label: t(lang, 'settingsTabControls'), icon: <Gamepad2 className="h-3.5 w-3.5" /> },
@@ -34,13 +36,18 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap gap-1.5 border-b border-[#c7ab76]/20 pb-3">
+      <div
+        data-pad-tab-group={inPause ? undefined : 'true'}
+        data-pad-subtab-group={inPause ? 'true' : undefined}
+        className="flex flex-wrap gap-1.5 border-b border-[#c7ab76]/20 pb-3"
+      >
         {tabs.map((tab) => {
           const active = category === tab.id;
           return (
             <button
               key={tab.id}
               type="button"
+              data-pad-tab-active={active ? 'true' : 'false'}
               onMouseEnter={onUiHover}
               onClick={() => {
                 onUiClick();
@@ -135,17 +142,38 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
               <span className="font-display tracking-wide text-[#f3e6cf]">{t(lang, 'settingHaptics')}</span>
             </button>
 
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               {hapticStatus && (
                 <span className="font-mono-num text-[11px] text-[#e3bf76]">{hapticStatus}</span>
+              )}
+              {tauriBridge.hid.isSupported() && (
+                <button
+                  type="button"
+                  onMouseEnter={onUiHover}
+                  onClick={async () => {
+                    onUiClick();
+                    await tauriBridge.connectDualSenseHid();
+                    setHapticStatus(tauriBridge.getDualSenseSummary(lang));
+                  }}
+                  className={`flex items-center gap-1.5 px-3 py-1.5 font-display text-[11px] tracking-wider uppercase whitespace-nowrap shrink-0 ${
+                    tauriBridge.hid.getState().connected ? 'co-btn-gold font-bold' : 'co-btn-ghost text-[#9ec4f5]'
+                  }`}
+                >
+                  <Gamepad2 className="h-3.5 w-3.5" />
+                  <span>
+                    {tauriBridge.hid.getState().connected
+                      ? t(lang, 'dualSenseConnectedLabel')
+                      : t(lang, 'connectDualSenseBtn')}
+                  </span>
+                </button>
               )}
               <button
                 type="button"
                 onMouseEnter={onUiHover}
                 onClick={async () => {
                   onUiClick();
-                  const res = await tauriBridge.testHapticsDiagnostic();
-                  setHapticStatus(res);
+                  await tauriBridge.testHapticsDiagnostic();
+                  setHapticStatus(tauriBridge.getDualSenseSummary(lang));
                 }}
                 className="co-btn-ghost flex items-center gap-1.5 px-3 py-1.5 font-display text-[11px] tracking-wider uppercase text-[#e6be72] whitespace-nowrap shrink-0"
               >
@@ -158,7 +186,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
       )}
 
       {category === 'audio' && (
-        <div className={`grid gap-3 text-xs ${inPause ? 'grid-cols-1' : 'grid-cols-1 sm:grid-cols-3'}`}>
+        <div className="grid grid-cols-1 gap-3 max-w-xl text-xs">
           <div className="border border-[#c7ab76]/20 bg-[#0d0b0b] px-4 py-3">
             <div className="flex items-center justify-between text-[#9e917d]">
               <span>{t(lang, 'settingVolume')}</span>

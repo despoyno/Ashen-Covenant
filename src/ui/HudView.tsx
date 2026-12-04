@@ -3,6 +3,13 @@ import { Flame, Pause, Shield, Skull, Sparkles, Wind, Wrench, ZoomIn, ZoomOut } 
 import type { HudSnapshot, Language } from '../core/types';
 import { t } from '../i18n/translations';
 import { UNIVERSAL_WEAPONS } from '../systems/CraftingSystem';
+import {
+  AstralRuleOrnament,
+  BarFiligreeCap,
+  CornerFiligree,
+  GildedUnderlineOrnament,
+  MedallionFiligreeFrame,
+} from './Ornaments';
 
 interface HudViewProps {
   snap: HudSnapshot;
@@ -116,6 +123,12 @@ export const HudView: React.FC<HudViewProps> = ({
 
   return (
     <div className="pointer-events-none fixed inset-0 z-10 flex flex-col justify-between">
+      {/* Gilded Gothic-Astral Corner Filigree Anchors */}
+      <CornerFiligree corner="tl" className="fixed left-2.5 top-2.5 z-20 opacity-90" />
+      <CornerFiligree corner="tr" className="fixed right-2.5 top-2.5 z-20 opacity-90" />
+      <CornerFiligree corner="bl" className="fixed bottom-2.5 left-2.5 z-20 opacity-90" />
+      <CornerFiligree corner="br" className="fixed bottom-2.5 right-2.5 z-20 opacity-90" />
+
       {/* Ultra-slim Hairline XP Filament along very top edge */}
       <div className="fixed top-0 left-0 right-0 z-20 h-[2px] bg-[#16120e]/85">
         <div
@@ -143,6 +156,7 @@ export const HudView: React.FC<HudViewProps> = ({
             <span className="h-2.5 w-px bg-[#c4a162]/45" />
             <span className="font-mono-num text-[#dfc07a]">{Math.round(smoothGold)}g</span>
           </div>
+          <GildedUnderlineOrnament className="opacity-90" />
 
           <div className="flex flex-wrap items-center gap-2">
             {snap.cursesEnabled && (
@@ -171,8 +185,9 @@ export const HudView: React.FC<HudViewProps> = ({
         {/* Top-Center: Clair Obscur Boss Gauge, Story Subtitle & Target Inspector */}
         <div className="pointer-events-none absolute left-1/2 top-4 -translate-x-1/2 flex w-full max-w-[540px] flex-col items-center gap-2 px-4">
           {snap.bossInfo && (
-            <div className="w-full max-w-[460px] text-center drop-shadow-[0_3px_12px_rgba(0,0,0,0.95)]">
-              <div className="flex items-baseline justify-between px-1 text-xs">
+            <div className="w-full max-w-[510px] text-center drop-shadow-[0_3px_12px_rgba(0,0,0,0.95)]">
+              <AstralRuleOrnament compact className="mx-auto mb-0.5 opacity-85" />
+              <div className="flex items-baseline justify-between px-9 text-xs">
                 <span className="font-display tracking-[0.16em] uppercase text-[#efe3cd]">
                   {t(lang, snap.bossInfo.nameKey)}
                   {snap.bossInfo.maxPhases > 1 ? ` · ${snap.bossInfo.phase}/${snap.bossInfo.maxPhases}` : ''}
@@ -181,24 +196,29 @@ export const HudView: React.FC<HudViewProps> = ({
                   {snap.bossInfo.hp} / {snap.bossInfo.maxHp}
                 </span>
               </div>
-              <div className="mt-1 h-[5px] w-full overflow-hidden border border-[#8f2934]/65 bg-[#0a0607]/90">
-                <div
-                  className="h-full bg-gradient-to-r from-[#6d1822] via-[#ac2b38] to-[#df515c] transition-[width] duration-100"
-                  style={{
-                    width: `${Math.max(0, Math.min(100, (snap.bossInfo.hp / Math.max(1, snap.bossInfo.maxHp)) * 100))}%`,
-                  }}
-                />
+              <div className="mt-1 flex items-center gap-1">
+                <BarFiligreeCap side="left" tone="crimson" />
+                <div className="h-[7px] flex-1 overflow-hidden border border-[#9e313d]/85 bg-[#0a0607]/92">
+                  <div
+                    className="h-full bg-gradient-to-r from-[#6d1822] via-[#ac2b38] to-[#df515c] transition-[width] duration-100"
+                    style={{
+                      width: `${Math.max(0, Math.min(100, (snap.bossInfo.hp / Math.max(1, snap.bossInfo.maxHp)) * 100))}%`,
+                    }}
+                  />
+                </div>
+                <BarFiligreeCap side="right" tone="crimson" />
               </div>
+              <AstralRuleOrnament compact className="mx-auto mt-0.5 opacity-75" />
             </div>
           )}
 
           {bannerKey && (
             <div className="flex flex-col items-center text-center drop-shadow-[0_2px_12px_rgba(0,0,0,0.98)]">
-              <div className="mb-1.5 h-px w-44 bg-gradient-to-r from-transparent via-[#c7a76c]/80 to-transparent" />
+              <AstralRuleOrnament className="mb-1 opacity-85" />
               <p className="max-w-xl font-sans-body text-sm md:text-base italic tracking-wide text-[#f2e6cf]">
                 {t(lang, bannerKey)}
               </p>
-              <div className="mt-1.5 h-px w-28 bg-gradient-to-r from-transparent via-[#c7a76c]/55 to-transparent" />
+              <AstralRuleOrnament compact className="mt-1 opacity-65" />
             </div>
           )}
 
@@ -251,9 +271,11 @@ export const HudView: React.FC<HudViewProps> = ({
           )}
           <button
             onClick={onPause}
-            className="flex h-9 w-9 items-center justify-center border border-[#b89558]/45 bg-[#0e0b09]/75 text-[#e6c785] transition-colors hover:border-[#e3c17a] hover:bg-[#1a140f]"
+            className="relative flex h-9 w-9 items-center justify-center border border-[#b89558]/50 bg-[#0e0b09]/75 text-[#e6c785] transition-colors hover:border-[#e3c17a] hover:bg-[#1a140f]"
             aria-label={t(lang, 'pauseTitle')}
           >
+            <span className="pointer-events-none absolute -top-0.5 -left-0.5 h-1.5 w-1.5 border-t border-l border-[#e3c17a]/80" />
+            <span className="pointer-events-none absolute -bottom-0.5 -right-0.5 h-1.5 w-1.5 border-b border-r border-[#e3c17a]/80" />
             <Pause className="h-4 w-4" />
           </button>
         </div>
@@ -330,22 +352,27 @@ export const HudView: React.FC<HudViewProps> = ({
 
       {/* BOTTOM CORNERS: Slender Clair Obscur HP Vessel (Left) & Minimal Skill Diamonds (Right) */}
       <div className="relative flex w-full items-end justify-between gap-4 px-4 pb-4 md:px-7 md:pb-6">
-        {/* Bottom-Left: Slender Crimson Health Bar + Wards */}
-        <div className="flex flex-col gap-1.5 min-w-[200px] sm:min-w-[240px] drop-shadow-[0_2px_10px_rgba(0,0,0,0.95)]">
-          <div className="flex items-baseline justify-between text-xs">
-            <span className="font-display tracking-[0.14em] uppercase text-[#d8ccb6]">
+        {/* Bottom-Left: Slender Crimson Health Vessel + Filigree Caps */}
+        <div className="flex flex-col gap-1 min-w-[260px] sm:min-w-[310px] drop-shadow-[0_2px_10px_rgba(0,0,0,0.95)]">
+          <div className="flex items-baseline justify-between px-9 text-xs">
+            <span className="font-display tracking-[0.14em] uppercase text-[#e6d9c2]">
               {t(lang, `hero_${snap.heroId}`)} {snap.invulnerable ? '· ∞' : ''}
             </span>
             <span className="font-mono-num text-xs font-semibold text-[#f3ead8]">
               {Math.round(smoothHp)} <span className="text-[#9e917d]">/ {snap.maxHp}</span>
             </span>
           </div>
-          <div className="h-[6px] w-full overflow-hidden border border-[#8e6d3d]/60 bg-[#090707]/90">
-            <div
-              className="h-full bg-gradient-to-r from-[#6c1620] via-[#a72835] to-[#d64a56] transition-[width] duration-150"
-              style={{ width: `${hpPct}%` }}
-            />
+          <div className="flex items-center gap-1">
+            <BarFiligreeCap side="left" tone="gold" />
+            <div className="relative h-[8px] flex-1 overflow-hidden border border-[#c29b59]/85 bg-[#090707]/92">
+              <div
+                className="h-full bg-gradient-to-r from-[#6c1620] via-[#a72835] to-[#d64a56] transition-[width] duration-150"
+                style={{ width: `${hpPct}%` }}
+              />
+            </div>
+            <BarFiligreeCap side="right" tone="gold" />
           </div>
+          <GildedUnderlineOrnament className="ml-8 opacity-75" />
 
           {(snap.aegisMaxCharges > 0 || snap.falseLivesRemaining > 0) && (
             <div className="flex items-center gap-2 font-mono-num text-[10px] text-[#d6be96]">
@@ -396,14 +423,16 @@ export const HudView: React.FC<HudViewProps> = ({
             </div>
 
             {/* Hero Space Ability Medallion */}
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-3">
               <div
-                className={`flex h-9 w-9 items-center justify-center border font-mono-num text-[10px] font-bold transition-all ${
+                className={`relative flex h-9 w-9 items-center justify-center border font-mono-num text-[10px] font-bold transition-all ${
                   dashReady
                     ? 'border-[#d6b676] bg-[#1b150e]/85 text-[#f4dfb2] shadow-[0_0_12px_rgba(206,156,70,0.3)]'
                     : 'border-[#5c482b]/55 bg-[#0e0b09]/80 text-[#867965]'
                 }`}
               >
+                <MedallionFiligreeFrame active={dashReady} />
+                <span className="pointer-events-none absolute inset-1 rotate-45 border border-[#c7ab76]/35" />
                 {snap.activeInput === 'gamepad' ? '✕' : 'SPC'}
               </div>
               <div className="min-w-[82px]">
@@ -424,14 +453,20 @@ export const HudView: React.FC<HudViewProps> = ({
             </div>
 
             {/* Ultimate Medallion */}
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-3">
               <div
-                className={`flex h-9 w-9 items-center justify-center border font-mono-num text-xs font-bold transition-all ${
+                className={`relative flex h-9 w-9 items-center justify-center border font-mono-num text-xs font-bold transition-all ${
                   ultReady
                     ? 'border-[#ecd088] bg-[#241a0d]/90 text-[#f8de9d] shadow-[0_0_16px_rgba(218,166,72,0.45)]'
                     : 'border-[#5c482b]/55 bg-[#0e0b09]/80 text-[#8e806b]'
                 }`}
               >
+                <MedallionFiligreeFrame active={ultReady} />
+                <span
+                  className={`pointer-events-none absolute inset-1 rotate-45 border ${
+                    ultReady ? 'border-[#f4d794]/65' : 'border-[#c7ab76]/32'
+                  }`}
+                />
                 {snap.activeInput === 'gamepad' ? 'L2' : 'Q'}
               </div>
               <div className="w-20">

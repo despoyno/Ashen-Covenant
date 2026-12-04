@@ -1,4 +1,5 @@
 import type { HeroId } from '../core/types';
+import { ASSET_SLOTS, type SfxSlotKey } from '../config/AssetSlots';
 
 export type MusicMood = 'menu' | 'combat' | 'paused';
 export type MenuTrackId = 'main_menu' | 'prep_hub' | 'party_setup' | 'shop_forge' | 'archive_map';
@@ -38,19 +39,38 @@ export class AudioSystem {
   private menuTracks = new Map<MenuTrackId, HTMLAudioElement>();
   private menuAudioFadeTimer = 0;
 
+  private activeMoodTrackKey: string | null = null;
+  private moodTracks = new Map<string, HTMLAudioElement>();
+  private sfxPool = new Map<string, HTMLAudioElement[]>();
+
   private getMenuAudioTargetVolume(): number {
     return Math.max(0, Math.min(1, this.volume * this.musicVolume * 0.42));
   }
 
   private getOrCreateMenuTrack(track: MenuTrackId): HTMLAudioElement | null {
     if (typeof Audio === 'undefined') return null;
+    const src = ASSET_SLOTS.music.menu[track];
+    if (!src) return null;
     let el = this.menuTracks.get(track);
     if (!el) {
-      el = new Audio(`/music/${track}.wav`);
+      el = new Audio(src);
       el.loop = true;
       el.preload = 'auto';
       el.volume = 0;
       this.menuTracks.set(track, el);
+    }
+    return el;
+  }
+
+  private getOrCreateMoodTrack(key: string, src: string): HTMLAudioElement | null {
+    if (typeof Audio === 'undefined') return null;
+    let el = this.moodTracks.get(key);
+    if (!el) {
+      el = new Audio(src);
+      el.loop = true;
+      el.preload = 'auto';
+      el.volume = 0;
+      this.moodTracks.set(key, el);
     }
     return el;
   }
@@ -65,6 +85,39 @@ export class AudioSystem {
         if (!el.paused) el.pause();
       }
     }
+    const moodTarget = this.musicMood === 'paused' ? target * 0.55 : target;
+    for (const [k, el] of this.moodTracks.entries()) {
+      if (k === this.activeMoodTrackKey && this.musicMood !== 'menu') {
+        el.volume = moodTarget;
+      } else {
+        el.volume = 0;
+        if (!el.paused) el.pause();
+      }
+    }
+  }
+
+  private tryPlayCustomSfx(slotKey: SfxSlotKey, volMult = 1.0): boolean {
+    const src = ASSET_SLOTS.sfx[slotKey];
+    if (!src || typeof Audio === 'undefined' || this.volume <= 0.01 || this.sfxVolume <= 0.01) {
+      return false;
+    }
+    let pool = this.sfxPool.get(slotKey);
+    if (!pool) {
+      pool = [];
+      this.sfxPool.set(slotKey, pool);
+    }
+    let el = pool.find((item) => item.paused || item.ended);
+    if (!el && pool.length < 4) {
+      el = new Audio(src);
+      el.preload = 'auto';
+      pool.push(el);
+    }
+    if (!el) el = pool[0];
+    if (!el) return false;
+    el.currentTime = 0;
+    el.volume = Math.max(0, Math.min(1, this.volume * this.sfxVolume * volMult));
+    void el.play().catch(() => {});
+    return true;
   }
 
   setMenuTrack(track: MenuTrackId | null): void {
@@ -129,8 +182,32 @@ export class AudioSystem {
     }
   }
 
-  setMusicMood(mood: MusicMood): void {
+  setMusicMood(mood: MusicMood, zoneId = 1): void {
     this.musicMood = mood;
+    let nextMoodKey: string | null = null;
+    if (mood === 'combat') {
+      const src = ASSET_SLOTS.music.combatByZone[zoneId];
+      if (src) {
+        nextMoodKey = `combat_${zoneId}`;
+        const el = this.getOrCreateMoodTrack(nextMoodKey, src);
+        if (el && el.paused && this.volume > 0.01 && this.musicVolume > 0.01) {
+          el.volume = this.getMenuAudioTargetVolume();
+          void el.play().catch(() => {});
+        }
+      }
+    } else if (mood === 'paused') {
+      const src = ASSET_SLOTS.music.paused;
+      if (src) {
+        nextMoodKey = 'paused';
+        const el = this.getOrCreateMoodTrack(nextMoodKey, src);
+        if (el && el.paused && this.volume > 0.01 && this.musicVolume > 0.01) {
+          el.volume = this.getMenuAudioTargetVolume() * 0.55;
+          void el.play().catch(() => {});
+        }
+      }
+    }
+    this.activeMoodTrackKey = nextMoodKey;
+    this.syncMenuAudioVolumes();
     if (this.musicGain && this.ctx) {
       this.musicGain.gain.setTargetAtTime(this.getTargetMusicGain(), this.ctx.currentTime, 0.4);
     }
@@ -302,8 +379,11 @@ export class AudioSystem {
     if (!this.musicStarted) return;
     const ctx = this.ctx;
     const bus = this.musicGain;
-    // Do not overlap WebAudio drones with dedicated menu .wav tracks
-    if (ctx && bus && this.volume > 0.01 && ctx.state === 'running' && !(this.musicMood === 'menu' && this.activeMenuTrack)) {
+    // Do not overlap WebAudio drones with dedicated custom/menu tracks
+    const customTrackActive =
+      (this.musicMood === 'menu' && Boolean(this.activeMenuTrack)) ||
+      (this.musicMood !== 'menu' && Boolean(this.activeMoodTrackKey));
+    if (ctx && bus && this.volume > 0.01 && ctx.state === 'running' && !customTrackActive) {
       // Solemn dark orchestral progression (D minor -> C -> Bb -> A)
       const chords: Array<[number, number, number]> = [
         [73.42, 110.0, 174.61],
@@ -385,6 +465,7 @@ export class AudioSystem {
   }
 
   playMenuOpen(): void {
+    if (this.tryPlayCustomSfx('menu_open', 0.85)) return;
     const ctx = this.ensureContext();
     if (!ctx) return;
     this.playFilteredNoise(ctx, 0.14, 'bandpass', 500, 220, 0.04, 0.35, 1.8);
@@ -393,6 +474,9 @@ export class AudioSystem {
 
   playHeroSwitch(heroId: HeroId): void {
     if (!this.canPlay('hero_switch', 90, false)) return;
+    if (heroId === 'paladin' && this.tryPlayCustomSfx('hero_switch_paladin', 0.9)) return;
+    if (heroId === 'saint' && this.tryPlayCustomSfx('hero_switch_saint', 0.9)) return;
+    if (heroId === 'astrologer' && this.tryPlayCustomSfx('hero_switch_astrologer', 0.9)) return;
     const ctx = this.ensureContext();
     if (!ctx) return;
     if (heroId === 'paladin') {
@@ -445,6 +529,7 @@ export class AudioSystem {
   }
 
   playBookSlam(): void {
+    if (this.tryPlayCustomSfx('book_slam', 0.9)) return;
     const ctx = this.ensureContext();
     if (!ctx) return;
     const now = ctx.currentTime;
@@ -464,6 +549,7 @@ export class AudioSystem {
   }
 
   playForge(): void {
+    if (this.tryPlayCustomSfx('forge_craft', 0.95)) return;
     const ctx = this.ensureContext();
     if (!ctx) return;
     const now = ctx.currentTime;
@@ -484,6 +570,7 @@ export class AudioSystem {
 
   playShieldKnock(): void {
     if (!this.canPlay('shield_knock', 140, false)) return;
+    if (this.tryPlayCustomSfx('shield_knock', 0.85)) return;
     const ctx = this.ensureContext();
     if (!ctx) return;
     const now = ctx.currentTime;
@@ -550,6 +637,7 @@ export class AudioSystem {
   }
 
   playVictory(): void {
+    if (this.tryPlayCustomSfx('victory', 0.95)) return;
     const ctx = this.ensureContext();
     if (!ctx) return;
     [146.83, 220, 293.66, 369.99].forEach((freq, idx) => {
@@ -558,6 +646,7 @@ export class AudioSystem {
   }
 
   playDefeat(): void {
+    if (this.tryPlayCustomSfx('defeat', 0.95)) return;
     const ctx = this.ensureContext();
     if (!ctx) return;
     [146.83, 130.81, 110.0, 98.0].forEach((freq, idx) => {
@@ -567,6 +656,7 @@ export class AudioSystem {
 
   playSlash(): void {
     if (!this.canPlay('slash', 95)) return;
+    if (this.tryPlayCustomSfx('slash', 0.8)) return;
     const ctx = this.ensureContext();
     if (!ctx) return;
     this.playFilteredNoise(ctx, 0.13, 'bandpass', 1900, 480, 0.085, 0.2, 2.2);
@@ -585,6 +675,7 @@ export class AudioSystem {
 
   playShoot(pitch = 420): void {
     if (!this.canPlay('shoot', 65)) return;
+    if (this.tryPlayCustomSfx('shoot', 0.72)) return;
     const ctx = this.ensureContext();
     if (!ctx) return;
     this.playFilteredNoise(ctx, 0.09, 'bandpass', pitch * 1.9, pitch * 0.8, 0.045, 0.25, 2.5);
@@ -603,6 +694,7 @@ export class AudioSystem {
 
   playHit(isCrit = false): void {
     if (!this.canPlay('hit', 50)) return;
+    if (this.tryPlayCustomSfx(isCrit ? 'crit_hit' : 'hit', isCrit ? 0.85 : 0.7)) return;
     const ctx = this.ensureContext();
     if (!ctx) return;
     this.playFilteredNoise(
@@ -630,6 +722,7 @@ export class AudioSystem {
 
   playPickup(): void {
     if (!this.canPlay('pickup', 38)) return;
+    if (this.tryPlayCustomSfx('pickup', 0.65)) return;
     const ctx = this.ensureContext();
     if (!ctx) return;
     const nowMs = performance.now();
@@ -656,6 +749,7 @@ export class AudioSystem {
   }
 
   playLevelUp(): void {
+    if (this.tryPlayCustomSfx('level_up', 0.9)) return;
     const ctx = this.ensureContext();
     if (!ctx) return;
     [220, 293.66, 349.23, 440].forEach((freq, idx) => {
@@ -665,6 +759,7 @@ export class AudioSystem {
 
   playHeavyImpact(): void {
     if (!this.canPlay('impact', 120, false)) return;
+    if (this.tryPlayCustomSfx('heavy_impact', 0.9)) return;
     const ctx = this.ensureContext();
     if (!ctx) return;
     this.playFilteredNoise(ctx, 0.24, 'lowpass', 620, 120, 0.16, 0.45, 0.9);
@@ -702,6 +797,7 @@ export class AudioSystem {
 
   playHover(): void {
     if (!this.canPlay('hover', 65, false)) return;
+    if (this.tryPlayCustomSfx('ui_hover', 0.45)) return;
     const ctx = this.ensureContext();
     if (!ctx) return;
     // Soft muffled lowpass velvet transient
@@ -710,6 +806,7 @@ export class AudioSystem {
 
   playClick(): void {
     if (!this.canPlay('click', 55, false)) return;
+    if (this.tryPlayCustomSfx('ui_click', 0.8)) return;
     const ctx = this.ensureContext();
     if (!ctx) return;
     this.playFilteredNoise(ctx, 0.045, 'bandpass', 680, 260, 0.042, 0.22, 1.8);
@@ -728,6 +825,7 @@ export class AudioSystem {
 
   playDash(): void {
     if (!this.canPlay('dash', 150, false)) return;
+    if (this.tryPlayCustomSfx('dash', 0.8)) return;
     const ctx = this.ensureContext();
     if (!ctx) return;
     this.playFilteredNoise(ctx, 0.16, 'bandpass', 950, 320, 0.08, 0.25, 1.5);
@@ -735,6 +833,7 @@ export class AudioSystem {
 
   playBreak(): void {
     if (!this.canPlay('break', 70)) return;
+    if (this.tryPlayCustomSfx('break_prop', 0.85)) return;
     const ctx = this.ensureContext();
     if (!ctx) return;
     this.playFilteredNoise(ctx, 0.16, 'bandpass', 720, 190, 0.11, 0.3, 1.2);
@@ -744,6 +843,7 @@ export class AudioSystem {
     this.musicStarted = false;
     this.forgeActive = false;
     this.activeMenuTrack = null;
+    this.activeMoodTrackKey = null;
     clearTimeout(this.musicTimer);
     clearTimeout(this.forgeTimer);
     clearInterval(this.menuAudioFadeTimer);
@@ -752,6 +852,18 @@ export class AudioSystem {
       el.src = '';
     }
     this.menuTracks.clear();
+    for (const el of this.moodTracks.values()) {
+      el.pause();
+      el.src = '';
+    }
+    this.moodTracks.clear();
+    for (const pool of this.sfxPool.values()) {
+      for (const el of pool) {
+        el.pause();
+        el.src = '';
+      }
+    }
+    this.sfxPool.clear();
     if (this.ctx) {
       void this.ctx.close().catch(() => {});
       this.ctx = null;

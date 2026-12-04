@@ -195,7 +195,7 @@ export function buildAstralGroundGlow(textures: ProceduralTexturePack): AstralGr
   const accentColor = new THREE.Color(0xe03848);
 
   const underLight = new THREE.PointLight(accentColor.getHex(), 0.72, 9.5, 1.0);
-  underLight.position.set(0, 0.35, 0.88);
+  underLight.position.set(0, 0.35, 0);
   root.add(underLight);
 
   const auraSprites: THREE.Sprite[] = [];
@@ -210,30 +210,31 @@ export function buildAstralGroundGlow(textures: ProceduralTexturePack): AstralGr
   const baseAura = new THREE.Mesh(new THREE.PlaneGeometry(16, 16), baseAuraMat);
   baseAura.rotation.x = -Math.PI / 2;
   baseAura.position.set(0, 0.018, 0.05);
+  baseAura.visible = false;
 
   const bodyAuraMat = new THREE.SpriteMaterial({
     map: textures.radialGlow,
     color: accentColor,
     transparent: true,
-    opacity: 0.24,
+    opacity: 0.11,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
   });
   const bodyAura = new THREE.Sprite(bodyAuraMat);
-  bodyAura.position.set(0, 1.1, -1.8);
-  bodyAura.scale.set(10.5, 8.5, 1);
+  bodyAura.position.set(0, 1.45, 0);
+  bodyAura.scale.set(3.4, 2.3, 1);
 
   const coreWhiteAuraMat = new THREE.SpriteMaterial({
     map: textures.radialGlow,
     color: 0xffffff,
     transparent: true,
-    opacity: 0.10,
+    opacity: 0.05,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
   });
   const coreWhiteAura = new THREE.Sprite(coreWhiteAuraMat);
-  coreWhiteAura.position.set(0, 1.0, -0.65);
-  coreWhiteAura.scale.set(4.5, 4.0, 1);
+  coreWhiteAura.position.set(0, 1.35, 0);
+  coreWhiteAura.scale.set(2.0, 1.5, 1);
 
   root.add(baseAura, bodyAura, coreWhiteAura);
   auraSprites.push(bodyAura, coreWhiteAura);
@@ -352,19 +353,16 @@ export function animateAstralGroundGlow(
   glow.underLight.intensity = 0.72 * pulse + flare * 0.35;
 
   if (glow.floorGlowMesh) {
-    const fg = glow.floorGlowMesh;
-    const s = 1 + Math.sin(time * 1.2) * 0.04 + flare * 0.1;
-    fg.scale.set(s, s, 1);
-    (fg.material as THREE.MeshBasicMaterial).opacity = 0.40 * pulse;
+    glow.floorGlowMesh.visible = false;
   }
   if (glow.auraSprites[0]) {
     const s1 = glow.auraSprites[0];
-    s1.scale.set(10.5 + Math.cos(time * 0.9) * 0.35, 8.5 + Math.sin(time * 1.0) * 0.3, 1);
-    (s1.material as THREE.SpriteMaterial).opacity = 0.24 * pulse;
+    s1.scale.set(3.4 + Math.cos(time * 0.9) * 0.16, 2.3 + Math.sin(time * 1.0) * 0.14, 1);
+    (s1.material as THREE.SpriteMaterial).opacity = 0.12 * pulse;
   }
   if (glow.auraSprites[1]) {
     const s2 = glow.auraSprites[1];
-    (s2.material as THREE.SpriteMaterial).opacity = 0.10 * pulse;
+    (s2.material as THREE.SpriteMaterial).opacity = 0.05 * pulse;
   }
 
   const posAttr = glow.starPoints.geometry.getAttribute('position') as THREE.BufferAttribute;
@@ -1915,10 +1913,19 @@ export function buildHeroRig(
     cape.add(capeLower);
     torsoPivot.add(cape);
 
-    head.position.set(0, 0.58, 0);
+    const astroCollar = new THREE.Mesh(new THREE.CylinderGeometry(0.056, 0.078, 0.036, 24), astroClothMat);
+    astroCollar.scale.set(1.06, 1, 0.90);
+    astroCollar.position.y = 0.540;
+    const astroCollarRim = new THREE.Mesh(new THREE.TorusGeometry(0.058, 0.0075, 8, 26), astroGoldMat);
+    astroCollarRim.rotation.x = Math.PI / 2;
+    astroCollarRim.scale.set(1.06, 0.90, 1);
+    astroCollarRim.position.y = 0.557;
+    torsoPivot.add(astroCollar, astroCollarRim);
+
+    head.position.set(0, 0.566, 0);
     torsoPivot.add(head);
-    const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.05, 0.09, 18), saintSkinMat);
-    neck.position.y = 0.025;
+    const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.041, 0.052, 0.135, 18), saintSkinMat);
+    neck.position.y = 0.0;
     head.add(neck);
 
     const skull = new THREE.Mesh(weldSeamNormals(new THREE.SphereGeometry(0.132, 32, 26, -Math.PI / 2)), astroFaceMat);
@@ -2677,21 +2684,13 @@ export function animateHeroRig(rig: HeroRig, p: HeroAnimParams): void {
   const runeFlare = bladeInspectSample ? bladeInspectSample.runeFlare * poseEnv : 0;
   updateWeaponDissolveVisuals(rig, wantsWeapon, inShowcase, runeFlare, p.time, dt);
 
-  // Saint sacred floor circle during Prayer Clasp + subtle halo
+  // Floor magic circles disabled under characters' feet
   const saintPrayerSample =
     p.heroId === 'saint' && p.inPause && emote === 'saint_prayer_clasp'
       ? computeSaintPrayerCycle(rig.poseElapsed)
       : null;
   if (rig.saintPrayerCircle) {
-    const showCircle = saintPrayerSample !== null && saintPrayerSample.claspBlend > 0.02;
-    rig.saintPrayerCircle.visible = showCircle;
-    if (showCircle && saintPrayerSample) {
-      const cScale = 0.72 + saintPrayerSample.claspBlend * 0.30 + Math.sin(p.time * 2.4) * 0.025;
-      rig.saintPrayerCircle.scale.set(cScale, cScale, 1);
-      rig.saintPrayerCircle.rotation.z = p.time * 0.35;
-      (rig.saintPrayerCircle.material as THREE.MeshBasicMaterial).opacity =
-        0.92 * saintPrayerSample.claspBlend * poseEnv;
-    }
+    rig.saintPrayerCircle.visible = false;
   }
   if (rig.saintHaloPivot) {
     const showHalo =

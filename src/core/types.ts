@@ -128,6 +128,8 @@ export interface HeroDefinition {
   };
 }
 
+export type ZoneDebuffType = 'none' | 'miasma' | 'curse' | 'corrosion' | 'void_one_hit';
+
 export interface ZoneDefinition {
   id: number;
   key: string;
@@ -136,7 +138,7 @@ export interface ZoneDefinition {
   accentColor: number;
   arenaRadius: number;
   requiredRelicLevel: number;
-  debuffType: 'none' | 'miasma' | 'curse' | 'corrosion' | 'void_one_hit';
+  debuffType: ZoneDebuffType;
   debuffStrength: number;
   mobPool: [EnemyType, EnemyType, EnemyType];
   miniBoss1: EnemyType;

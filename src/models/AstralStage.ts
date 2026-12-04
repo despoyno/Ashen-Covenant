@@ -14,8 +14,15 @@ export interface AstralStage {
   sigilInnerMesh: THREE.Mesh;
   groundMistMesh: THREE.Mesh;
   groundMistMat: THREE.ShaderMaterial;
-  fogLayers: THREE.Mesh[];
-  fogMats: THREE.ShaderMaterial[];
+  mistArcs: THREE.Mesh[];
+  mistArcMats: THREE.ShaderMaterial[];
+  partyMistArcs: THREE.Mesh[];
+  partyMistArcMats: THREE.ShaderMaterial[];
+  structureFogUniforms: {
+    uCustomFogColor: { value: THREE.Color };
+    uCustomFogDensity: { value: number };
+    uRimColor: { value: THREE.Color };
+  };
   skyBackdrop: THREE.Mesh;
   skyMat: THREE.ShaderMaterial;
   zoneVistaMesh: THREE.Mesh;
@@ -28,9 +35,9 @@ export interface AstralStage {
     mat: THREE.MeshBasicMaterial;
     timer: number;
     cooldown: number;
-    startX: number;
+    angle: number;
     startY: number;
-    vx: number;
+    tanSpeed: number;
     vy: number;
   }>;
   accentColor: THREE.Color;
@@ -53,13 +60,15 @@ const _q = new THREE.Vector4();
 
 const WATER_VERTEX_SHADER = /* glsl */ `
   uniform mat4 uTextureMatrix;
-  varying vec2 vWorldXZ;
+  varying vec2 vStageXZ;
   varying vec2 vUv;
   varying vec4 vReflCoord;
+  varying vec3 vWorldPos;
   void main() {
     vUv = uv;
+    vStageXZ = vec2(position.x, -position.y);
     vec4 worldPos = modelMatrix * vec4(position, 1.0);
-    vWorldXZ = worldPos.xz;
+    vWorldPos = worldPos.xyz;
     vReflCoord = uTextureMatrix * vec4(position, 1.0);
     gl_Position = projectionMatrix * viewMatrix * worldPos;
   }
@@ -69,6 +78,7 @@ const WATER_FRAGMENT_SHADER = /* glsl */ `
   uniform float uTime;
   uniform vec3 uAccentColor;
   uniform vec3 uHorizonFogColor;
+  uniform float uWaterFogDensity;
   uniform vec2 uHero0;
   uniform vec2 uHero1;
   uniform vec2 uHero2;
@@ -80,9 +90,10 @@ const WATER_FRAGMENT_SHADER = /* glsl */ `
   uniform float uHasReflection;
   uniform float uPartyVistaActive;
 
-  varying vec2 vWorldXZ;
+  varying vec2 vStageXZ;
   varying vec2 vUv;
   varying vec4 vReflCoord;
+  varying vec3 vWorldPos;
 
   float hash21(vec2 p) {
     p = fract(p * vec2(123.34, 456.21));
@@ -117,7 +128,6 @@ const WATER_FRAGMENT_SHADER = /* glsl */ `
     return v;
   }
 
-  // Smooth circular pinpoint glints on water (zero square/rectangular cells)
   float waterSparkle(vec2 uv, float t) {
     vec2 i = floor(uv);
     vec2 f = fract(uv);
@@ -132,156 +142,128 @@ const WATER_FRAGMENT_SHADER = /* glsl */ `
 
   float footRing(vec2 p, vec2 center, float t) {
     float d = length(p - center);
-    float ring1 = sin(d * 13.0 - t * 2.6) * exp(-d * 1.15);
-    float ring2 = sin(d * 20.0 - t * 3.4 + 1.2) * exp(-d * 1.75);
-    return (ring1 * 0.6 + ring2 * 0.4) * smoothstep(2.9, 0.08, d);
+    float ring1 = sin(d * 13.0 - t * 2.6) * exp(-d * 1.25);
+    float ring2 = sin(d * 20.0 - t * 3.4 + 1.2) * exp(-d * 1.85);
+    return (ring1 * 0.6 + ring2 * 0.4) * smoothstep(2.7, 0.08, d);
   }
 
   float waveHeight(vec2 p, float t) {
-    // Broad swells + horizontal water wavelets for authentic dark fantasy mirror ripples
-    float h = sin(p.x * 1.15 + t * 0.85) * cos(p.y * 1.45 - t * 0.72) * 0.24;
-    h += sin(p.y * 4.4 + p.x * 0.55 - t * 1.35) * 0.11;
-    h += fbm(vec2(p.x * 0.52, p.y * 1.15) + vec2(t * 0.14, -t * 0.09)) * 0.48;
+    float h = sin(p.x * 1.15 + t * 0.85) * cos(p.y * 1.45 - t * 0.72) * 0.22;
+    h += sin(p.y * 4.4 + p.x * 0.55 - t * 1.35) * 0.10;
+    h += fbm(vec2(p.x * 0.52, p.y * 1.15) + vec2(t * 0.14, -t * 0.09)) * 0.45;
     return h;
   }
 
   void main() {
-    vec2 p = vWorldXZ;
-    float dist = length(p);
+    vec2 p = vStageXZ;
+    float camDist = length(vWorldPos - cameraPosition);
 
-    // Finite-difference surface normal for fluid shader wave highlights & reflection distortion
     float eps = 0.08;
     float h0 = waveHeight(p, uTime);
     float hx = waveHeight(p + vec2(eps, 0.0), uTime);
     float hz = waveHeight(p + vec2(0.0, eps), uTime);
     vec2 grad = vec2(hx - h0, hz - h0) / eps;
-    vec3 nrm = normalize(vec3(-grad.x * 0.26, 1.0, -grad.y * 0.26));
+    vec3 nrm = normalize(vec3(-grad.x * 0.24, 1.0, -grad.y * 0.24));
 
-    float rippleSum = footRing(p, uHero0, uTime) * 0.45
-                    + footRing(p, uHero1, uTime + 1.1) * 0.45
-                    + footRing(p, uHero2, uTime + 2.2) * 0.45
-                    + footRing(p, uActiveHero, uTime * 1.12) * 0.85;
+    float rippleSum = 0.0;
+    if (uPartyVistaActive > 0.5) {
+      rippleSum = footRing(p, uHero0, uTime) * 0.30
+                + footRing(p, uHero1, uTime + 1.1) * 0.30
+                + footRing(p, uHero2, uTime + 2.2) * 0.30
+                + footRing(p, uActiveHero, uTime * 1.12) * 0.52;
+    } else {
+      rippleSum = footRing(p, uActiveHero, uTime * 1.12) * 0.52;
+    }
 
     if (uRippleAge >= 0.0 && uRippleAge < 2.2) {
       float rd = length(p - uRippleOrigin);
       float front = uRippleAge * 3.4;
       float band = exp(-pow((rd - front) * 3.2, 2.0)) * (1.0 - uRippleAge / 2.2);
-      rippleSum += sin((rd - front) * 16.0) * band * 1.3;
+      rippleSum += sin((rd - front) * 16.0) * band * 1.0;
     }
 
-    vec2 reflUv = p * 0.22 + grad * 0.18 + vec2(rippleSum * 0.04, 0.0);
+    vec2 reflUv = p * 0.22 + grad * 0.16 + vec2(rippleSum * 0.035, 0.0);
     float cloudRefl = fbm(reflUv + vec2(uTime * 0.045, -uTime * 0.02));
-    float causticBand = smoothstep(0.42, 0.82, fbm(p * 0.48 - vec2(uTime * 0.12, uTime * 0.08)));
+    float causticBand = smoothstep(0.46, 0.86, fbm(p * 0.48 - vec2(uTime * 0.12, uTime * 0.08)));
 
-    // Deep obsidian mirror water + soft horizon sky reflection
-    vec3 baseWater = mix(vec3(0.012, 0.016, 0.028), vec3(0.009, 0.012, 0.022), uPartyVistaActive);
+    // Deep obsidian mirror water (linear values matched for ACES + sRGB output)
+    vec3 baseWater = mix(vec3(0.0016, 0.0024, 0.0052), vec3(0.0014, 0.0020, 0.0044), uPartyVistaActive);
     vec3 skyTint = mix(
-      mix(vec3(0.045, 0.062, 0.125), uAccentColor * 0.42, 0.34),
-      uHorizonFogColor * 0.82,
+      mix(uHorizonFogColor * 0.52, uAccentColor * 0.09, 0.14),
+      uHorizonFogColor * 0.58,
       uPartyVistaActive
     );
-    float fresnel = smoothstep(1.2, 24.0, dist);
-    vec3 col = mix(baseWater, skyTint, fresnel * 0.44 + cloudRefl * 0.16);
+    float fresnel = smoothstep(1.5, 18.0, camDist);
+    vec3 col = mix(baseWater, skyTint, fresnel * 0.24 + cloudRefl * 0.06);
 
-    // Real-time Planar Water Reflection (heroes + distant arches/astrolabe/nebula/mist)
+    // Real-time Planar Water Reflection (fades softly as close fog thickens)
     if (uHasReflection > 0.5 && vReflCoord.w > 0.001) {
       vec2 projUv = vReflCoord.xy / vReflCoord.w;
       vec2 distort = vec2(
-        grad.x * 0.013 + rippleSum * 0.008,
-        grad.y * 0.028 + rippleSum * 0.012
+        grad.x * 0.012 + rippleSum * 0.007,
+        grad.y * 0.024 + rippleSum * 0.011
       );
       vec2 sampleUv = clamp(projUv + distort, vec2(0.002), vec2(0.998));
       vec3 reflCol = texture2D(uReflectionTex, sampleUv).rgb;
-      float reflStrength = mix(0.36, 0.72, fresnel) * mix(0.85, 1.12, uPartyVistaActive);
-      // Horizontal ripple streak modulation so reflected silhouettes shimmer across water waves
-      float streak = 0.82 + 0.18 * sin(p.y * 5.6 + grad.y * 3.0 - uTime * 1.1);
+      float reflDistFade = mix(
+        smoothstep(28.0, 5.8, camDist),
+        smoothstep(16.0, 5.1, camDist),
+        uPartyVistaActive
+      );
+      float reflStrength = mix(0.46, 0.78, fresnel) * reflDistFade * mix(0.92, 1.05, uPartyVistaActive);
+      float streak = 0.85 + 0.15 * sin(p.y * 5.6 + grad.y * 2.8 - uTime * 1.1);
       col = mix(col, reflCol * streak, clamp(reflStrength, 0.0, 0.88));
     }
 
-    // Directional sky sheen & smooth circular reflected stars
-    float specWave = pow(max(0.0, dot(nrm, normalize(vec3(0.28, 0.88, -0.38)))), 14.0);
-    float shimmer = max(0.0, rippleSum) * 0.34 + specWave * 0.20 + causticBand * 0.08 * fresnel;
-    vec3 shimmerTint = mix(mix(vec3(0.76, 0.86, 1.0), uAccentColor, 0.48), vec3(0.74, 0.80, 0.94), uPartyVistaActive * 0.65);
-    col += shimmerTint * shimmer * uDetailLevel;
+    float specWave = pow(max(0.0, nrm.y), 18.0) * (0.35 + 0.65 * fresnel);
+    float shimmer = max(0.0, rippleSum) * 0.14 + specWave * 0.04 + causticBand * 0.028 * fresnel;
+    vec3 shimmerTint = mix(mix(vec3(0.55, 0.68, 0.92), uAccentColor, 0.30), vec3(0.54, 0.62, 0.78), uPartyVistaActive * 0.65);
+    col += shimmerTint * shimmer * uDetailLevel * (1.0 - smoothstep(9.0, 22.0, camDist) * uPartyVistaActive);
 
-    float sparkles = waterSparkle(p * 1.7 + grad * 0.45, uTime) * 0.50
-                   + waterSparkle(p * 3.1 - vec2(uTime * 0.05, 0.0), uTime + 1.9) * 0.32;
-    vec3 sparkleCol = mix(mix(vec3(0.92, 0.94, 1.0), uAccentColor, 0.25), vec3(0.98, 0.87, 0.64), uPartyVistaActive * 0.72);
-    col += sparkleCol * sparkles * (1.0 - smoothstep(14.0, 34.0, dist)) * uDetailLevel;
+    float sparkles = waterSparkle(p * 1.7 + grad * 0.45, uTime) * 0.26
+                   + waterSparkle(p * 3.1 - vec2(uTime * 0.05, 0.0), uTime + 1.9) * 0.14;
+    vec3 sparkleCol = mix(mix(vec3(0.85, 0.88, 1.0), uAccentColor, 0.20), vec3(0.92, 0.80, 0.58), uPartyVistaActive * 0.72);
+    col += sparkleCol * sparkles * (1.0 - smoothstep(10.0, 22.0, camDist)) * uDetailLevel;
 
-    // Chromatic underglow beneath active hero
-    float activeDist = length(p - uActiveHero);
-    float heroPool = exp(-activeDist * activeDist * 0.36);
-    col += uAccentColor * heroPool * mix(0.36, 0.28, uPartyVistaActive);
+    // Continuous camera-space volumetric depth fog starting cleanly right behind heroes
+    float fogStart = mix(4.8, 5.4, uPartyVistaActive);
+    float depthFog = 1.0 - exp(-pow(max(0.0, camDist - fogStart) * uWaterFogDensity, 1.40));
+    float horizonLock = mix(smoothstep(32.0, 54.0, camDist), smoothstep(17.5, 26.5, camDist), uPartyVistaActive);
+    depthFog = clamp(max(depthFog, horizonLock), 0.0, 1.0);
 
-    // Blend far horizon smoothly into horizon mist so water meets vista with zero hard seam
-    float horizonMistBlend = smoothstep(22.0, 42.0, dist);
-    col = mix(col, uHorizonFogColor * 0.72, horizonMistBlend * 0.78);
+    // Subtle swirling surface mist modulated inside the fog envelope (zero hard ring edges)
+    float mistCurl = fbm(p * 0.24 + vec2(uTime * 0.032, -uTime * 0.018));
+    float mistCurl2 = fbm(p * 0.52 - vec2(uTime * 0.022, uTime * 0.026));
+    float mistTex = mistCurl * 0.65 + mistCurl2 * 0.35;
+    float mistEnvelope = depthFog * (1.0 - depthFog * 0.65) * uPartyVistaActive;
+    vec3 targetFogColor = uHorizonFogColor * (1.0 + mistTex * mistEnvelope * 0.28);
 
-    float edgeFade = smoothstep(43.5, 34.0, dist);
-    gl_FragColor = vec4(col, 0.96 * edgeFade + 0.04);
+    col = mix(col, targetFogColor, depthFog);
+
+    gl_FragColor = vec4(col, 1.0);
+    #include <tonemapping_fragment>
+    #include <colorspace_fragment>
   }
 `;
 
-// Low-lying swirling horizon mist right over the water surface
+// Ground-hugging shader kept unused (hidden) so no second floor plane ever creates a seam over water
 const GROUND_MIST_VERTEX_SHADER = /* glsl */ `
-  varying vec2 vWorldXZ;
+  varying vec2 vStageXZ;
   void main() {
+    vStageXZ = vec2(position.x, -position.y);
     vec4 worldPos = modelMatrix * vec4(position, 1.0);
-    vWorldXZ = worldPos.xz;
     gl_Position = projectionMatrix * viewMatrix * worldPos;
   }
 `;
 
 const GROUND_MIST_FRAGMENT_SHADER = /* glsl */ `
-  uniform float uTime;
-  uniform vec3 uColor;
-  uniform float uOpacity;
-  varying vec2 vWorldXZ;
-
-  float hash21(vec2 p) {
-    p = fract(p * vec2(127.1, 311.7));
-    p += dot(p, p + 34.5);
-    return fract(p.x * p.y);
-  }
-
-  float noise(vec2 p) {
-    vec2 i = floor(p);
-    vec2 f = fract(p);
-    f = f * f * (3.0 - 2.0 * f);
-    return mix(
-      mix(hash21(i), hash21(i + vec2(1.0, 0.0)), f.x),
-      mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), f.x),
-      f.y
-    );
-  }
-
-  float fbm(vec2 p) {
-    float v = 0.0;
-    float a = 0.5;
-    for (int i = 0; i < 4; i++) {
-      v += a * noise(p);
-      p = p * 2.02 + vec2(7.3, 4.1);
-      a *= 0.5;
-    }
-    return v;
-  }
-
   void main() {
-    float r = length(vWorldXZ);
-    float innerFade = smoothstep(5.5, 13.5, r);
-    float outerFade = smoothstep(37.5, 25.0, r);
-    vec2 uv1 = vWorldXZ * vec2(0.11, 0.16) + vec2(uTime * 0.045, -uTime * 0.018);
-    vec2 uv2 = vWorldXZ * vec2(0.21, 0.28) - vec2(uTime * 0.032, uTime * 0.022);
-    float mist = fbm(uv1) * 0.62 + fbm(uv2) * 0.38;
-    float wisps = smoothstep(0.30, 0.80, mist);
-    float alpha = wisps * innerFade * outerFade * uOpacity;
-    gl_FragColor = vec4(uColor, alpha);
+    discard;
   }
 `;
 
-// Seamless 360-degree cylindrical fog shader: samples noise using periodic circle coords (cos/sin) so zero vertical tear!
-const FOG_VERTEX_SHADER = /* glsl */ `
+// Feathered atmospheric mist wisps hovering above y=0 (strictly alpha=0 at vUv.y=0 so zero floor line!)
+const MIST_ARC_VERTEX_SHADER = /* glsl */ `
   varying vec2 vUv;
   varying vec3 vLocalPos;
   void main() {
@@ -291,11 +273,14 @@ const FOG_VERTEX_SHADER = /* glsl */ `
   }
 `;
 
-const FOG_FRAGMENT_SHADER = /* glsl */ `
+const MIST_ARC_FRAGMENT_SHADER = /* glsl */ `
   uniform float uTime;
   uniform float uSpeed;
   uniform float uOpacity;
-  uniform vec3 uColor;
+  uniform vec3 uHorizonFogColor;
+  uniform vec3 uCrestColor;
+  uniform float uArcFade;
+  uniform float uSeedOffset;
   varying vec2 vUv;
   varying vec3 vLocalPos;
 
@@ -336,33 +321,50 @@ const FOG_FRAGMENT_SHADER = /* glsl */ `
   }
 
   void main() {
-    float angle = atan(vLocalPos.z, vLocalPos.x) - uTime * uSpeed;
-    vec3 samplePos = vec3(cos(angle) * 2.4, vUv.y * 2.8, sin(angle) * 2.4);
-    float n = fbm3(samplePos);
-    float n2 = fbm3(samplePos * 1.7 + vec3(uTime * uSpeed * 0.35, 0.4, -uTime * uSpeed * 0.25));
-    float density = smoothstep(0.30, 0.78, n * 0.65 + n2 * 0.35);
+    // Softly feather only the top & side edges; bottom extends below y=0 and is Z-clipped by waterMesh so mist touches water seamlessly!
+    float maskY = smoothstep(1.0, 0.20, vUv.y);
+    float maskX = uArcFade > 0.5
+      ? smoothstep(0.0, 0.22, vUv.x) * smoothstep(1.0, 0.78, vUv.x)
+      : 1.0;
+    if (maskY <= 0.002 || maskX <= 0.002) discard;
 
-    // Smooth vertical mist fade only (horizontal wraps continuously across 360 degrees with zero borders)
-    float maskY = smoothstep(0.0, 0.22, vUv.y) * smoothstep(1.0, 0.28, vUv.y);
-    float alpha = density * maskY * uOpacity;
-    gl_FragColor = vec4(uColor, alpha);
+    float angle = atan(vLocalPos.z, vLocalPos.x) - uTime * uSpeed;
+    vec3 p = vec3(cos(angle) * 2.0 + uSeedOffset, vUv.y * 1.65, sin(angle) * 2.0 - uSeedOffset * 0.7);
+    vec3 warp = vec3(
+      fbm3(p + vec3(0.4, 0.8, 1.2)),
+      fbm3(p + vec3(3.1, 1.7, 0.5)) * 0.45,
+      fbm3(p + vec3(2.2, 4.1, 2.9))
+    );
+    float n = fbm3(p + 1.15 * warp);
+    // Denser, smoother atmospheric veil near the water (low vUv.y) breaking into curling wisps higher up
+    float lowDensityBoost = smoothstep(0.55, 0.12, vUv.y) * 0.48;
+    float wisp = clamp(smoothstep(0.16, 0.76, n) + lowDensityBoost, 0.0, 1.0);
+    float crest = smoothstep(0.32, 0.84, n);
+
+    vec3 col = mix(uHorizonFogColor, uCrestColor, 0.25 + crest * 0.52);
+    float alpha = clamp(wisp * maskY * maskX * uOpacity, 0.0, 0.78);
+    gl_FragColor = vec4(col, alpha);
+    #include <tonemapping_fragment>
+    #include <colorspace_fragment>
   }
 `;
 
-// Seamless 360-degree celestial sky dome: pure normalized 3D direction vectors (zero UV seam anywhere!)
+// Seamless 360-degree celestial sky dome with camera-relative analytic height fog
 const SKY_VERTEX_SHADER = /* glsl */ `
-  varying vec3 vDir;
+  varying vec3 vWorldPos;
   void main() {
-    vDir = normalize(position);
-    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+    vec4 wp = modelMatrix * vec4(position, 1.0);
+    vWorldPos = wp.xyz;
+    gl_Position = projectionMatrix * viewMatrix * wp;
   }
 `;
 
 const SKY_FRAGMENT_SHADER = /* glsl */ `
   uniform float uTime;
   uniform vec3 uAccentColor;
+  uniform vec3 uHorizonColor;
   uniform float uPartyVistaActive;
-  varying vec3 vDir;
+  varying vec3 vWorldPos;
 
   float hash31(vec3 p) {
     p = fract(p * vec3(443.897, 441.423, 437.195));
@@ -407,49 +409,66 @@ const SKY_FRAGMENT_SHADER = /* glsl */ `
   }
 
   void main() {
-    vec3 dir = normalize(vDir);
-    float elev = clamp(dir.y * 0.5 + 0.5, 0.0, 1.0);
+    vec3 dir = normalize(vWorldPos - cameraPosition);
+    float rayY = dir.y;
+    float h = max(0.0, rayY);
+    float elev = clamp(rayY * 0.5 + 0.5, 0.0, 1.0);
 
-    vec3 topHero = vec3(0.012, 0.015, 0.032);
-    vec3 midHero = mix(vec3(0.032, 0.040, 0.082), uAccentColor * 0.22, 0.34);
-    vec3 horHero = mix(vec3(0.056, 0.066, 0.118), uAccentColor * 0.30, 0.38);
+    vec3 topHero = vec3(0.0024, 0.0036, 0.0092);
+    vec3 midHero = mix(uHorizonColor * 0.78, uAccentColor * 0.06, 0.14);
 
-    // Nocturnal indigo-charcoal night sky matched to party vista artwork
-    vec3 topVista = vec3(0.012, 0.014, 0.024);
-    vec3 midVista = vec3(0.026, 0.032, 0.052);
-    vec3 horVista = vec3(0.058, 0.072, 0.108);
+    vec3 topVista = vec3(0.0032, 0.0046, 0.0095);
+    vec3 midVista = mix(uHorizonColor * 0.86, vec3(0.012, 0.018, 0.032), 0.38);
 
     vec3 topCol = mix(topHero, topVista, uPartyVistaActive);
     vec3 midCol = mix(midHero, midVista, uPartyVistaActive);
-    vec3 horCol = mix(horHero, horVista, uPartyVistaActive);
+    vec3 horCol = uHorizonColor;
 
-    vec3 col = mix(horCol, midCol, smoothstep(0.46, 0.68, elev));
-    col = mix(col, topCol, smoothstep(0.66, 0.94, elev));
+    vec3 skyCol = mix(midCol, topCol, smoothstep(0.55, 0.92, elev));
 
-    // Seamless diagonal galactic nebula dust band via 3D coordinates
-    float bandAxis = dot(dir, normalize(vec3(0.55, 0.72, -0.42)));
-    float nebulaMask = exp(-bandAxis * bandAxis * 7.5) * smoothstep(0.38, 0.60, elev);
+    // 360-degree balanced overhead celestial nebula
+    float bandA = dot(dir, normalize(vec3(0.50, 0.74, -0.45)));
+    float bandB = dot(dir, normalize(vec3(-0.50, 0.74, 0.45)));
+    float nebulaArc = max(exp(-bandA * bandA * 6.5), exp(-bandB * bandB * 6.5));
+    float nebulaMask = nebulaArc * smoothstep(0.54, 0.72, elev);
     float dust = noise3(dir * 5.2 + vec3(uTime * 0.012, 0.0, -uTime * 0.008));
-    vec3 nebCol = mix(mix(vec3(0.14, 0.18, 0.34), uAccentColor * 0.48, 0.42), vec3(0.12, 0.15, 0.26), uPartyVistaActive);
-    col += nebCol * nebulaMask * dust * 0.46;
+    vec3 nebCol = mix(mix(vec3(0.04, 0.06, 0.14), uAccentColor * 0.16, 0.34), vec3(0.035, 0.05, 0.10), uPartyVistaActive);
+    skyCol += nebCol * nebulaMask * dust * 0.36;
 
-    // Tiny crisp round stars (multi-scale, completely seamless across 360 degrees)
     float s1 = starLayer(dir, 58.0, 0.955);
     float s2 = starLayer(dir + vec3(0.31, 0.17, 0.47), 92.0, 0.968);
-    float skyFade = smoothstep(0.44, 0.56, elev);
-    vec3 starTint = mix(vec3(0.95, 0.94, 1.0), vec3(1.0, 0.93, 0.78), uPartyVistaActive);
-    col += starTint * (s1 * 0.9 + s2 * 0.65) * skyFade;
+    float starFade = smoothstep(0.08, 0.28, h);
+    vec3 starTint = mix(vec3(0.90, 0.90, 1.0), vec3(0.98, 0.88, 0.68), uPartyVistaActive);
+    skyCol += starTint * (s1 * 0.72 + s2 * 0.50) * starFade;
+
+    // Continuous analytic exponential height fog matching waterMesh 1:1 at rayY <= 0.0 (zero horizon seam!)
+    float heightFalloff = mix(10.5, 5.2, uPartyVistaActive);
+    float baseHeightFog = rayY <= 0.0 ? 1.0 : exp(-pow(h * heightFalloff, 1.22));
+
+    // Drifting volumetric mist wisps gently rising from horizon into night sky
+    vec3 mistCoord = vec3(dir.x * 3.8 + uTime * 0.022, h * 9.5 - uTime * 0.012, dir.z * 3.8 - uTime * 0.015);
+    float billow = noise3(mistCoord) * 0.62 + noise3(mistCoord * 2.15 + vec3(4.1, 1.7, 2.9)) * 0.38;
+    float billowEnv = smoothstep(0.005, 0.07, h) * exp(-h * mix(7.5, 4.0, uPartyVistaActive));
+    float skyFog = clamp(baseHeightFog + billow * billowEnv * mix(0.22, 0.42, uPartyVistaActive), 0.0, 1.0);
+    vec3 fogShade = horCol * (1.0 + billow * billowEnv * mix(0.06, 0.16, uPartyVistaActive));
+
+    vec3 col = mix(skyCol, fogShade, skyFog);
 
     gl_FragColor = vec4(col, 1.0);
+    #include <tonemapping_fragment>
+    #include <colorspace_fragment>
   }
 `;
 
-// Distant Curved Horizon Vista Panorama (for party_setup: ruins, nebula, constellations, astrolabe + mist above waterline)
+// Distant Curved Horizon Vista Panorama (for party_setup)
 const ZONE_VISTA_VERTEX_SHADER = /* glsl */ `
   varying vec2 vUv;
+  varying vec3 vWorldPos;
   void main() {
     vUv = uv;
-    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+    vec4 wp = modelMatrix * vec4(position, 1.0);
+    vWorldPos = wp.xyz;
+    gl_Position = projectionMatrix * viewMatrix * wp;
   }
 `;
 
@@ -460,6 +479,7 @@ const ZONE_VISTA_FRAGMENT_SHADER = /* glsl */ `
   uniform vec3 uFogColor;
   uniform float uTime;
   varying vec2 vUv;
+  varying vec3 vWorldPos;
 
   float hash(vec2 p) {
     return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
@@ -479,38 +499,154 @@ const ZONE_VISTA_FRAGMENT_SHADER = /* glsl */ `
   void main() {
     if (uHasTex < 0.5) discard;
 
+    vec3 dir = normalize(vWorldPos - cameraPosition);
+    float h = max(0.0, dir.y);
+
     if (uIsPartyVista > 0.5) {
-      // CylinderGeometry u=0 is on +X (right), u=1 is on -X (left); flip horizontally so ruins are left & astrolabe is right.
-      // Crop bottom 41.5% (2D painted water) & top 1.5% border so 3D water handles real-time reflections cleanly.
-      vec2 sampleUv = vec2(1.0 - vUv.x, mix(0.415, 0.985, vUv.y));
+      vec2 sampleUv = vec2(1.0 - vUv.x, mix(0.435, 0.985, vUv.y));
       vec3 texCol = texture2D(uTex, sampleUv).rgb;
 
-      // Subtle living horizon mist shimmer along the waterline
-      float mistDrift = noise(vec2(sampleUv.x * 7.5 + uTime * 0.035, vUv.y * 6.0));
-      float baseMistZone = 1.0 - smoothstep(0.0, 0.20, vUv.y);
-      vec3 col = mix(texCol, uFogColor, baseMistZone * (0.28 + mistDrift * 0.22));
+      float mistDrift1 = noise(vec2(sampleUv.x * 5.2 + uTime * 0.025, vUv.y * 4.0 - uTime * 0.01));
+      float mistDrift2 = noise(vec2(sampleUv.x * 9.5 - uTime * 0.032, vUv.y * 7.5));
+      float mistPattern = mistDrift1 * 0.62 + mistDrift2 * 0.38;
 
-      // Smooth seamless blending into the 360° sky dome at left/right/top and gently into water mist at bottom
-      float sideMask = smoothstep(0.0, 0.11, vUv.x) * smoothstep(1.0, 0.89, vUv.x);
-      float topMask = smoothstep(1.0, 0.78, vUv.y);
-      float bottomMask = smoothstep(0.0, 0.04, vUv.y);
+      // Match the exact analytic sky height fog so distant silhouettes emerge organically from deep mist
+      float skyFog = dir.y <= 0.0 ? 1.0 : exp(-pow(h * 5.2, 1.22));
+      float aerialHaze = mix(0.56, 0.86, 1.0 - vUv.y) + mistPattern * 0.12;
+      float totalFog = clamp(max(aerialHaze, skyFog), 0.0, 0.98);
+      vec3 col = mix(texCol, uFogColor, totalFog);
+
+      // Zero visibility below eye horizon so vista never creates an edge on water/reflection
+      float sideMask = smoothstep(0.0, 0.18, vUv.x) * smoothstep(1.0, 0.82, vUv.x);
+      float topMask = smoothstep(1.0, 0.70, vUv.y);
+      float bottomMask = smoothstep(0.08, 0.38, vUv.y) * smoothstep(0.005, 0.055, dir.y);
       float alpha = sideMask * topMask * bottomMask;
       gl_FragColor = vec4(col, alpha);
+      #include <tonemapping_fragment>
+      #include <colorspace_fragment>
       return;
     }
 
     vec3 texCol = texture2D(uTex, vUv).rgb;
     float fogNoise = noise(vUv * vec2(5.5, 3.0) + vec2(uTime * 0.05, 0.0));
-    float lowFogMask = smoothstep(0.0, 0.42, vUv.y);
+    float lowFogMask = smoothstep(0.05, 0.44, vUv.y);
     float edgeMask = smoothstep(0.0, 0.24, vUv.x) * smoothstep(1.0, 0.76, vUv.x)
-                   * smoothstep(0.0, 0.22, vUv.y) * smoothstep(1.0, 0.72, vUv.y);
+                   * smoothstep(0.05, 0.24, vUv.y) * smoothstep(1.0, 0.72, vUv.y);
 
     float mistFactor = clamp(0.46 + (1.0 - lowFogMask) * 0.44 + (fogNoise - 0.5) * 0.16, 0.35, 0.94);
     vec3 blended = mix(texCol * 0.85, uFogColor, mistFactor);
     float alpha = edgeMask * (0.48 + lowFogMask * 0.24);
     gl_FragColor = vec4(blended, alpha);
+    #include <tonemapping_fragment>
+    #include <colorspace_fragment>
   }
 `;
+
+const STRUCTURE_VERTEX_SHADER = /* glsl */ `
+  varying vec3 vWorldPos;
+  varying vec3 vWorldNormal;
+  void main() {
+    vec4 wp = modelMatrix * vec4(position, 1.0);
+    vWorldPos = wp.xyz;
+    vWorldNormal = normalize(mat3(modelMatrix) * normal);
+    gl_Position = projectionMatrix * viewMatrix * wp;
+  }
+`;
+
+const STRUCTURE_FRAGMENT_SHADER = /* glsl */ `
+  uniform vec3 uBaseColor;
+  uniform vec3 uCustomFogColor;
+  uniform vec3 uRimColor;
+  uniform float uCustomFogDensity;
+  varying vec3 vWorldPos;
+  varying vec3 vWorldNormal;
+
+  void main() {
+    vec3 n = normalize(vWorldNormal);
+    vec3 v = normalize(cameraPosition - vWorldPos);
+    float topLight = clamp(n.y * 0.5 + 0.5, 0.0, 1.0);
+    float fresnel = pow(1.0 - max(0.0, dot(n, v)), 3.2);
+    vec3 stoneCol = uBaseColor * (0.42 + 0.58 * topLight) + uRimColor * fresnel * 0.05;
+
+    float camDist = length(vWorldPos - cameraPosition);
+    float distFog = 1.0 - exp(-pow(max(0.0, camDist - 6.0) * uCustomFogDensity, 1.25));
+    float rayY = (vWorldPos.y - cameraPosition.y) / max(1.0, camDist);
+    float heightFog = (rayY <= 0.0 ? 1.0 : exp(-pow(max(0.0, rayY) * 10.5, 1.22))) * smoothstep(8.0, 22.0, camDist);
+    float groundMist = smoothstep(1.6, -0.1, vWorldPos.y) * 0.68;
+    float totalFog = clamp(max(distFog, max(heightFog * 0.88, groundMist * smoothstep(6.0, 14.0, camDist))), 0.0, 0.94);
+
+    vec3 finalCol = mix(stoneCol, uCustomFogColor, totalFog);
+    gl_FragColor = vec4(finalCol, 1.0);
+    #include <tonemapping_fragment>
+    #include <colorspace_fragment>
+  }
+`;
+
+function createStructureMistMaterial(
+  baseHex: number,
+  sharedUniforms: {
+    uCustomFogColor: { value: THREE.Color };
+    uCustomFogDensity: { value: number };
+    uRimColor: { value: THREE.Color };
+  }
+): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uBaseColor: { value: new THREE.Color(baseHex) },
+      uCustomFogColor: sharedUniforms.uCustomFogColor,
+      uCustomFogDensity: sharedUniforms.uCustomFogDensity,
+      uRimColor: sharedUniforms.uRimColor,
+    },
+    vertexShader: STRUCTURE_VERTEX_SHADER,
+    fragmentShader: STRUCTURE_FRAGMENT_SHADER,
+  });
+}
+
+function buildGothicPillar(
+  height: number,
+  radius: number,
+  mat: THREE.Material,
+  brokenTop = false
+): THREE.Group {
+  const g = new THREE.Group();
+  const basePlinth = new THREE.Mesh(new THREE.CylinderGeometry(radius * 1.45, radius * 1.65, 0.55, 8), mat);
+  basePlinth.position.y = 0.275;
+  const shaft = new THREE.Mesh(
+    new THREE.CylinderGeometry(radius * (brokenTop ? 0.86 : 0.92), radius * 1.12, height, 8),
+    mat
+  );
+  shaft.position.y = 0.55 + height * 0.5;
+  g.add(basePlinth, shaft);
+
+  if (!brokenTop) {
+    const cap = new THREE.Mesh(new THREE.CylinderGeometry(radius * 1.38, radius * 0.96, 0.36, 8), mat);
+    cap.position.y = 0.55 + height + 0.18;
+    g.add(cap);
+  }
+  return g;
+}
+
+function buildSanctuaryArch(
+  span: number,
+  height: number,
+  mat: THREE.Material,
+  broken = false
+): THREE.Group {
+  const g = new THREE.Group();
+  const half = span * 0.5;
+  const left = buildGothicPillar(height, 0.36, mat, false);
+  left.position.set(-half, 0, 0);
+  const right = buildGothicPillar(broken ? height * 0.78 : height, 0.36, mat, broken);
+  right.position.set(half, 0, 0);
+
+  const archArc = broken ? Math.PI * 0.64 : Math.PI;
+  const archSpan = new THREE.Mesh(new THREE.TorusGeometry(half, 0.28, 7, 20, archArc), mat);
+  archSpan.position.set(0, height + 0.55, 0);
+  if (broken) archSpan.rotation.z = 0.32;
+
+  g.add(left, right, archSpan);
+  return g;
+}
 
 export function getHeroThemeHex(heroId: HeroId): number {
   if (heroId === 'saint') return 0xf4c44e;
@@ -518,9 +654,18 @@ export function getHeroThemeHex(heroId: HeroId): number {
   return 0xe83b4c;
 }
 
+export function getAstralHorizonHex(heroId: HeroId, partyVistaActive: boolean): number {
+  if (partyVistaActive) return 0x1e283b;
+  const base = new THREE.Color(0x0e1628);
+  const accent = new THREE.Color(getHeroThemeHex(heroId));
+  base.lerp(accent, 0.07);
+  return base.getHex();
+}
+
 export function buildAstralStage(textures: ProceduralTexturePack, isSoftwareGl = false): AstralStage {
   const root = new THREE.Group();
   const accentColor = new THREE.Color(0xe83b4c);
+  const initialHorizon = new THREE.Color(getAstralHorizonHex('paladin', false));
   const rtSize = isSoftwareGl ? 384 : 768;
   const reflectionRT = new THREE.WebGLRenderTarget(rtSize, rtSize, {
     minFilter: THREE.LinearFilter,
@@ -531,12 +676,19 @@ export function buildAstralStage(textures: ProceduralTexturePack, isSoftwareGl =
   const reflectionCamera = new THREE.PerspectiveCamera();
   const textureMatrix = new THREE.Matrix4();
 
-  // Layer 1: Pure GLSL Mirror Water Floor with Real-Time Planar Reflections
+  const structureFogUniforms = {
+    uCustomFogColor: { value: initialHorizon.clone() },
+    uCustomFogDensity: { value: 0.048 },
+    uRimColor: { value: accentColor.clone() },
+  };
+
+  // Layer 1: Wide Mirror Water Floor dissolving seamlessly far outside the camera frustum
   const waterMat = new THREE.ShaderMaterial({
     uniforms: {
       uTime: { value: 0 },
       uAccentColor: { value: accentColor.clone() },
-      uHorizonFogColor: { value: new THREE.Color(0x1f283c) },
+      uHorizonFogColor: { value: initialHorizon.clone() },
+      uWaterFogDensity: { value: 0.032 },
       uHero0: { value: new THREE.Vector2(-2.05, -0.35) },
       uHero1: { value: new THREE.Vector2(0, 0) },
       uHero2: { value: new THREE.Vector2(2.05, -0.35) },
@@ -551,16 +703,18 @@ export function buildAstralStage(textures: ProceduralTexturePack, isSoftwareGl =
     },
     vertexShader: WATER_VERTEX_SHADER,
     fragmentShader: WATER_FRAGMENT_SHADER,
-    transparent: true,
-    depthWrite: false,
+    transparent: false,
+    depthWrite: true,
   });
-  const waterMesh = new THREE.Mesh(new THREE.PlaneGeometry(88, 88, 1, 1), waterMat);
+  const waterMesh = new THREE.Mesh(new THREE.PlaneGeometry(160, 160, 1, 1), waterMat);
   waterMesh.rotation.x = -Math.PI / 2;
-  waterMesh.position.y = 0.002;
+  waterMesh.position.y = -0.002;
+  waterMesh.renderOrder = 0;
   root.add(waterMesh);
 
-  // Active Hero Floor Magic Circle Sigil
+  // Hidden sigil group (no magic circles under heroes' feet)
   const sigilGroup = new THREE.Group();
+  sigilGroup.visible = false;
   sigilGroup.position.set(0, 0.015, 0);
   const sigilOuterMesh = new THREE.Mesh(
     new THREE.PlaneGeometry(3.2, 3.2),
@@ -575,7 +729,6 @@ export function buildAstralStage(textures: ProceduralTexturePack, isSoftwareGl =
     })
   );
   sigilOuterMesh.rotation.x = -Math.PI / 2;
-
   const sigilInnerMesh = new THREE.Mesh(
     new THREE.RingGeometry(1.18, 1.24, 64),
     new THREE.MeshBasicMaterial({
@@ -597,6 +750,7 @@ export function buildAstralStage(textures: ProceduralTexturePack, isSoftwareGl =
     uniforms: {
       uTime: { value: 0 },
       uAccentColor: { value: accentColor.clone() },
+      uHorizonColor: { value: initialHorizon.clone() },
       uPartyVistaActive: { value: 0.0 },
     },
     vertexShader: SKY_VERTEX_SHADER,
@@ -604,16 +758,17 @@ export function buildAstralStage(textures: ProceduralTexturePack, isSoftwareGl =
     side: THREE.BackSide,
     depthWrite: false,
   });
-  const skyBackdrop = new THREE.Mesh(new THREE.SphereGeometry(52, 48, 28), skyMat);
+  const skyBackdrop = new THREE.Mesh(new THREE.SphereGeometry(84, 48, 28), skyMat);
+  skyBackdrop.renderOrder = -10;
   root.add(skyBackdrop);
 
-  // Distant Curved Panorama Horizon Vista (replaces primitives in party_setup!)
+  // Distant Curved Panorama Horizon Vista (party_setup)
   const zoneVistaMat = new THREE.ShaderMaterial({
     uniforms: {
       uTex: { value: null },
       uHasTex: { value: 0.0 },
       uIsPartyVista: { value: 0.0 },
-      uFogColor: { value: new THREE.Color(0x1b2334) },
+      uFogColor: { value: initialHorizon.clone() },
       uTime: { value: 0.0 },
     },
     vertexShader: ZONE_VISTA_VERTEX_SHADER,
@@ -622,106 +777,147 @@ export function buildAstralStage(textures: ProceduralTexturePack, isSoftwareGl =
     depthWrite: false,
     side: THREE.DoubleSide,
   });
-  // Wide curved panorama behind the heroes (-Z side, facing +Z toward camera)
-  const zoneVistaGeo = new THREE.CylinderGeometry(34, 34, 16.5, 64, 1, true, Math.PI * 0.72, Math.PI * 0.56);
+  const zoneVistaGeo = new THREE.CylinderGeometry(35, 35, 16.5, 64, 1, true, Math.PI * 0.72, Math.PI * 0.56);
   const zoneVistaMesh = new THREE.Mesh(zoneVistaGeo, zoneVistaMat);
-  zoneVistaMesh.position.set(0, 7.95, 0);
+  zoneVistaMesh.position.set(0, 7.85, 0);
   zoneVistaMesh.visible = false;
+  zoneVistaMesh.renderOrder = -5;
   root.add(zoneVistaMesh);
 
-  // Layer 3b: Ruined Stone Arch Silhouette & Astrolabe Rings (hidden in party_setup when panorama vista is active)
-  const ruinMat = new THREE.MeshStandardMaterial({
-    color: 0x11131b,
-    roughness: 0.92,
-    metalness: 0.08,
-  });
+  // Layer 3b: Multi-Depth Sculpted Sanctuary Ruins & Astrolabe using matching linear depth fog
+  const ruinMat = createStructureMistMaterial(0x060912, structureFogUniforms);
+
   const ruinsGroup = new THREE.Group();
-  ruinsGroup.position.set(-6.8, 0, -11.5);
-  ruinsGroup.rotation.y = 0.28;
 
-  const colGeo = new THREE.BoxGeometry(0.95, 5.2, 0.95);
-  const leftPillar = new THREE.Mesh(colGeo, ruinMat);
-  leftPillar.position.set(-1.35, 2.6, 0);
-  const rightPillar = new THREE.Mesh(new THREE.BoxGeometry(0.95, 4.6, 0.95), ruinMat);
-  rightPillar.position.set(1.35, 2.3, 0);
-  const archSpan = new THREE.Mesh(new THREE.TorusGeometry(1.35, 0.42, 8, 22, Math.PI), ruinMat);
-  archSpan.position.set(0, 4.85, 0);
+  const midFrontArch = buildSanctuaryArch(2.6, 3.8, ruinMat, false);
+  midFrontArch.position.set(-7.6, -0.1, -13.5);
+  midFrontArch.rotation.y = 0.34;
 
-  const farArch = new THREE.Group();
-  farArch.position.set(3.2, -0.2, -3.5);
-  farArch.scale.setScalar(0.62);
-  const fp1 = new THREE.Mesh(colGeo, ruinMat);
-  fp1.position.set(-1.1, 2.4, 0);
-  const fp2 = new THREE.Mesh(colGeo, ruinMat);
-  fp2.position.set(1.1, 2.4, 0);
-  const fa = new THREE.Mesh(new THREE.TorusGeometry(1.1, 0.34, 8, 18, Math.PI), ruinMat);
-  fa.position.set(0, 4.6, 0);
-  farArch.add(fp1, fp2, fa);
-  ruinsGroup.add(leftPillar, rightPillar, archSpan, farArch);
+  const farFrontArch = buildSanctuaryArch(2.2, 3.6, ruinMat, true);
+  farFrontArch.position.set(-4.2, -0.1, -22.5);
+  farFrontArch.rotation.y = -0.15;
+
+  const midRearArch = buildSanctuaryArch(2.5, 3.6, ruinMat, true);
+  midRearArch.position.set(7.8, -0.1, 14.0);
+  midRearArch.rotation.y = Math.PI + 0.30;
+
+  const farRearArch = buildSanctuaryArch(2.2, 3.5, ruinMat, false);
+  farRearArch.position.set(-6.5, -0.1, 22.8);
+  farRearArch.rotation.y = Math.PI - 0.22;
+
+  const sidePillarW = buildGothicPillar(3.1, 0.32, ruinMat, true);
+  sidePillarW.position.set(-16.2, -0.1, 2.5);
+  const sidePillarE = buildGothicPillar(2.9, 0.30, ruinMat, true);
+  sidePillarE.position.set(16.8, -0.1, -3.2);
+
+  ruinsGroup.add(midFrontArch, farFrontArch, midRearArch, farRearArch, sidePillarW, sidePillarE);
   root.add(ruinsGroup);
 
   const astrolabeGroup = new THREE.Group();
-  astrolabeGroup.position.set(6.8, 3.8, -12.5);
-  const astroDarkMat = new THREE.MeshStandardMaterial({
-    color: 0x1a1e2a,
-    roughness: 0.55,
-    metalness: 0.65,
-  });
-  const astroCore = new THREE.Mesh(new THREE.SphereGeometry(0.68, 20, 16), ruinMat);
-  const ring1 = new THREE.Mesh(new THREE.TorusGeometry(2.15, 0.085, 10, 48), astroDarkMat);
-  const ring2 = new THREE.Mesh(new THREE.TorusGeometry(1.68, 0.065, 10, 44), astroDarkMat);
-  const ring3 = new THREE.Mesh(new THREE.TorusGeometry(1.22, 0.048, 8, 36), astroDarkMat);
+  astrolabeGroup.position.set(9.8, 3.8, -18.5);
+  const astroDarkMat = createStructureMistMaterial(0x080d19, structureFogUniforms);
+  const astroCore = new THREE.Mesh(new THREE.SphereGeometry(0.65, 20, 16), ruinMat);
+  const ring1 = new THREE.Mesh(new THREE.TorusGeometry(2.15, 0.08, 10, 48), astroDarkMat);
+  const ring2 = new THREE.Mesh(new THREE.TorusGeometry(1.68, 0.06, 10, 44), astroDarkMat);
+  const ring3 = new THREE.Mesh(new THREE.TorusGeometry(1.22, 0.045, 8, 36), astroDarkMat);
   ring1.rotation.set(0.45, 0.2, 0.3);
   ring2.rotation.set(-0.6, 0.8, 0.1);
   ring3.rotation.set(0.9, -0.35, 0.5);
   astrolabeGroup.add(astroCore, ring1, ring2, ring3);
   root.add(astrolabeGroup);
 
-  // Layer 2a: Low-lying drifting water-surface horizon mist ring (blends foreground water into distant mist bank)
+  // Kept hidden: eliminates any secondary floor disc cutting across the mirror water
   const groundMistMat = new THREE.ShaderMaterial({
     uniforms: {
       uTime: { value: 0 },
-      uColor: { value: new THREE.Color(0x3a4962) },
-      uOpacity: { value: 0.42 },
+      uHorizonFogColor: { value: initialHorizon.clone() },
+      uCrestColor: { value: new THREE.Color(0x28364e) },
+      uOpacity: { value: 0.0 },
+      uScale: { value: 0.15 },
+      uSpeed: { value: 0.04 },
+      uFogDensity: { value: 0.032 },
     },
     vertexShader: GROUND_MIST_VERTEX_SHADER,
     fragmentShader: GROUND_MIST_FRAGMENT_SHADER,
     transparent: true,
     depthWrite: false,
-    side: THREE.DoubleSide,
   });
-  const groundMistMesh = new THREE.Mesh(new THREE.RingGeometry(4.8, 38.0, 72, 1), groundMistMat);
-  groundMistMesh.rotation.x = -Math.PI / 2;
-  groundMistMesh.position.y = 0.045;
+  const groundMistMesh = new THREE.Mesh(new THREE.PlaneGeometry(4, 4, 1, 1), groundMistMat);
+  groundMistMesh.visible = false;
   root.add(groundMistMesh);
 
-  // Layer 2b: Seamless 360-degree Cylindrical Mist Rings
-  const fogLayers: THREE.Mesh[] = [];
-  const fogMats: THREE.ShaderMaterial[] = [];
-  const fogConfigs = [
-    { y: 2.35, r: 26.5, h: 6.8, speed: 0.055, opacity: 0.46 },
-    { y: 1.25, r: 16.5, h: 4.2, speed: 0.085, opacity: 0.36 },
-    { y: 0.62, r: 9.2, h: 2.3, speed: 0.115, opacity: 0.24 },
+  // Kept hidden: avoids floor-intersecting cylinder seams over water (replaced by continuous volumetric sky/water fog)
+  const mistArcs: THREE.Mesh[] = [];
+  const mistArcMats: THREE.ShaderMaterial[] = [];
+  const mistConfigs = [
+    { y: 2.0, r: 15.5, h: 5.0, speed: 0.042, opacity: 0.0, seed: 1.3 },
+    { y: 2.9, r: 23.5, h: 6.8, speed: -0.028, opacity: 0.0, seed: 5.1 },
   ];
-  for (const cfg of fogConfigs) {
-    const fMat = new THREE.ShaderMaterial({
+  for (let idx = 0; idx < mistConfigs.length; idx++) {
+    const cfg = mistConfigs[idx];
+    const mMat = new THREE.ShaderMaterial({
       uniforms: {
         uTime: { value: 0 },
         uSpeed: { value: cfg.speed },
         uOpacity: { value: cfg.opacity },
-        uColor: { value: new THREE.Color(0x36445c) },
+        uHorizonFogColor: { value: initialHorizon.clone() },
+        uCrestColor: { value: new THREE.Color(0x283750) },
+        uArcFade: { value: 0.0 },
+        uSeedOffset: { value: cfg.seed },
       },
-      vertexShader: FOG_VERTEX_SHADER,
-      fragmentShader: FOG_FRAGMENT_SHADER,
+      vertexShader: MIST_ARC_VERTEX_SHADER,
+      fragmentShader: MIST_ARC_FRAGMENT_SHADER,
       transparent: true,
       depthWrite: false,
       side: THREE.BackSide,
     });
-    const fMesh = new THREE.Mesh(new THREE.CylinderGeometry(cfg.r, cfg.r, cfg.h, 64, 1, true), fMat);
-    fMesh.position.set(0, cfg.y, 0);
-    root.add(fMesh);
-    fogLayers.push(fMesh);
-    fogMats.push(fMat);
+    const mMesh = new THREE.Mesh(new THREE.CylinderGeometry(cfg.r, cfg.r, cfg.h, 64, 1, true), mMat);
+    mMesh.position.set(0, cfg.y, 0);
+    mMesh.visible = false;
+    mMesh.renderOrder = 4 - idx;
+    root.add(mMesh);
+    mistArcs.push(mMesh);
+    mistArcMats.push(mMat);
+  }
+
+  // Layer 2c: Close volumetric-style 3D fog banks in party_setup (start right behind heroes, Z-clipped cleanly by waterMesh)
+  const partyMistArcs: THREE.Mesh[] = [];
+  const partyMistArcMats: THREE.ShaderMaterial[] = [];
+  const partyArcConfigs = [
+    { y: 1.70, r: 4.8, h: 4.6, speed: 0.052, opacity: 0.32, seed: 2.2 },
+    { y: 2.25, r: 7.4, h: 5.7, speed: -0.038, opacity: 0.44, seed: 7.4 },
+    { y: 2.85, r: 10.8, h: 6.9, speed: 0.028, opacity: 0.56, seed: 12.1 },
+    { y: 3.45, r: 15.6, h: 8.1, speed: -0.020, opacity: 0.66, seed: 18.6 },
+    { y: 4.10, r: 22.0, h: 9.4, speed: 0.014, opacity: 0.74, seed: 24.3 },
+  ];
+  for (let idx = 0; idx < partyArcConfigs.length; idx++) {
+    const cfg = partyArcConfigs[idx];
+    const pMat = new THREE.ShaderMaterial({
+      uniforms: {
+        uTime: { value: 0 },
+        uSpeed: { value: cfg.speed },
+        uOpacity: { value: cfg.opacity },
+        uHorizonFogColor: { value: initialHorizon.clone() },
+        uCrestColor: { value: new THREE.Color(0x4a5e7d) },
+        uArcFade: { value: 1.0 },
+        uSeedOffset: { value: cfg.seed },
+      },
+      vertexShader: MIST_ARC_VERTEX_SHADER,
+      fragmentShader: MIST_ARC_FRAGMENT_SHADER,
+      transparent: true,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    const pMesh = new THREE.Mesh(
+      new THREE.CylinderGeometry(cfg.r, cfg.r, cfg.h, 64, 1, true, Math.PI * 0.48, Math.PI * 1.04),
+      pMat
+    );
+    pMesh.position.set(0, cfg.y, 0);
+    pMesh.visible = false;
+    pMesh.renderOrder = 9 - idx;
+    root.add(pMesh);
+    partyMistArcs.push(pMesh);
+    partyMistArcMats.push(pMat);
   }
 
   // Layer 3c: Thin Sky Shooting Stars
@@ -744,14 +940,14 @@ export function buildAstralStage(textures: ProceduralTexturePack, isSoftwareGl =
       mat: mMat,
       timer: 0,
       cooldown: 1.5 + i * 3.1,
-      startX: -8 + i * 6.5,
+      angle: i * ((Math.PI * 2) / 3) - 0.8,
       startY: 11.5 + (i % 2) * 2.5,
-      vx: 13.5,
-      vy: -8.2,
+      tanSpeed: 0.42,
+      vy: -7.5,
     });
   }
 
-  // Wire planar reflection pass onto waterMesh (mirrors heroes, vista, mist, stars into the water)
+  // Planar reflection pass onto waterMesh
   waterMesh.onBeforeRender = (renderer, scene, camera) => {
     if (!root.visible || !waterMesh.visible) return;
     waterMesh.updateMatrixWorld();
@@ -785,7 +981,6 @@ export function buildAstralStage(textures: ProceduralTexturePack, isSoftwareGl =
     textureMatrix.multiply(reflectionCamera.matrixWorldInverse);
     textureMatrix.multiply(waterMesh.matrixWorld);
 
-    // Oblique clip plane at water surface y = 0
     _reflectorPlane.setFromNormalAndCoplanarPoint(_normal, _reflectorWorldPosition);
     _reflectorPlane.applyMatrix4(reflectionCamera.matrixWorldInverse);
     _clipPlane.set(
@@ -805,11 +1000,11 @@ export function buildAstralStage(textures: ProceduralTexturePack, isSoftwareGl =
     projMat.elements[10] = _clipPlane.z + 1.0 - 0.003;
     projMat.elements[14] = _clipPlane.w;
 
-    const prevSigilVis = sigilGroup.visible;
-    const prevGroundMistVis = groundMistMesh.visible;
     waterMesh.visible = false;
     sigilGroup.visible = false;
     groundMistMesh.visible = false;
+    for (const m of mistArcs) m.visible = false;
+    for (const p of partyMistArcs) p.visible = false;
 
     const currentRenderTarget = renderer.getRenderTarget();
     const currentXrEnabled = renderer.xr.enabled;
@@ -832,8 +1027,10 @@ export function buildAstralStage(textures: ProceduralTexturePack, isSoftwareGl =
     }
 
     waterMesh.visible = true;
-    sigilGroup.visible = prevSigilVis;
-    groundMistMesh.visible = prevGroundMistVis;
+    sigilGroup.visible = false;
+    groundMistMesh.visible = false;
+    for (const m of mistArcs) m.visible = false;
+    for (const p of partyMistArcs) p.visible = false;
     waterMat.uniforms.uHasReflection.value = 1.0;
   };
 
@@ -849,8 +1046,11 @@ export function buildAstralStage(textures: ProceduralTexturePack, isSoftwareGl =
     sigilInnerMesh,
     groundMistMesh,
     groundMistMat,
-    fogLayers,
-    fogMats,
+    mistArcs,
+    mistArcMats,
+    partyMistArcs,
+    partyMistArcMats,
+    structureFogUniforms,
     skyBackdrop,
     skyMat,
     zoneVistaMesh,
@@ -886,27 +1086,48 @@ export function setAstralStageTheme(stage: AstralStage, heroId: HeroId): void {
   (stage.sigilOuterMesh.material as THREE.MeshBasicMaterial).color.setHex(hex);
   (stage.sigilInnerMesh.material as THREE.MeshBasicMaterial).color.setHex(hex);
 
+  const horizonColor = new THREE.Color(getAstralHorizonHex(heroId, stage.partyVistaActive));
+  stage.waterMat.uniforms.uHorizonFogColor.value.copy(horizonColor);
+  stage.skyMat.uniforms.uHorizonColor.value.copy(horizonColor);
+  stage.zoneVistaMat.uniforms.uFogColor.value.copy(horizonColor);
+  stage.groundMistMat.uniforms.uHorizonFogColor.value.copy(horizonColor);
+  stage.structureFogUniforms.uCustomFogColor.value.copy(horizonColor);
+  stage.structureFogUniforms.uRimColor.value.setHex(hex);
+
+  const waterDensity = stage.partyVistaActive ? 0.145 : 0.042;
+  stage.waterMat.uniforms.uWaterFogDensity.value = waterDensity;
+  stage.groundMistMat.uniforms.uFogDensity.value = waterDensity;
+  stage.structureFogUniforms.uCustomFogDensity.value = stage.partyVistaActive ? 0.14 : 0.048;
+
   if (stage.partyVistaActive) {
-    const nocturnalMist = new THREE.Color(0x3a4760);
-    const horizonFog = new THREE.Color(0x1b2335);
-    stage.waterMat.uniforms.uHorizonFogColor.value.copy(horizonFog);
-    stage.groundMistMat.uniforms.uColor.value.copy(nocturnalMist);
-    stage.groundMistMat.uniforms.uOpacity.value = 0.52;
-    for (let i = 0; i < stage.fogMats.length; i++) {
-      stage.fogMats[i].uniforms.uColor.value.copy(nocturnalMist);
-      stage.fogMats[i].uniforms.uOpacity.value = i === 0 ? 0.56 : i === 1 ? 0.44 : 0.30;
+    const mistCrest = new THREE.Color(0x465a78);
+    stage.groundMistMat.uniforms.uCrestColor.value.copy(mistCrest);
+    stage.groundMistMat.uniforms.uOpacity.value = 0.0;
+
+    for (let i = 0; i < stage.mistArcMats.length; i++) {
+      stage.mistArcMats[i].uniforms.uHorizonFogColor.value.copy(horizonColor);
+      stage.mistArcMats[i].uniforms.uCrestColor.value.copy(mistCrest);
+      stage.mistArcMats[i].uniforms.uOpacity.value = 0.0;
+      if (stage.mistArcs[i]) stage.mistArcs[i].visible = false;
     }
-    stage.zoneVistaMat.uniforms.uFogColor.value.copy(horizonFog);
+
+    for (let i = 0; i < stage.partyMistArcMats.length; i++) {
+      stage.partyMistArcMats[i].uniforms.uHorizonFogColor.value.copy(horizonColor);
+      stage.partyMistArcMats[i].uniforms.uCrestColor.value.copy(mistCrest);
+      stage.partyMistArcMats[i].uniforms.uOpacity.value = 0.0;
+      if (stage.partyMistArcs[i]) stage.partyMistArcs[i].visible = false;
+    }
   } else {
-    const fogTint = new THREE.Color(0x1f283c).lerp(stage.accentColor, 0.24);
-    stage.waterMat.uniforms.uHorizonFogColor.value.copy(fogTint);
-    stage.groundMistMat.uniforms.uColor.value.copy(fogTint);
-    stage.groundMistMat.uniforms.uOpacity.value = 0.34;
-    for (let i = 0; i < stage.fogMats.length; i++) {
-      stage.fogMats[i].uniforms.uColor.value.copy(fogTint);
-      stage.fogMats[i].uniforms.uOpacity.value = i === 0 ? 0.44 : i === 1 ? 0.32 : 0.22;
+    const mistCrest = new THREE.Color(0x283750).lerp(stage.accentColor, 0.10);
+    stage.groundMistMat.uniforms.uCrestColor.value.copy(mistCrest);
+    stage.groundMistMat.uniforms.uOpacity.value = 0.0;
+
+    for (let i = 0; i < stage.mistArcMats.length; i++) {
+      stage.mistArcMats[i].uniforms.uHorizonFogColor.value.copy(horizonColor);
+      stage.mistArcMats[i].uniforms.uCrestColor.value.copy(mistCrest);
+      stage.mistArcMats[i].uniforms.uOpacity.value = 0.0;
+      if (stage.mistArcs[i]) stage.mistArcs[i].visible = false;
     }
-    stage.zoneVistaMat.uniforms.uFogColor.value.copy(fogTint);
   }
 }
 
@@ -915,6 +1136,12 @@ export function setAstralPartyVista(stage: AstralStage, tex: THREE.Texture | nul
   stage.partyVistaActive = active;
   stage.ruinsGroup.visible = !active;
   stage.astrolabeGroup.visible = !active;
+  for (const arc of stage.mistArcs) {
+    arc.visible = false;
+  }
+  for (const arc of stage.partyMistArcs) {
+    arc.visible = false;
+  }
   stage.waterMat.uniforms.uPartyVistaActive.value = active ? 1.0 : 0.0;
   stage.skyMat.uniforms.uPartyVistaActive.value = active ? 1.0 : 0.0;
   stage.zoneVistaMat.uniforms.uTex.value = tex;
@@ -931,6 +1158,9 @@ export function setAstralZoneVista(stage: AstralStage, tex: THREE.Texture | null
   stage.partyVistaActive = false;
   stage.ruinsGroup.visible = true;
   stage.astrolabeGroup.visible = true;
+  for (const arc of stage.partyMistArcs) {
+    arc.visible = false;
+  }
   stage.waterMat.uniforms.uPartyVistaActive.value = 0.0;
   stage.skyMat.uniforms.uPartyVistaActive.value = 0.0;
   stage.zoneVistaMat.uniforms.uTex.value = tex;
@@ -940,7 +1170,7 @@ export function setAstralZoneVista(stage: AstralStage, tex: THREE.Texture | null
 }
 
 export function triggerAstralRipple(stage: AstralStage, x: number, z: number): void {
-  stage.rippleOrigin.set(x, z);
+  stage.rippleOrigin.set(x - stage.root.position.x, z - stage.root.position.z);
   stage.rippleTime = 0;
 }
 
@@ -957,8 +1187,15 @@ export function animateAstralStage(
     stage.rippleTime += dt;
   }
 
+  const dx = activeX - stage.root.position.x;
+  const dz = activeZ - stage.root.position.z;
+  const cosR = Math.cos(-stage.root.rotation.y);
+  const sinR = Math.sin(-stage.root.rotation.y);
+  const localX = dx * cosR - dz * sinR;
+  const localZ = dx * sinR + dz * cosR;
+
   stage.waterMat.uniforms.uTime.value = time;
-  stage.waterMat.uniforms.uActiveHero.value.set(activeX, activeZ);
+  stage.waterMat.uniforms.uActiveHero.value.set(localX, localZ);
   stage.waterMat.uniforms.uRippleOrigin.value.copy(stage.rippleOrigin);
   stage.waterMat.uniforms.uRippleAge.value = stage.rippleTime;
   stage.waterMat.uniforms.uDetailLevel.value = waterShadersEnabled ? 1.0 : 0.35;
@@ -967,21 +1204,20 @@ export function animateAstralStage(
   stage.zoneVistaMat.uniforms.uTime.value = time;
   stage.groundMistMat.uniforms.uTime.value = time;
 
-  stage.sigilGroup.position.x = THREE.MathUtils.damp(stage.sigilGroup.position.x, activeX, 10, dt);
-  stage.sigilGroup.position.z = THREE.MathUtils.damp(stage.sigilGroup.position.z, activeZ, 10, dt);
-  stage.sigilOuterMesh.rotation.z = time * 0.24;
-  stage.sigilInnerMesh.rotation.z = -time * 0.42;
-  const sigilPulse = 0.65 + Math.sin(time * 2.1) * 0.12;
-  (stage.sigilOuterMesh.material as THREE.MeshBasicMaterial).opacity = sigilPulse;
+  stage.sigilGroup.visible = false;
 
-  for (const fm of stage.fogMats) {
-    fm.uniforms.uTime.value = time;
+  for (const mm of stage.mistArcMats) {
+    mm.uniforms.uTime.value = time;
+  }
+  for (const pm of stage.partyMistArcMats) {
+    pm.uniforms.uTime.value = time;
   }
 
   if (stage.astrolabeRings[0]) stage.astrolabeRings[0].rotation.z += dt * 0.14;
   if (stage.astrolabeRings[1]) stage.astrolabeRings[1].rotation.y -= dt * 0.19;
   if (stage.astrolabeRings[2]) stage.astrolabeRings[2].rotation.x += dt * 0.24;
 
+  const meteorR = 31.0;
   for (const m of stage.meteors) {
     if (m.cooldown > 0) {
       m.cooldown -= dt;
@@ -995,10 +1231,12 @@ export function animateAstralStage(
       m.mesh.visible = false;
       m.timer = 0;
       m.cooldown = 3.5 + Math.random() * 5.0;
-      m.startX = -14 + Math.random() * 18;
-      m.startY = 10.2 + Math.random() * 5.0;
+      m.angle = Math.random() * Math.PI * 2;
+      m.startY = 10.5 + Math.random() * 5.0;
     } else {
-      m.mesh.position.set(m.startX + m.vx * m.timer, m.startY + m.vy * m.timer, -32.0);
+      const a = m.angle + m.tanSpeed * m.timer;
+      m.mesh.position.set(Math.sin(a) * meteorR, m.startY + m.vy * m.timer, Math.cos(a) * meteorR);
+      m.mesh.rotation.y = a;
       m.mat.opacity = Math.sin(progress * Math.PI) * 0.72;
     }
   }

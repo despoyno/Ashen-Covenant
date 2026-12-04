@@ -300,3 +300,20 @@
   transform: translate(-50%, -50%);
   white-space: nowrap;
 }
+
+/* Gamepad / DualSense UI focus emphasis (Clair Obscur antique gold frame, zero pills) */
+[data-pad-focused="true"] {
+  outline: 2px solid #f4d28b !important;
+  outline-offset: 2px;
+  box-shadow:
+    0 0 0 1px rgba(244, 210, 139, 0.55),
+    0 0 18px rgba(229, 190, 112, 0.38),
+    inset 0 0 12px rgba(235, 198, 124, 0.14) !important;
+}
+
+input[type="range"][data-pad-focused="true"] {
+  outline: 2px solid #f4d28b !important;
+  outline-offset: 5px;
+  box-shadow: 0 0 16px rgba(229, 190, 112, 0.45) !important;
+}
+

@@ -390,7 +390,8 @@ const TiltUpgradeCard: React.FC<{
   choice: UpgradeChoice;
   lang: Language;
   onSelect: (ch: UpgradeChoice) => void;
-}> = ({ choice, lang, onSelect }) => {
+  isDefault?: boolean;
+}> = ({ choice, lang, onSelect, isDefault }) => {
   const [tilt, setTilt] = useState({ rx: 0, ry: 0, hover: false });
 
   const rarity = choice.canEvolve ? 'evolved' : choice.rarity ?? 'common';
@@ -410,6 +411,7 @@ const TiltUpgradeCard: React.FC<{
 
   return (
     <button
+      data-pad-default={isDefault ? 'true' : undefined}
       onClick={() => onSelect(choice)}
       onMouseMove={(e) => {
         const rect = e.currentTarget.getBoundingClientRect();
@@ -532,12 +534,13 @@ export const Modals: React.FC<ModalsProps> = ({
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
-            {snap.draftChoices.map((ch) => (
+            {snap.draftChoices.map((ch, idx) => (
               <TiltUpgradeCard
                 key={`${ch.kind}_${ch.id}`}
                 choice={ch}
                 lang={lang}
                 onSelect={onSelectDraft}
+                isDefault={idx === 0}
               />
             ))}
           </div>
@@ -580,6 +583,8 @@ export const Modals: React.FC<ModalsProps> = ({
             ))}
           </div>
           <button
+            data-pad-default="true"
+            data-pad-back="true"
             onClick={onClaimChest}
             className="co-btn-gold mt-7 w-full py-2.5 font-display text-sm font-bold tracking-[0.16em] uppercase transition-all"
           >
@@ -608,6 +613,8 @@ export const Modals: React.FC<ModalsProps> = ({
             {t(lang, snap.storyLoreKey)}
           </p>
           <button
+            data-pad-default="true"
+            data-pad-back="true"
             onClick={onClaimStoryRelic}
             className="co-btn-gold mt-7 w-full py-2.5 font-display text-sm font-bold tracking-[0.16em] uppercase transition-all"
           >
@@ -712,12 +719,13 @@ export const Modals: React.FC<ModalsProps> = ({
               </div>
             </div>
 
-            <nav className="flex flex-col gap-1.5">
+            <nav data-pad-tab-group="true" className="flex flex-col gap-1.5">
               {navTabs.map((tab) => {
                 const active = pauseTab === tab.id;
                 return (
                   <button
                     key={tab.id}
+                    data-pad-tab-active={active ? 'true' : 'false'}
                     onClick={() => {
                       onUiClick();
                       setPauseTab(tab.id);
@@ -745,6 +753,8 @@ export const Modals: React.FC<ModalsProps> = ({
 
           <div className="space-y-2.5 pt-4">
             <button
+              data-pad-default="true"
+              data-pad-back="true"
               onClick={onResume}
               className="co-btn-gold w-full py-3 font-display text-sm font-bold tracking-[0.16em] uppercase transition-all"
             >
@@ -1217,12 +1227,14 @@ export const Modals: React.FC<ModalsProps> = ({
 
           <div className="mt-5 flex gap-3">
             <button
+              data-pad-back="true"
               onClick={onAbandon}
               className="co-btn-ghost flex-1 py-2.5 font-display text-xs tracking-[0.16em] uppercase"
             >
               {t(lang, 'returnHub')}
             </button>
             <button
+              data-pad-default="true"
               onClick={onRestart}
               className="co-btn-gold flex-1 py-2.5 font-display text-xs font-bold tracking-[0.16em] uppercase"
             >
