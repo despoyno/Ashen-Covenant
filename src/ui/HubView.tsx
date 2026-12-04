@@ -11,6 +11,8 @@ import {
   Hammer,
   Lock,
   MapPin,
+  Maximize2,
+  Minimize2,
   Play,
   Shield,
   Skull,
@@ -51,6 +53,7 @@ import {
   isDifficultyUnlocked,
 } from '../systems/ZoneManager';
 import { SECONDARY_WEAPONS } from '../systems/UpgradeSystem';
+import { isFullscreenActive, isFullscreenSupported, subscribeFullscreenChange, toggleFullscreen } from '../systems/Fullscreen';
 import { tauriBridge } from '../systems/TauriBridge';
 import {
   ARTIFACTS,
@@ -99,6 +102,7 @@ interface HubViewProps {
   onSelectPauseEmote: (poseId: PauseEmoteKind) => void;
   onSetShopAudio: (active: boolean) => void;
   onMenuTrackChange?: (track: MenuTrackId) => void;
+  onExitSession?: () => void;
   onLoadActiveRunSlot?: (slotId: number) => void;
   onLoadAutosave?: () => void;
 }
@@ -198,6 +202,7 @@ export const HubView: React.FC<HubViewProps> = ({
   onSelectPauseEmote,
   onSetShopAudio,
   onMenuTrackChange,
+  onExitSession,
   onLoadActiveRunSlot,
   onLoadAutosave,
 }) => {
@@ -212,10 +217,15 @@ export const HubView: React.FC<HubViewProps> = ({
   const [autosaveMeta, setAutosaveMeta] = useState<SaveSlotMeta>(() => getAutosaveMeta());
   const [slotNotice, setSlotNotice] = useState<string | null>(null);
   const [exitNotice, setExitNotice] = useState<string | null>(null);
+  const [exited, setExited] = useState(false);
+  const [isFs, setIsFs] = useState(() => isFullscreenActive());
+  const fsSupported = isFullscreenSupported();
   const [selectedConstellationNode, setSelectedConstellationNode] = useState(0);
   const [merchantImgErr, setMerchantImgErr] = useState(false);
   const [merchantCustomFailed, setMerchantCustomFailed] = useState(false);
   const [zoneImgErr, setZoneImgErr] = useState(false);
+
+  useEffect(() => subscribeFullscreenChange(setIsFs), []);
 
   const dragRef = useRef<{ active: boolean; lastX: number }>({ active: false, lastX: 0 });
 
@@ -227,6 +237,11 @@ export const HubView: React.FC<HubViewProps> = ({
   const saveExists = hasExistingSave();
 
   useEffect(() => {
+    if (exited) {
+      onSetConstellationMode(false);
+      onScreenModeChange('none');
+      return;
+    }
     if (screen === 'character_inspect') {
       onScreenModeChange('character_inspect');
       onSetConstellationMode(charTab === 'constellation');
@@ -249,17 +264,21 @@ export const HubView: React.FC<HubViewProps> = ({
       onSetConstellationMode(false);
       onScreenModeChange('none');
     }
-  }, [screen, charTab, onScreenModeChange, onSetConstellationMode]);
+  }, [exited, screen, charTab, onScreenModeChange, onSetConstellationMode]);
 
   useEffect(() => {
-    onSetShopAudio(screen === 'shop');
+    onSetShopAudio(!exited && screen === 'shop');
     return () => onSetShopAudio(false);
-  }, [screen, onSetShopAudio]);
+  }, [exited, screen, onSetShopAudio]);
 
   useEffect(() => {
+    if (exited) {
+      onExitSession?.();
+      return;
+    }
     if (!onMenuTrackChange) return;
     onMenuTrackChange(screen === 'shop' ? 'shop' : 'main_menu');
-  }, [screen, onMenuTrackChange]);
+  }, [exited, screen, onMenuTrackChange, onExitSession]);
 
   // Escape key returns cleanly to the exact previous screen
   useEffect(() => {
@@ -496,6 +515,50 @@ export const HubView: React.FC<HubViewProps> = ({
   };
 
   // ==========================================================================
+  // 0. CLEAN BROWSER EXIT SCREEN (When browser/iframe blocks window.close())
+  // ==========================================================================
+  if (exited) {
+    return (
+      <div className="fixed inset-0 z-20 flex flex-col items-center justify-center overflow-hidden bg-[#060506] px-6 text-center text-[#e8decb]">
+        <ClairObscurAtmosphere />
+        <CornerFiligree corner="tl" className="fixed left-3 top-3 z-20 opacity-75" />
+        <CornerFiligree corner="tr" className="fixed right-3 top-3 z-20 opacity-75" />
+        <CornerFiligree corner="bl" className="fixed bottom-3 left-3 z-20 opacity-75" />
+        <CornerFiligree corner="br" className="fixed bottom-3 right-3 z-20 opacity-75" />
+
+        <div className="co-panel relative z-10 flex w-full max-w-md flex-col items-center p-8 shadow-[0_24px_64px_rgba(0,0,0,0.92)]">
+          <div className="font-display text-[11px] uppercase tracking-[0.3em] text-[#c7ab76]">
+            {t(lang, 'gameTitle')}
+          </div>
+          <h2 className="co-title-gold mt-2 font-display text-2xl font-bold tracking-[0.12em] uppercase">
+            {t(lang, 'exitScreenTitle')}
+          </h2>
+          <AstralRuleOrnament className="my-4 opacity-80" />
+          <p className="text-sm leading-relaxed text-[#cfc3ae]">
+            {t(lang, 'exitScreenBody')}
+          </p>
+          <button
+            type="button"
+            data-pad-default="true"
+            data-pad-back="true"
+            onMouseEnter={onUiHover}
+            onClick={() => {
+              setExited(false);
+              setExitNotice(null);
+              onUiClick();
+              onMenuTrackChange?.('main_menu');
+              window.focus();
+            }}
+            className="co-btn-gold mt-6 px-6 py-2.5 font-display text-xs font-bold tracking-[0.18em] uppercase"
+          >
+            {t(lang, 'exitReturnToMenuBtn')}
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  // ==========================================================================
   // 1. MAIN MENU (Clair Obscur: Expedition 33 Inspired Painterly Charcoal & Aged Gold)
   // ==========================================================================
   if (screen === 'main_menu') {
@@ -555,7 +618,9 @@ export const HubView: React.FC<HubViewProps> = ({
           onUiClick();
           const closed = tauriBridge.exitApp();
           if (!closed) {
-            setExitNotice(t(lang, 'menuExitNotice'));
+            onExitSession?.();
+            onScreenModeChange('none');
+            setExited(true);
           }
         },
       },
@@ -576,6 +641,23 @@ export const HubView: React.FC<HubViewProps> = ({
           />
         )}
         <ClairObscurAtmosphere />
+
+        {/* Top-right fullscreen toggle */}
+        {fsSupported && (
+          <button
+            type="button"
+            onMouseEnter={onUiHover}
+            onClick={() => {
+              onUiClick();
+              void toggleFullscreen();
+            }}
+            className="co-btn-ghost fixed right-5 top-5 z-20 flex h-9 w-9 items-center justify-center text-[#d8ccb8] hover:text-[#f7e2b2]"
+            aria-label={t(lang, 'settingFullscreen')}
+            title={`${t(lang, 'settingFullscreen')} (F11 / Alt+Enter)`}
+          >
+            {isFs ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
+          </button>
+        )}
 
         {/* Top Spacer */}
         <div className="h-4" />
@@ -733,6 +815,21 @@ export const HubView: React.FC<HubViewProps> = ({
             >
               {save.soundVolume > 0.05 ? <Volume2 className="h-4 w-4" /> : <VolumeX className="h-4 w-4" />}
             </button>
+            {fsSupported && (
+              <button
+                type="button"
+                onMouseEnter={onUiHover}
+                onClick={() => {
+                  onUiClick();
+                  void toggleFullscreen();
+                }}
+                className="text-[#d8ccb8] hover:text-[#f7e2b2] transition-colors"
+                aria-label={t(lang, 'settingFullscreen')}
+                title={`${t(lang, 'settingFullscreen')} (F11 / Alt+Enter)`}
+              >
+                {isFs ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
+              </button>
+            )}
           </div>
         </header>
 

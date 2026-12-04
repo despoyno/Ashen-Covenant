@@ -12,13 +12,6 @@ export class DualSenseAudioHaptics {
         return false;
       }
 
-      try {
-        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-        stream.getTracks().forEach((track) => track.stop());
-      } catch {
-        // Ignore mic permission decline and attempt device enumeration anyway
-      }
-
       const devices = await navigator.mediaDevices.enumerateDevices();
       const dsAudio = devices.find(
         (d) =>

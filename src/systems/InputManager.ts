@@ -72,28 +72,55 @@ export class InputManager {
     return this.activeInput;
   }
 
-  private syncGamepadEdgesFromHardware(): void {
-    if (typeof navigator === 'undefined' || !navigator.getGamepads) return;
-    const pads = navigator.getGamepads();
+  private pickGamepad(pads: ArrayLike<Gamepad | null>): Gamepad | null {
+    let firstConnected: Gamepad | null = null;
+    let firstStandardOrActuator: Gamepad | null = null;
     for (let i = 0; i < pads.length; i++) {
       const pad = pads[i];
       if (!pad || !pad.connected) continue;
-      const crossBtn = pad.buttons[0]?.pressed ?? false;
-      const squareBtn = pad.buttons[2]?.pressed ?? false;
-      const triangleBtn = pad.buttons[3]?.pressed ?? false;
-      const l1 = pad.buttons[4]?.pressed ?? false;
-      const r1 = pad.buttons[5]?.pressed ?? false;
-      const l2 = pad.buttons[6]?.pressed || (pad.buttons[6]?.value ?? 0) > 0.35;
-      const startBtn = pad.buttons[9]?.pressed ?? false;
+      if (!firstConnected) firstConnected = pad;
+      const hasInput =
+        Math.abs(pad.axes[0] ?? 0) > 0.2 ||
+        Math.abs(pad.axes[1] ?? 0) > 0.2 ||
+        Math.abs(pad.axes[2] ?? 0) > 0.2 ||
+        Math.abs(pad.axes[3] ?? 0) > 0.2 ||
+        pad.buttons.some((b) => b.pressed || b.value > 0.35);
+      if (hasInput) return pad;
 
-      this.prevGamepadDash = crossBtn;
-      this.prevGamepadInteract = squareBtn;
-      this.prevGamepadUlt = l2 || triangleBtn;
-      this.prevGamepadPause = startBtn;
-      this.prevGamepadL1 = l1;
-      this.prevGamepadR1 = r1;
-      break;
+      const ext = pad as Gamepad & {
+        vibrationActuator?: { playEffect?: unknown };
+        hapticActuators?: unknown[];
+      };
+      if (
+        !firstStandardOrActuator &&
+        (pad.mapping === 'standard' ||
+          typeof ext.vibrationActuator?.playEffect === 'function' ||
+          (ext.hapticActuators && ext.hapticActuators.length > 0))
+      ) {
+        firstStandardOrActuator = pad;
+      }
     }
+    return firstStandardOrActuator ?? firstConnected;
+  }
+
+  private syncGamepadEdgesFromHardware(): void {
+    if (typeof navigator === 'undefined' || !navigator.getGamepads) return;
+    const pad = this.pickGamepad(navigator.getGamepads());
+    if (!pad) return;
+    const crossBtn = pad.buttons[0]?.pressed ?? false;
+    const squareBtn = pad.buttons[2]?.pressed ?? false;
+    const triangleBtn = pad.buttons[3]?.pressed ?? false;
+    const l1 = pad.buttons[4]?.pressed ?? false;
+    const r1 = pad.buttons[5]?.pressed ?? false;
+    const l2 = pad.buttons[6]?.pressed || (pad.buttons[6]?.value ?? 0) > 0.35;
+    const startBtn = pad.buttons[9]?.pressed ?? false;
+
+    this.prevGamepadDash = crossBtn;
+    this.prevGamepadInteract = squareBtn;
+    this.prevGamepadUlt = l2 || triangleBtn;
+    this.prevGamepadPause = startBtn;
+    this.prevGamepadL1 = l1;
+    this.prevGamepadR1 = r1;
   }
 
   private onKeyDown = (e: KeyboardEvent) => {
@@ -154,6 +181,16 @@ export class InputManager {
     this.zoomQueued += Math.sign(e.deltaY);
   };
 
+  private onBlur = () => {
+    this.clearTransient();
+  };
+
+  private onVisibilityChange = () => {
+    if (document.hidden) {
+      this.clearTransient();
+    }
+  };
+
   constructor() {
     window.addEventListener('keydown', this.onKeyDown);
     window.addEventListener('keyup', this.onKeyUp);
@@ -162,6 +199,8 @@ export class InputManager {
     window.addEventListener('mouseup', this.onMouseUp);
     window.addEventListener('contextmenu', this.onContextMenu);
     window.addEventListener('wheel', this.onWheel, { passive: true });
+    window.addEventListener('blur', this.onBlur);
+    document.addEventListener('visibilitychange', this.onVisibilityChange);
   }
 
   poll(camera: THREE.Camera, playerX: number, playerZ: number): InputState {
@@ -197,11 +236,10 @@ export class InputManager {
       }
     }
 
-    // Gamepad / DualSense Twin-Stick Hotplug check
+    // Gamepad / DualSense Twin-Stick Hotplug check (scan all slots, prefer active/standard pad)
     const pads = navigator.getGamepads ? navigator.getGamepads() : [];
-    for (let i = 0; i < pads.length; i++) {
-      const pad = pads[i];
-      if (!pad || !pad.connected) continue;
+    const pad = this.pickGamepad(pads);
+    if (pad) {
       const lx = Math.abs(pad.axes[0] ?? 0) > 0.16 ? pad.axes[0] : 0;
       const ly = Math.abs(pad.axes[1] ?? 0) > 0.16 ? pad.axes[1] : 0;
       const rx = Math.abs(pad.axes[2] ?? 0) > 0.18 ? pad.axes[2] : 0;
@@ -249,7 +287,6 @@ export class InputManager {
       this.prevGamepadPause = startBtn;
       this.prevGamepadL1 = l1;
       this.prevGamepadR1 = r1;
-      break;
     }
 
     // Normalize keyboard diagonal
@@ -316,5 +353,7 @@ export class InputManager {
     window.removeEventListener('mouseup', this.onMouseUp);
     window.removeEventListener('contextmenu', this.onContextMenu);
     window.removeEventListener('wheel', this.onWheel);
+    window.removeEventListener('blur', this.onBlur);
+    document.removeEventListener('visibilitychange', this.onVisibilityChange);
   }
 }

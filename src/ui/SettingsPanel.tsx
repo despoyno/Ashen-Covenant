@@ -1,7 +1,8 @@
-import React, { useState } from 'react';
-import { Flame, Gamepad2, Monitor, Shield, Sliders, Volume2 } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { Flame, Gamepad2, Maximize2, Monitor, Shield, Sliders, Volume2 } from 'lucide-react';
 import type { Language, SaveData } from '../core/types';
 import { t } from '../i18n/translations';
+import { isFullscreenActive, isFullscreenSupported, subscribeFullscreenChange, toggleFullscreen } from '../systems/Fullscreen';
 import { tauriBridge } from '../systems/TauriBridge';
 
 export type SettingsCategory = 'controls' | 'audio' | 'graphics' | 'gameplay';
@@ -25,6 +26,18 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
   const [category, setCategory] = useState<SettingsCategory>('controls');
   const [hapticStatus, setHapticStatus] = useState<string | null>(() =>
     tauriBridge.getDualSenseSummary(lang)
+  );
+  const [isFs, setIsFs] = useState(() => isFullscreenActive());
+  const [fsBlocked, setFsBlocked] = useState(false);
+  const fsSupported = isFullscreenSupported();
+
+  useEffect(
+    () =>
+      subscribeFullscreenChange((active) => {
+        setIsFs(active);
+        if (active) setFsBlocked(false);
+      }),
+    []
   );
 
   const tabs: Array<{ id: SettingsCategory; label: string; icon: React.ReactNode }> = [
@@ -150,10 +163,16 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                 <button
                   type="button"
                   onMouseEnter={onUiHover}
-                  onClick={async () => {
+                  onClick={async (e) => {
+                    const btn = e.currentTarget;
                     onUiClick();
-                    await tauriBridge.connectDualSenseHid();
-                    setHapticStatus(tauriBridge.getDualSenseSummary(lang));
+                    try {
+                      await tauriBridge.connectDualSenseHid();
+                    } finally {
+                      btn.blur();
+                      window.focus();
+                      setHapticStatus(tauriBridge.getDualSenseSummary(lang));
+                    }
                   }}
                   className={`flex items-center gap-1.5 px-3 py-1.5 font-display text-[11px] tracking-wider uppercase whitespace-nowrap shrink-0 ${
                     tauriBridge.hid.getState().connected ? 'co-btn-gold font-bold' : 'co-btn-ghost text-[#9ec4f5]'
@@ -170,10 +189,16 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
               <button
                 type="button"
                 onMouseEnter={onUiHover}
-                onClick={async () => {
+                onClick={async (e) => {
+                  const btn = e.currentTarget;
                   onUiClick();
-                  await tauriBridge.testHapticsDiagnostic();
-                  setHapticStatus(tauriBridge.getDualSenseSummary(lang));
+                  try {
+                    await tauriBridge.testHapticsDiagnostic();
+                  } finally {
+                    btn.blur();
+                    window.focus();
+                    setHapticStatus(tauriBridge.getDualSenseSummary(lang));
+                  }
                 }}
                 className="co-btn-ghost flex items-center gap-1.5 px-3 py-1.5 font-display text-[11px] tracking-wider uppercase text-[#e6be72] whitespace-nowrap shrink-0"
               >
@@ -322,13 +347,43 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
               onUiClick();
               onUpdateSave((p) => ({ ...p, ultCutsceneEnabled: !p.ultCutsceneEnabled }));
             }}
-            className={`px-4 py-3 text-left ${inPause ? '' : 'sm:col-span-2'} co-card`}
+            className={`px-4 py-3 text-left ${save.ultCutsceneEnabled ? 'co-card co-card-active' : 'co-card'}`}
           >
             <div className="text-[#9e917d]">{t(lang, 'settingCutscene')}</div>
             <div className="mt-1 font-display text-sm tracking-wide text-[#f3e6cf]">
               {save.ultCutsceneEnabled ? 'ON' : 'OFF'}
             </div>
           </button>
+
+          {fsSupported && (
+            <button
+              type="button"
+              onMouseEnter={onUiHover}
+              onClick={async (e) => {
+                const btn = e.currentTarget;
+                onUiClick();
+                const res = await toggleFullscreen();
+                setIsFs(res.active);
+                setFsBlocked(res.blocked);
+                btn.blur();
+                window.focus();
+              }}
+              className={`px-4 py-3 text-left ${isFs ? 'co-card co-card-active' : 'co-card'}`}
+            >
+              <div className="text-[#9e917d] flex items-center gap-1.5">
+                <Maximize2 className="h-3.5 w-3.5" />
+                {t(lang, 'settingFullscreen')} (F11)
+              </div>
+              <div className="mt-1 font-display text-sm tracking-wide text-[#f3e6cf]">
+                {isFs ? t(lang, 'fullscreenOn') : t(lang, 'fullscreenOff')}
+              </div>
+              {fsBlocked && (
+                <div className="mt-1 text-[10px] text-[#e3a384]">
+                  {t(lang, 'fullscreenBlockedHint')}
+                </div>
+              )}
+            </button>
+          )}
         </div>
       )}
 

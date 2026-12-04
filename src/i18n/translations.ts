@@ -446,6 +446,13 @@ export const TRANSLATIONS: Record<Language, Record<string, string>> = {
     diff4ReqHint: 'Для «Бездны» улучшите в Кузне: Мощь ≥ {score}/12, Таланты ≥ {meta}/4 и 1 предмет/оберег',
     diff5ReqHint: 'Для «Bullet Hell» улучшите в Кузне: Мощь ≥ {score}/28, Таланты ≥ {meta}/8, Обереги ≥ {ward}/2 и Снаряжение ≥ {gear}/2',
     shopPowerLabel: 'Мощь Кузни',
+    settingFullscreen: 'Полноэкранный режим',
+    fullscreenOn: 'ВКЛ',
+    fullscreenOff: 'ВЫКЛ',
+    fullscreenBlockedHint: 'Полный экран заблокирован ограничениями окна (откройте в новой вкладке)',
+    exitScreenTitle: 'Сеанс завершён',
+    exitScreenBody: 'Вы вышли из «Пепла Завета». Вкладку браузера можно закрыть или вернуться в главное меню.',
+    exitReturnToMenuBtn: 'Вернуться в главное меню',
   },
   en: {
     gameTitle: 'ASHEN COVENANT',
@@ -885,6 +892,13 @@ export const TRANSLATIONS: Record<Language, Record<string, string>> = {
     diff4ReqHint: 'Abyssal requires Forge Score ≥ {score}/12, Talents ≥ {meta}/4 & 1 Gear/Ward',
     diff5ReqHint: 'Bullet Hell requires Forge Score ≥ {score}/28, Talents ≥ {meta}/8, Wards ≥ {ward}/2 & Gear ≥ {gear}/2',
     shopPowerLabel: 'Forge Power',
+    settingFullscreen: 'Fullscreen',
+    fullscreenOn: 'ON',
+    fullscreenOff: 'OFF',
+    fullscreenBlockedHint: 'Fullscreen blocked by frame policy (open in a new tab)',
+    exitScreenTitle: 'Session Ended',
+    exitScreenBody: 'You have exited Ashen Covenant. You may close this browser tab or return to the main menu.',
+    exitReturnToMenuBtn: 'Return to Main Menu',
   },
 };
 

@@ -862,6 +862,25 @@ export class AudioSystem {
     this.playFilteredNoise(ctx, 0.16, 'bandpass', 720, 190, 0.11, 0.3, 1.2);
   }
 
+  stopSessionAudio(): void {
+    this.setMenuTrack(null);
+    this.stopForgeAmbience();
+    this.musicStarted = false;
+    this.activeMoodTrackKey = null;
+    clearTimeout(this.musicTimer);
+    for (const el of this.menuTracks.values()) {
+      el.volume = 0;
+      if (!el.paused) el.pause();
+    }
+    for (const el of this.moodTracks.values()) {
+      el.volume = 0;
+      if (!el.paused) el.pause();
+    }
+    if (this.ctx && this.ctx.state === 'running') {
+      void this.ctx.suspend().catch(() => {});
+    }
+  }
+
   dispose(): void {
     this.musicStarted = false;
     this.forgeActive = false;

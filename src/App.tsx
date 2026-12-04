@@ -3,6 +3,7 @@ import type { HudSnapshot, InputDevice, PauseEmoteKind, SaveData, UpgradeChoice 
 import { createNewGameSave, loadAutosave, loadSave, loadSlotEntry, persistSave, saveToSlot } from './core/SaveManager';
 import { GameEngine, type HubScreenMode } from './game/GameEngine';
 import type { MenuTrackId } from './systems/AudioSystem';
+import { isFullscreenSupported, toggleFullscreen } from './systems/Fullscreen';
 import { GamepadUiNavigator } from './systems/GamepadUiNavigator';
 import { t } from './i18n/translations';
 import { getDefaultPauseIdle } from './models/HeroAnimConfig';
@@ -138,6 +139,12 @@ function GameShell() {
       if (e.key === 'F9') {
         e.preventDefault();
         handleToggleDebugMode();
+      } else if (
+        (e.key === 'F11' || (e.altKey && e.key === 'Enter')) &&
+        isFullscreenSupported()
+      ) {
+        e.preventDefault();
+        void toggleFullscreen();
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -224,6 +231,7 @@ function GameShell() {
           onSelectPauseEmote={(poseId) => engineRef.current?.setPauseEmote(poseId)}
           onSetShopAudio={(active) => engineRef.current?.setShopForgeAudio(active)}
           onMenuTrackChange={handleMenuTrackChange}
+          onExitSession={() => engineRef.current?.stopAllAudio()}
           onLoadActiveRunSlot={(slotId) => {
             const entry = loadSlotEntry(slotId);
             if (!entry) return;

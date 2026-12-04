@@ -1,6 +1,7 @@
 import type { GamePhase, HeroId, Language, ZoneDebuffType } from '../core/types';
 import { DualSenseAudioHaptics } from './DualSenseAudioHaptics';
 import { DualSenseHidDriver, type DualSenseHidState, type TriggerEffectConfig } from './DualSenseHid';
+import { exitFullscreenIfActive } from './Fullscreen';
 
 export type HapticEventType =
   | 'damage'
@@ -619,6 +620,7 @@ class TauriBridge {
   }
 
   exitApp(): boolean {
+    void exitFullscreenIfActive();
     const win = window as TauriInternalsWindow;
     if (win.__TAURI_INTERNALS__?.invoke) {
       win.__TAURI_INTERNALS__.invoke('exit_app').catch(() => {});
@@ -626,6 +628,7 @@ class TauriBridge {
     }
     try {
       window.close();
+      return Boolean(window.closed);
     } catch {
       // Browser tab may block script window.close()
     }

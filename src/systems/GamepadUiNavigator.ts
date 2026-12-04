@@ -160,9 +160,41 @@ export class GamepadUiNavigator {
     this.opts = opts;
     window.addEventListener('mousemove', this.onKbmActivity, { passive: true });
     window.addEventListener('mousedown', this.onKbmActivity, { passive: true });
+    window.addEventListener('pointerdown', this.onKbmActivity, { passive: true });
     window.addEventListener('keydown', this.onKbmActivity, { passive: true });
     this.lastTickMs = performance.now();
     this.rafId = requestAnimationFrame(this.loop);
+  }
+
+  private pickActiveGamepad(pads: ArrayLike<Gamepad | null>): Gamepad | null {
+    let firstConnected: Gamepad | null = null;
+    let firstStandardOrActuator: Gamepad | null = null;
+    for (let i = 0; i < pads.length; i++) {
+      const p = pads[i];
+      if (!p || !p.connected) continue;
+      if (!firstConnected) firstConnected = p;
+      const hasInput =
+        Math.abs(p.axes[0] ?? 0) > 0.2 ||
+        Math.abs(p.axes[1] ?? 0) > 0.2 ||
+        Math.abs(p.axes[2] ?? 0) > 0.2 ||
+        Math.abs(p.axes[3] ?? 0) > 0.2 ||
+        p.buttons.some((b) => b.pressed || b.value > 0.35);
+      if (hasInput) return p;
+
+      const ext = p as Gamepad & {
+        vibrationActuator?: { playEffect?: unknown };
+        hapticActuators?: unknown[];
+      };
+      if (
+        !firstStandardOrActuator &&
+        (p.mapping === 'standard' ||
+          typeof ext.vibrationActuator?.playEffect === 'function' ||
+          (ext.hapticActuators && ext.hapticActuators.length > 0))
+      ) {
+        firstStandardOrActuator = p;
+      }
+    }
+    return firstStandardOrActuator ?? firstConnected;
   }
 
   private syncButtonsFromPad(pad: Gamepad): void {
@@ -290,30 +322,25 @@ export class GamepadUiNavigator {
     const dt = Math.min(0.05, Math.max(0.004, (nowMs - this.lastTickMs) / 1000));
     this.lastTickMs = nowMs;
 
-    if (!this.opts.isActive()) {
-      this.wasActive = false;
-      if (this.focusedEl || document.querySelector('[data-pad-focused="true"]')) {
-        this.focusedEl = null;
-        this.clearFocusVisual();
+    try {
+      if (!this.opts.isActive()) {
+        this.wasActive = false;
+        if (this.focusedEl || document.querySelector('[data-pad-focused="true"]')) {
+          this.focusedEl = null;
+          this.clearFocusVisual();
+        }
+        this.prevDir = null;
+        this.rafId = requestAnimationFrame(this.loop);
+        return;
       }
-      this.prevDir = null;
-      this.rafId = requestAnimationFrame(this.loop);
-      return;
-    }
 
-    const pads = navigator.getGamepads ? navigator.getGamepads() : [];
-    let pad: Gamepad | null = null;
-    for (let i = 0; i < pads.length; i++) {
-      if (pads[i]?.connected) {
-        pad = pads[i];
-        break;
+      const pads = navigator.getGamepads ? navigator.getGamepads() : [];
+      const pad = this.pickActiveGamepad(pads);
+
+      if (!pad) {
+        this.rafId = requestAnimationFrame(this.loop);
+        return;
       }
-    }
-
-    if (!pad) {
-      this.rafId = requestAnimationFrame(this.loop);
-      return;
-    }
 
     if (!this.wasActive) {
       this.wasActive = true;
@@ -475,6 +502,9 @@ export class GamepadUiNavigator {
     this.prevL2 = l2;
     this.prevR2 = r2;
     this.prevStart = start;
+    } catch {
+      // Keep UI navigation loop alive even if a transient DOM query fails
+    }
 
     this.rafId = requestAnimationFrame(this.loop);
   };
@@ -483,6 +513,7 @@ export class GamepadUiNavigator {
     cancelAnimationFrame(this.rafId);
     window.removeEventListener('mousemove', this.onKbmActivity);
     window.removeEventListener('mousedown', this.onKbmActivity);
+    window.removeEventListener('pointerdown', this.onKbmActivity);
     window.removeEventListener('keydown', this.onKbmActivity);
     this.clearFocusVisual();
   }

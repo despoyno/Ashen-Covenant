@@ -1629,6 +1629,10 @@ export class GameEngine {
     this.audio.setMenuTrack(track);
   }
 
+  stopAllAudio(): void {
+    this.audio.stopSessionAudio();
+  }
+
   playUiClick(): void {
     this.audio.unlockAndStartAmbient();
     this.audio.playClick();
@@ -2151,132 +2155,136 @@ export class GameEngine {
 
   private tick = () => {
     if (this.disposed || !this.rendererReady) return;
-    this.input.setUiMode(this.phase !== 'PLAYING' || Boolean(this.storyLoreKey));
-    const now = performance.now();
+    try {
+      this.input.setUiMode(this.phase !== 'PLAYING' || Boolean(this.storyLoreKey));
+      const now = performance.now();
 
-    // Respect optional FPS limit (60 or 120); 240 or 0 run at full native display refresh up to 240+ Hz
-    const limit = this.save.fpsLimit;
-    if (!this.isSoftwareGl && limit > 0 && limit < 240) {
-      const minIntervalMs = 1000 / limit;
-      if (now - this.lastRenderTime < minIntervalMs * 0.92) {
-        this.scheduleNextFrame();
-        return;
-      }
-    }
-    this.lastRenderTime = now;
-
-    const rawDt = Math.min(
-      this.phase === 'PLAYING' ? 0.05 : 0.15,
-      Math.max(0.0004, (now - this.lastTime) / 1000)
-    );
-    this.lastTime = now;
-    this.elapsedTotal += rawDt;
-
-    if (this.pauseToggleGuard > 0) {
-      this.pauseToggleGuard = Math.max(0, this.pauseToggleGuard - rawDt);
-    }
-
-    // Smooth rolling FPS measurement (accurate up to 240+ FPS)
-    this.fpsFrames++;
-    this.fpsAccum += rawDt;
-    if (this.fpsAccum >= 0.25) {
-      this.fps = Math.round(this.fpsFrames / this.fpsAccum);
-      this.fpsFrames = 0;
-      this.fpsAccum = 0;
-    }
-
-    // Animate interactive arena props in loaded chunks
-    for (let i = 0; i < this.animProps.length; i++) {
-      const p = this.animProps[i];
-      const obs = p.obsId ? this.obstacles.find((o) => o.id === p.obsId) : undefined;
-      if (obs?.destroyed) {
-        p.mesh.visible = false;
-        continue;
-      }
-      if (obs && (obs.cooldown ?? 0) > 0) {
-        obs.cooldown = Math.max(0, (obs.cooldown ?? 0) - rawDt);
-      }
-      if (p.flame) {
-        const cdScale = obs && (obs.cooldown ?? 0) > 0 ? 0.35 : 1.0;
-        const s = (0.88 + Math.sin(this.elapsedTotal * 14 + i * 1.7) * 0.16) * cdScale;
-        p.flame.scale.set(cdScale, s, cdScale);
-      }
-      if (p.runeBand) {
-        p.runeBand.rotation.y += rawDt * (obs && (obs.cooldown ?? 0) > 0 ? 0.4 : 2.2);
-      }
-      if (p.shakeTimer && p.shakeTimer > 0) {
-        p.shakeTimer = Math.max(0, p.shakeTimer - rawDt);
-        p.mesh.rotation.z = Math.sin(this.elapsedTotal * 55) * 0.14 * p.shakeTimer * 4;
-      } else {
-        p.mesh.rotation.z = 0;
-      }
-      if (p.hoverRing) {
-        const isHovered = this.hoveredObstacleId !== null && p.obsId === this.hoveredObstacleId;
-        const mat = p.hoverRing.material as THREE.MeshBasicMaterial;
-        mat.opacity = THREE.MathUtils.lerp(mat.opacity, isHovered ? 0.85 : 0, Math.min(1, rawDt * 12));
-        if (isHovered) {
-          p.hoverRing.scale.setScalar(1 + Math.sin(this.elapsedTotal * 8) * 0.06);
+      // Respect optional FPS limit (60 or 120); 240 or 0 run at full native display refresh up to 240+ Hz
+      const limit = this.save.fpsLimit;
+      if (!this.isSoftwareGl && limit > 0 && limit < 240) {
+        const minIntervalMs = 1000 / limit;
+        if (now - this.lastRenderTime < minIntervalMs * 0.92) {
+          this.scheduleNextFrame();
+          return;
         }
       }
-    }
+      this.lastRenderTime = now;
 
-    if (this.storyAltarObj) {
-      this.storyAltarObj.crystal.rotation.y += rawDt * 1.8;
-      this.storyAltarObj.crystal.position.y = 1.65 + Math.sin(this.elapsedTotal * 3) * 0.16;
-      this.storyAltarObj.ring.rotation.z -= rawDt * 0.9;
-    }
+      const rawDt = Math.min(
+        this.phase === 'PLAYING' ? 0.05 : 0.15,
+        Math.max(0.0004, (now - this.lastTime) / 1000)
+      );
+      this.lastTime = now;
+      this.elapsedTotal += rawDt;
 
-    if (this.bannerClearTimer > 0) {
-      this.bannerClearTimer -= rawDt;
-      if (this.bannerClearTimer <= 0 && this.phase === 'PLAYING') {
-        this.cutsceneTextKey = null;
+      if (this.pauseToggleGuard > 0) {
+        this.pauseToggleGuard = Math.max(0, this.pauseToggleGuard - rawDt);
       }
-    }
-    if (this.narrativeTimer > 0) {
-      this.narrativeTimer -= rawDt;
-      if (this.narrativeTimer <= 0) {
-        this.narrativeKey = null;
+
+      // Smooth rolling FPS measurement (accurate up to 240+ FPS)
+      this.fpsFrames++;
+      this.fpsAccum += rawDt;
+      if (this.fpsAccum >= 0.25) {
+        this.fps = Math.round(this.fpsFrames / this.fpsAccum);
+        this.fpsFrames = 0;
+        this.fpsAccum = 0;
       }
-    }
 
-    const simDt = this.save.showDebugControls ? rawDt * this.debugTimeScale : rawDt;
-
-    if (this.phase === 'HUB') {
-      this.updateHubCameraAndPreview(rawDt);
-    } else if (this.phase === 'PLAYING') {
-      if (this.hitStopTimer > 0) {
-        this.hitStopTimer = Math.max(0, this.hitStopTimer - rawDt);
-      } else {
-        this.updateGameplay(simDt);
+      // Animate interactive arena props in loaded chunks
+      for (let i = 0; i < this.animProps.length; i++) {
+        const p = this.animProps[i];
+        const obs = p.obsId ? this.obstacles.find((o) => o.id === p.obsId) : undefined;
+        if (obs?.destroyed) {
+          p.mesh.visible = false;
+          continue;
+        }
+        if (obs && (obs.cooldown ?? 0) > 0) {
+          obs.cooldown = Math.max(0, (obs.cooldown ?? 0) - rawDt);
+        }
+        if (p.flame) {
+          const cdScale = obs && (obs.cooldown ?? 0) > 0 ? 0.35 : 1.0;
+          const s = (0.88 + Math.sin(this.elapsedTotal * 14 + i * 1.7) * 0.16) * cdScale;
+          p.flame.scale.set(cdScale, s, cdScale);
+        }
+        if (p.runeBand) {
+          p.runeBand.rotation.y += rawDt * (obs && (obs.cooldown ?? 0) > 0 ? 0.4 : 2.2);
+        }
+        if (p.shakeTimer && p.shakeTimer > 0) {
+          p.shakeTimer = Math.max(0, p.shakeTimer - rawDt);
+          p.mesh.rotation.z = Math.sin(this.elapsedTotal * 55) * 0.14 * p.shakeTimer * 4;
+        } else {
+          p.mesh.rotation.z = 0;
+        }
+        if (p.hoverRing) {
+          const isHovered = this.hoveredObstacleId !== null && p.obsId === this.hoveredObstacleId;
+          const mat = p.hoverRing.material as THREE.MeshBasicMaterial;
+          mat.opacity = THREE.MathUtils.lerp(mat.opacity, isHovered ? 0.85 : 0, Math.min(1, rawDt * 12));
+          if (isHovered) {
+            p.hoverRing.scale.setScalar(1 + Math.sin(this.elapsedTotal * 8) * 0.06);
+          }
+        }
       }
-      this.updateSpawnTelegraphs(simDt);
-    } else if (this.phase === 'LEVEL_UP') {
-      this.updateBulletTimeLevelUp(rawDt);
-    } else if (this.phase === 'PAUSED' && !this.storyLoreKey) {
-      this.updatePauseShowcase(rawDt);
-    } else if (this.phase === 'CUTSCENE') {
-      this.updateSahurIntroCutscene(rawDt);
-    }
 
-    const vfxDt = this.phase === 'LEVEL_UP' ? rawDt * 0.04 : simDt;
-    this.updateShockwaves(vfxDt);
-    this.updateSaintUltCircles(vfxDt);
-    this.updateStellarisDomains(vfxDt);
-    this.damageNumbers.update(
-      vfxDt,
-      this.camera,
-      this.mountEl.clientWidth || window.innerWidth,
-      this.mountEl.clientHeight || window.innerHeight
-    );
+      if (this.storyAltarObj) {
+        this.storyAltarObj.crystal.rotation.y += rawDt * 1.8;
+        this.storyAltarObj.crystal.position.y = 1.65 + Math.sin(this.elapsedTotal * 3) * 0.16;
+        this.storyAltarObj.ring.rotation.z -= rawDt * 0.9;
+      }
 
-    this.scene.updateMatrixWorld(true);
-    this.renderer.render(this.scene, this.camera);
+      if (this.bannerClearTimer > 0) {
+        this.bannerClearTimer -= rawDt;
+        if (this.bannerClearTimer <= 0 && this.phase === 'PLAYING') {
+          this.cutsceneTextKey = null;
+        }
+      }
+      if (this.narrativeTimer > 0) {
+        this.narrativeTimer -= rawDt;
+        if (this.narrativeTimer <= 0) {
+          this.narrativeKey = null;
+        }
+      }
 
-    this.snapshotTimer += rawDt;
-    if (this.snapshotTimer >= 0.08) {
-      this.snapshotTimer = 0;
-      this.syncDualSenseContext();
-      this.emitSnapshot();
+      const simDt = this.save.showDebugControls ? rawDt * this.debugTimeScale : rawDt;
+
+      if (this.phase === 'HUB') {
+        this.updateHubCameraAndPreview(rawDt);
+      } else if (this.phase === 'PLAYING') {
+        if (this.hitStopTimer > 0) {
+          this.hitStopTimer = Math.max(0, this.hitStopTimer - rawDt);
+        } else {
+          this.updateGameplay(simDt);
+        }
+        this.updateSpawnTelegraphs(simDt);
+      } else if (this.phase === 'LEVEL_UP') {
+        this.updateBulletTimeLevelUp(rawDt);
+      } else if (this.phase === 'PAUSED' && !this.storyLoreKey) {
+        this.updatePauseShowcase(rawDt);
+      } else if (this.phase === 'CUTSCENE') {
+        this.updateSahurIntroCutscene(rawDt);
+      }
+
+      const vfxDt = this.phase === 'LEVEL_UP' ? rawDt * 0.04 : simDt;
+      this.updateShockwaves(vfxDt);
+      this.updateSaintUltCircles(vfxDt);
+      this.updateStellarisDomains(vfxDt);
+      this.damageNumbers.update(
+        vfxDt,
+        this.camera,
+        this.mountEl.clientWidth || window.innerWidth,
+        this.mountEl.clientHeight || window.innerHeight
+      );
+
+      this.scene.updateMatrixWorld(true);
+      this.renderer.render(this.scene, this.camera);
+
+      this.snapshotTimer += rawDt;
+      if (this.snapshotTimer >= 0.08) {
+        this.snapshotTimer = 0;
+        this.syncDualSenseContext();
+        this.emitSnapshot();
+      }
+    } catch (err) {
+      console.error('[GameEngine.tick]', err);
     }
 
     if (this.isSoftwareGl) {

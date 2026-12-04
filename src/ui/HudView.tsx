@@ -1,8 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Flame, Pause, Shield, Skull, Sparkles, Wind, Wrench, ZoomIn, ZoomOut } from 'lucide-react';
+import { Flame, Maximize2, Minimize2, Pause, Shield, Skull, Sparkles, Wind, Wrench, ZoomIn, ZoomOut } from 'lucide-react';
 import type { HudSnapshot, Language } from '../core/types';
 import { t } from '../i18n/translations';
 import { UNIVERSAL_WEAPONS } from '../systems/CraftingSystem';
+import { isFullscreenActive, isFullscreenSupported, subscribeFullscreenChange, toggleFullscreen } from '../systems/Fullscreen';
 import {
   AstralRuleOrnament,
   BarFiligreeCap,
@@ -90,6 +91,10 @@ export const HudView: React.FC<HudViewProps> = ({
   onDebugSetTimeScale,
 }) => {
   const [debugCollapsed, setDebugCollapsed] = useState(false);
+  const [isFs, setIsFs] = useState(() => isFullscreenActive());
+  const fsSupported = isFullscreenSupported();
+
+  useEffect(() => subscribeFullscreenChange(setIsFs), []);
 
   const smoothHp = useSmoothedNumber(snap.hp, 0);
   const smoothXp = useSmoothedNumber(snap.xp, 0);
@@ -267,6 +272,19 @@ export const HudView: React.FC<HudViewProps> = ({
             >
               <Wrench className="h-3.5 w-3.5" />
               <span>{t(lang, 'dbgTitle')}</span>
+            </button>
+          )}
+          {fsSupported && (
+            <button
+              type="button"
+              onClick={() => {
+                void toggleFullscreen();
+              }}
+              className="relative flex h-9 w-9 items-center justify-center border border-[#b89558]/50 bg-[#0e0b09]/75 text-[#e6c785] transition-colors hover:border-[#e3c17a] hover:bg-[#1a140f]"
+              aria-label={t(lang, 'settingFullscreen')}
+              title={`${t(lang, 'settingFullscreen')} (F11 / Alt+Enter)`}
+            >
+              {isFs ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
             </button>
           )}
           <button
