@@ -1072,7 +1072,10 @@ export const HubView: React.FC<HubViewProps> = ({
           )}
 
           {/* Right Details Column */}
-          <aside className="co-panel pointer-events-auto flex w-full md:w-[375px] flex-col justify-between p-5 overflow-y-auto max-h-[72vh] md:max-h-full">
+          <aside
+            data-ui-scroll
+            className="co-panel pointer-events-auto flex w-full md:w-[375px] flex-col justify-between p-5 overflow-y-auto max-h-[72vh] md:max-h-full"
+          >
             {charTab === 'constellation' ? (
               <div className="space-y-4">
                 <div>
@@ -1298,7 +1301,10 @@ export const HubView: React.FC<HubViewProps> = ({
 
         <div className="my-auto flex flex-1 flex-col md:flex-row items-stretch justify-between gap-4 py-4 min-h-0">
           {/* Left Weapon List */}
-          <aside className="co-panel pointer-events-auto w-full md:w-[290px] overflow-y-auto p-3 space-y-1.5 max-h-[68vh] md:max-h-full">
+          <aside
+            data-ui-scroll
+            className="co-panel pointer-events-auto w-full md:w-[290px] overflow-y-auto p-3 space-y-1.5 max-h-[68vh] md:max-h-full"
+          >
             {WEAPON_CATALOG.map((w) => {
               const active = selectedWeapon === w.key;
               const label = w.titleKey
@@ -1756,7 +1762,10 @@ export const HubView: React.FC<HubViewProps> = ({
               </div>
             </div>
 
-            <div className="flex flex-1 flex-col justify-between gap-3.5 p-4 md:p-5 overflow-y-auto">
+            <div
+              data-ui-scroll
+              className="flex flex-1 flex-col justify-between gap-3.5 p-4 md:p-5 overflow-y-auto"
+            >
               {/* Progressive Location Archive Tabs */}
               <div className="space-y-2.5">
                 <div className="flex flex-wrap gap-1 border-b border-[#c7ab76]/20 pb-2">
@@ -2113,7 +2122,10 @@ export const HubView: React.FC<HubViewProps> = ({
           </div>
 
           {/* Right Wares & Upgrades */}
-          <div className="co-panel lg:col-span-8 flex flex-col p-5 md:p-6 overflow-y-auto">
+          <div
+            data-ui-scroll
+            className="co-panel lg:col-span-8 flex flex-col p-5 md:p-6 overflow-y-auto"
+          >
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#c7ab76]/20 pb-3.5 mb-4">
               <div className="flex flex-wrap gap-1.5 text-xs">
                 {shopTabs.map((st) => (
@@ -2442,7 +2454,10 @@ export const HubView: React.FC<HubViewProps> = ({
         <div className="co-rule mt-3.5 w-full opacity-65" />
       </header>
 
-      <main className="co-panel relative z-10 mx-auto my-auto w-full max-w-[960px] max-h-[80vh] overflow-y-auto p-6">
+      <main
+        data-ui-scroll
+        className="co-panel relative z-10 mx-auto my-auto w-full max-w-[960px] max-h-[80vh] overflow-y-auto p-6"
+      >
         {screen === 'load_menu' ? (
           <div className="space-y-4">
             <div className="border border-[#c7ab76]/18 bg-[#0b0909]/85 px-3.5 py-2.5 text-xs leading-relaxed text-[#bfb29b]">

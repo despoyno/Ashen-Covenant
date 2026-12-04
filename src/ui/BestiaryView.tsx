@@ -121,7 +121,7 @@ export const BestiaryView: React.FC<BestiaryViewProps> = ({
             })}
           </div>
 
-          <div className="flex-1 space-y-1.5 overflow-y-auto pr-1">
+          <div data-ui-scroll className="flex-1 space-y-1.5 overflow-y-auto pr-1">
             {filtered.map((entry) => {
               const isSelected = activeEntry?.id === entry.id;
               return (
@@ -180,7 +180,10 @@ export const BestiaryView: React.FC<BestiaryViewProps> = ({
         </aside>
 
         {/* Right Detail Panel */}
-        <section className="co-panel flex min-h-0 flex-col justify-between p-5 md:p-6 lg:col-span-7 overflow-y-auto">
+        <section
+          data-ui-scroll
+          className="co-panel flex min-h-0 flex-col justify-between p-5 md:p-6 lg:col-span-7 overflow-y-auto"
+        >
           {activeEntry && (
             <div className="space-y-5">
               <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[#c7ab76]/22 pb-4">

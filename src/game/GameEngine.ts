@@ -20,8 +20,9 @@ import { persistSave, saveToSlot, writeAutosave } from '../core/SaveManager';
 import { createProceduralTextures, type ProceduralTexturePack } from '../models/Materials';
 import {
   buildAstralStage,
+  resizeAstralReflection,
+  setAstralPartyVista,
   setAstralStageTheme,
-  setAstralZoneVista,
   triggerAstralRipple,
   animateAstralStage,
   disposeAstralStage,
@@ -86,19 +87,6 @@ import {
 import { SpatialGrid } from '../physics/SpatialGrid';
 import { physicsBridge } from '../physics/PhysicsBridge';
 import { AudioSystem, type MenuTrackId } from '../systems/AudioSystem';
-import zoneImg1 from '../assets/images/zone_plague_outskirts_1795534397808.jpg';
-import zoneImg2 from '../assets/images/zone_shattered_abbey_1795534398075.jpg';
-import zoneImg3 from '../assets/images/zone_ash_catacombs_1795534398066.jpg';
-import zoneImg4 from '../assets/images/zone_blighted_bastion_1795534399013.jpg';
-import zoneImg5 from '../assets/images/zone_void_core_1795534399433.jpg';
-
-const ZONE_VISTA_SOURCES: Record<number, string> = {
-  1: zoneImg1,
-  2: zoneImg2,
-  3: zoneImg3,
-  4: zoneImg4,
-  5: zoneImg5,
-};
 import { InputManager, type InputState } from '../systems/InputManager';
 import { DamageNumbers } from '../systems/DamageNumbers';
 import { DropManager } from '../systems/DropManager';
@@ -242,7 +230,7 @@ export class GameEngine {
     size: number;
     twinkleSpeed: number;
   }> = [];
-  private zoneVistaTextures = new Map<number, THREE.Texture>();
+  private partyVistaTexture: THREE.Texture | null = null;
   private textureLoader = new THREE.TextureLoader();
   private astralStage!: AstralStage;
   private chunkGeo = new THREE.PlaneGeometry(CHUNK_SIZE, CHUNK_SIZE);
@@ -492,10 +480,11 @@ export class GameEngine {
 
     this.textures = createProceduralTextures(this.isSoftwareGl ? 1 : 4);
     this.initAstralBackdrop();
-    this.astralStage = buildAstralStage(this.textures);
+    this.astralStage = buildAstralStage(this.textures, this.isSoftwareGl);
     this.astralStage.root.visible = false;
     setAstralStageTheme(this.astralStage, this.save.selectedHero);
     this.scene.add(this.astralStage.root);
+    this.getOrLoadPartyVistaTexture();
 
     this.damageNumbers = new DamageNumbers(damageContainer);
     this.dropManager = new DropManager(
@@ -624,18 +613,19 @@ export class GameEngine {
     alphaAttr.needsUpdate = true;
   }
 
-  private getOrLoadZoneVistaTexture(zoneId: number): THREE.Texture | null {
-    const existing = this.zoneVistaTextures.get(zoneId);
-    if (existing) return existing;
-    const src = ZONE_VISTA_SOURCES[zoneId] ?? ZONE_VISTA_SOURCES[1];
-    if (!src) return null;
-    const tex = this.textureLoader.load(src, () => {
-      if (!this.disposed && this.phase === 'HUB' && this.hubMode === 'party_setup' && this.save.selectedZone === zoneId) {
-        setAstralZoneVista(this.astralStage, tex);
+  private getOrLoadPartyVistaTexture(): THREE.Texture {
+    if (this.partyVistaTexture) return this.partyVistaTexture;
+    const tex = this.textureLoader.load('/assets/aistudio/Gemini_Generated_Image_g416pig416pig416_73df9106.jpg', () => {
+      if (!this.disposed && this.phase === 'HUB' && this.hubMode === 'party_setup') {
+        setAstralPartyVista(this.astralStage, tex);
+        setAstralStageTheme(this.astralStage, this.save.selectedHero);
       }
     });
     tex.colorSpace = THREE.SRGBColorSpace;
-    this.zoneVistaTextures.set(zoneId, tex);
+    tex.wrapS = THREE.ClampToEdgeWrapping;
+    tex.wrapT = THREE.ClampToEdgeWrapping;
+    tex.anisotropy = this.isSoftwareGl ? 1 : 4;
+    this.partyVistaTexture = tex;
     return tex;
   }
 
@@ -728,7 +718,7 @@ export class GameEngine {
       this.astralStarGroup.visible = false;
       this.astralGlow.root.visible = false;
       this.astralStage.root.visible = false;
-      setAstralZoneVista(this.astralStage, null);
+      setAstralPartyVista(this.astralStage, null);
       if (this.heroRig) this.heroRig.root.visible = false;
       this.partyGroup.visible = false;
       this.weaponShowcaseGroup.visible = false;
@@ -744,8 +734,8 @@ export class GameEngine {
       this.astralStage.root.visible = !this.inspectConstellationMode;
       this.astralStage.root.position.set(0, 0, 0);
       this.astralStage.root.rotation.y = 0;
+      setAstralPartyVista(this.astralStage, null);
       setAstralStageTheme(this.astralStage, this.save.selectedHero);
-      setAstralZoneVista(this.astralStage, null);
       this.astralGlow.root.visible = !this.inspectConstellationMode;
       this.astralGlow.root.position.set(0, 0, 0);
       if (this.heroRig) this.heroRig.root.visible = !this.inspectConstellationMode;
@@ -758,22 +748,37 @@ export class GameEngine {
       this.astralStage.root.visible = true;
       this.astralStage.root.position.set(0, 0, 0);
       this.astralStage.root.rotation.y = 0;
+      setAstralPartyVista(this.astralStage, null);
       setAstralStageTheme(this.astralStage, this.save.selectedHero);
-      setAstralZoneVista(this.astralStage, null);
       this.astralGlow.root.visible = true;
       this.astralGlow.root.position.set(0, 0, 0);
       if (this.heroRig) this.heroRig.root.visible = false;
       this.partyGroup.visible = false;
       this.weaponShowcaseGroup.visible = true;
     } else if (this.hubMode === 'party_setup') {
-      this.applyLuminousAstralAtmosphere(true);
+      // Match nocturnal indigo-slate sky, horizon mist, and golden dust motes of the expedition vista
+      const heroTheme = this.getAstralThemeForHero();
+      this.sceneBgColor.setHex(0x090b12);
+      this.sceneFog.color.setHex(0x1b2335);
+      this.sceneFog.density = 0.014;
+      if (this.astralStarMat) {
+        this.astralStarMat.uniforms.uColor.value.setHex(0xf2d18a);
+      }
+      this.hemiLight.groundColor.setHex(0x404c62);
+      this.hemiLight.intensity = 1.48;
+      this.keyLight.intensity = 1.42;
+      this.keyLight.castShadow = false;
+      this.fillLight.intensity = 1.08;
+      this.rimLight.color.setHex(heroTheme.rim);
+      this.rimLight.intensity = 0.92;
+
       this.astralStarGroup.visible = true;
       this.astralStarGroup.position.set(0, 0, 0);
       this.astralStage.root.visible = true;
       this.astralStage.root.position.set(0, 0, 0);
       this.astralStage.root.rotation.y = 0;
+      setAstralPartyVista(this.astralStage, this.getOrLoadPartyVistaTexture());
       setAstralStageTheme(this.astralStage, this.save.selectedHero);
-      setAstralZoneVista(this.astralStage, this.getOrLoadZoneVistaTexture(this.save.selectedZone));
       this.astralGlow.root.visible = true;
       if (this.heroRig) this.heroRig.root.visible = false;
       this.partyGroup.visible = true;
@@ -924,6 +929,9 @@ export class GameEngine {
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h);
+    if (this.astralStage) {
+      resizeAstralReflection(this.astralStage, w, h, this.isSoftwareGl);
+    }
   };
 
   syncSave(newSave: SaveData): void {
@@ -1289,7 +1297,7 @@ export class GameEngine {
     this.astralGlow.root.visible = false;
     this.astralStarGroup.visible = false;
     this.astralStage.root.visible = false;
-    setAstralZoneVista(this.astralStage, null);
+    setAstralPartyVista(this.astralStage, null);
     this.partyGroup.visible = false;
     this.pauseInspectItem = null;
     this.weaponShowcaseGroup.visible = false;
@@ -1420,7 +1428,7 @@ export class GameEngine {
     this.astralGlow.root.visible = false;
     this.astralStarGroup.visible = false;
     this.astralStage.root.visible = false;
-    setAstralZoneVista(this.astralStage, null);
+    setAstralPartyVista(this.astralStage, null);
     this.partyGroup.visible = false;
     this.pauseInspectItem = null;
     this.weaponShowcaseGroup.visible = false;
@@ -1568,9 +1576,13 @@ export class GameEngine {
     this.hubOrbitOffset += deltaRad;
   }
 
-  zoomHubPreview(_delta: number): void {
-    // Scroll zoom disabled in Main Menu / Hub showcase so layout & backdrop never shift or overlap
-    this.hubZoom = 1.0;
+  zoomHubPreview(delta: number): void {
+    // Scroll zoom is locked ONLY in party_setup (expedition squad selection); allowed in character/weapon/hub menus
+    if (this.hubMode === 'party_setup' || this.hubMode === 'none') {
+      this.hubZoom = 1.0;
+      return;
+    }
+    this.hubZoom = THREE.MathUtils.clamp(this.hubZoom + delta * 0.1, 0.45, 1.85);
   }
 
   setMenuMusicTrack(track: MenuTrackId | null): void {
@@ -1682,8 +1694,8 @@ export class GameEngine {
       this.astralStage.root.visible = true;
       this.astralStage.root.position.set(this.playerX, 0, this.playerZ);
       this.astralStage.root.rotation.y = this.playerFacingAngle;
+      setAstralPartyVista(this.astralStage, null);
       setAstralStageTheme(this.astralStage, this.save.selectedHero);
-      setAstralZoneVista(this.astralStage, null);
       this.astralGlow.root.visible = true;
       this.astralGlow.root.position.set(this.playerX, 0, this.playerZ);
       setAstralGlowTheme(
@@ -1735,7 +1747,7 @@ export class GameEngine {
       this.astralStage.root.visible = false;
       this.astralStage.root.position.set(0, 0, 0);
       this.astralStage.root.rotation.y = 0;
-      setAstralZoneVista(this.astralStage, null);
+      setAstralPartyVista(this.astralStage, null);
       this.astralGlow.root.visible = false;
 
       this.hemiLight.groundColor.setHex(0x2c221e);
@@ -2209,7 +2221,7 @@ export class GameEngine {
   };
 
   private updateHubCameraAndPreview(dt: number): void {
-    this.input.poll(this.camera, 0, 0);
+    const inp = this.input.poll(this.camera, 0, 0);
     this.arenaGroup.visible = false;
 
     if (this.hubMode === 'none') {
@@ -2223,8 +2235,12 @@ export class GameEngine {
       this.heroSwitchTimer = Math.max(0, this.heroSwitchTimer - dt);
     }
 
-    // Scroll zoom disabled across all Hub screens so camera remains strictly centered and crisp
-    this.hubZoom = 1.0;
+    // Zoom locked ONLY in party_setup; enabled on character inspect, prep hub, weapon viewer, shop & bestiary
+    if (this.hubMode === 'party_setup') {
+      this.hubZoom = 1.0;
+    } else if (!this.inspectConstellationMode && Math.abs(inp.zoomDelta) > 0.001) {
+      this.hubZoom = THREE.MathUtils.clamp(this.hubZoom + inp.zoomDelta * 0.1, 0.45, 1.85);
+    }
 
     animateAstralGroundGlow(this.astralGlow, this.elapsedTotal, dt);
     this.animateAstralStarField(dt);
@@ -2242,7 +2258,7 @@ export class GameEngine {
     );
 
     if (this.hubMode === 'weapon_viewer') {
-      const targetDist = 3.2;
+      const targetDist = 3.2 * this.hubZoom;
       const polar = stepPolarOrbit(this.smoothedHubAngle, this.hubOrbitOffset, this.smoothedHubDist, targetDist, 10, dt);
       this.smoothedHubAngle = polar.angle;
       this.smoothedHubDist = polar.dist;
@@ -2317,7 +2333,7 @@ export class GameEngine {
       return;
     }
 
-    // Character Inspect / Prep Hub / Shop / Bestiary Astral Stations (strictly centered)
+    // Character Inspect / Prep Hub / Shop / Bestiary Astral Stations (zoom & orbit enabled)
     const stationDist =
       this.hubMode === 'prep_hub'
         ? 3.55
@@ -2326,21 +2342,22 @@ export class GameEngine {
         : this.hubMode === 'bestiary'
         ? 3.45
         : 2.95;
-    const polar = stepPolarOrbit(this.smoothedHubAngle, this.hubOrbitOffset, this.smoothedHubDist, stationDist, 10, dt);
+    const targetDist = stationDist * this.hubZoom;
+    const polar = stepPolarOrbit(this.smoothedHubAngle, this.hubOrbitOffset, this.smoothedHubDist, targetDist, 10, dt);
     this.smoothedHubAngle = polar.angle;
     this.smoothedHubDist = polar.dist;
     const camPos = computePolarCameraPosition(0, 0, polar.angle, polar.dist);
 
+    const closeZoomT = THREE.MathUtils.clamp((1.0 - this.hubZoom) / 0.55, 0, 1);
+    const baseCamY = this.hubMode === 'prep_hub' ? 1.24 : this.hubMode === 'character_inspect' ? 1.24 : 1.16;
+    const desiredCamY = THREE.MathUtils.lerp(baseCamY, 1.42, closeZoomT);
+    const desiredTargetY = THREE.MathUtils.lerp(0.94, 1.22, closeZoomT);
+
     this.camera.position.x = camPos.x;
-    this.camera.position.y = THREE.MathUtils.damp(
-      this.camera.position.y,
-      this.hubMode === 'prep_hub' ? 1.24 : this.hubMode === 'character_inspect' ? 1.24 : 1.16,
-      10,
-      dt
-    );
+    this.camera.position.y = THREE.MathUtils.damp(this.camera.position.y, desiredCamY, 10, dt);
     this.camera.position.z = camPos.z;
     this.camTarget.x = THREE.MathUtils.damp(this.camTarget.x, 0, 10, dt);
-    this.camTarget.y = THREE.MathUtils.damp(this.camTarget.y, 0.94, 10, dt);
+    this.camTarget.y = THREE.MathUtils.damp(this.camTarget.y, desiredTargetY, 10, dt);
     this.camTarget.z = THREE.MathUtils.damp(this.camTarget.z, 0, 10, dt);
     this.camera.lookAt(this.camTarget);
 
@@ -2406,7 +2423,9 @@ export class GameEngine {
       return;
     }
 
-    this.pauseZoom = 1.0;
+    if (Math.abs(inp.zoomDelta) > 0.001) {
+      this.pauseZoom = THREE.MathUtils.clamp(this.pauseZoom + inp.zoomDelta * 0.1, 0.45, 1.85);
+    }
 
     animateAstralGroundGlow(this.astralGlow, this.elapsedTotal, dt);
     this.animateAstralStarField(dt);
@@ -2429,7 +2448,7 @@ export class GameEngine {
         this.weaponShowcaseRig.root.position.y = 1.24 + Math.sin(this.elapsedTotal * 1.6) * 0.025;
       }
       const targetAngle = this.playerFacingAngle + this.pauseOrbitAngle;
-      const targetDist = 3.35;
+      const targetDist = 3.35 * this.pauseZoom;
       const polar = stepPolarOrbit(this.smoothedPauseAngle, targetAngle, this.smoothedPauseDist, targetDist, 11, dt);
       this.smoothedPauseAngle = polar.angle;
       this.smoothedPauseDist = polar.dist;
@@ -2448,17 +2467,20 @@ export class GameEngine {
 
     this.advancePauseEmoteCycle(dt);
 
-    // Crisp full-body front-facing polar camera onto centered hero (never zooms inward on rapid drag)
+    // Smooth polar camera onto centered hero with wheel zoom & drag orbit
     const targetAngle = this.playerFacingAngle + this.pauseOrbitAngle;
-    const targetDist = 2.95;
+    const targetDist = 2.95 * this.pauseZoom;
     const polar = stepPolarOrbit(this.smoothedPauseAngle, targetAngle, this.smoothedPauseDist, targetDist, 11, dt);
     this.smoothedPauseAngle = polar.angle;
     this.smoothedPauseDist = polar.dist;
     const camPos = computePolarCameraPosition(this.playerX, this.playerZ, polar.angle, polar.dist);
+    const pauseCloseT = THREE.MathUtils.clamp((1.0 - this.pauseZoom) / 0.55, 0, 1);
+    const pauseCamY = THREE.MathUtils.lerp(1.14, 1.38, pauseCloseT);
+    const pauseLookY = THREE.MathUtils.lerp(0.92, 1.22, pauseCloseT);
     this.camera.position.x = camPos.x;
-    this.camera.position.y = THREE.MathUtils.damp(this.camera.position.y, 1.14, 11, dt);
+    this.camera.position.y = THREE.MathUtils.damp(this.camera.position.y, pauseCamY, 11, dt);
     this.camera.position.z = camPos.z;
-    this.camera.lookAt(this.playerX, 0.92, this.playerZ);
+    this.camera.lookAt(this.playerX, pauseLookY, this.playerZ);
 
     this.keyLight.position.set(this.playerX + 8, 14, this.playerZ + 10);
     this.keyLight.target.position.set(this.playerX, 0.9, this.playerZ);
@@ -4978,8 +5000,8 @@ export class GameEngine {
     this.chunkFloorMat?.dispose();
     this.astralStarPoints?.geometry.dispose();
     this.astralStarMat?.dispose();
-    this.zoneVistaTextures.forEach((tex) => tex.dispose());
-    this.zoneVistaTextures.clear();
+    this.partyVistaTexture?.dispose();
+    this.partyVistaTexture = null;
     disposeAstralStage(this.astralStage);
     this.envRenderTarget?.dispose();
     this.audio.dispose();
