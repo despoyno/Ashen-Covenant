@@ -11,9 +11,19 @@ class PhysicsBridge {
 
   async tryLoadWasm(): Promise<PhysicsBackendKind> {
     try {
-      // Dynamic URL prevents Vite/Rollup from failing when wasm-pack hasn't been run in Web Preview
-      const pkgPath = '../wasm/pkg/wasm_physics.js';
-      const mod = (await import(/* @vite-ignore */ pkgPath)) as WasmPhysicsModule;
+      const wasmModules =
+        typeof (import.meta as { glob?: (pattern: string) => Record<string, () => Promise<unknown>> }).glob ===
+        'function'
+          ? (
+              import.meta as { glob: (pattern: string) => Record<string, () => Promise<unknown>> }
+            ).glob('../wasm/pkg/wasm_physics.js')
+          : {};
+      const loader = wasmModules['../wasm/pkg/wasm_physics.js'];
+      if (!loader) {
+        this.backend = 'typescript-fallback';
+        return 'typescript-fallback';
+      }
+      const mod = (await loader()) as WasmPhysicsModule;
       await mod.default();
       this.backend = 'wasm';
       this.engineBanner = mod.init_physics();

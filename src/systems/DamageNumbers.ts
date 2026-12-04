@@ -1,7 +1,9 @@
-import * as THREE from 'three/webgpu';
+import * as THREE from 'three';
 
 interface FloatingDamage {
-  el: HTMLDivElement;
+  text: string;
+  color: string;
+  fontPx: number;
   worldX: number;
   worldY: number;
   worldZ: number;
@@ -14,18 +16,29 @@ const _proj = new THREE.Vector3();
 
 export class DamageNumbers {
   private container: HTMLDivElement;
+  private canvas: HTMLCanvasElement;
+  private ctx: CanvasRenderingContext2D | null;
   private pool: FloatingDamage[] = [];
-  private maxPool = 70;
+  private maxPool = 96;
+  private lastW = 0;
+  private lastH = 0;
 
   constructor(container: HTMLDivElement) {
     this.container = container;
+    this.canvas = document.createElement('canvas');
+    this.canvas.style.position = 'absolute';
+    this.canvas.style.inset = '0';
+    this.canvas.style.width = '100%';
+    this.canvas.style.height = '100%';
+    this.canvas.style.pointerEvents = 'none';
+    this.container.appendChild(this.canvas);
+    this.ctx = this.canvas.getContext('2d');
+
     for (let i = 0; i < this.maxPool; i++) {
-      const el = document.createElement('div');
-      el.className = 'dmg-float';
-      el.style.display = 'none';
-      this.container.appendChild(el);
       this.pool.push({
-        el,
+        text: '',
+        color: '#f2ede4',
+        fontPx: 14,
         worldX: 0,
         worldY: 0,
         worldZ: 0,
@@ -60,29 +73,41 @@ export class DamageNumbers {
     slot.worldX = x + (Math.random() - 0.5) * 0.5;
     slot.worldY = y;
     slot.worldZ = z + (Math.random() - 0.5) * 0.5;
+    slot.text = String(amount);
 
-    const el = slot.el;
-    el.textContent = String(amount);
-    el.style.display = 'block';
     if (tier === 'super') {
-      el.style.color = '#ff385c';
-      el.style.fontSize = '21px';
+      slot.color = '#ff385c';
+      slot.fontPx = 23;
     } else if (tier === 'crit') {
-      el.style.color = '#ff9d3b';
-      el.style.fontSize = '17px';
+      slot.color = '#ff9d3b';
+      slot.fontPx = 18;
     } else if (tier === 'heal') {
-      el.style.color = '#52e38c';
-      el.style.fontSize = '15px';
+      slot.color = '#52e38c';
+      slot.fontPx = 15;
     } else if (tier === 'block') {
-      el.style.color = '#70d6ff';
-      el.style.fontSize = '14px';
+      slot.color = '#70d6ff';
+      slot.fontPx = 14;
     } else {
-      el.style.color = '#f2ede4';
-      el.style.fontSize = '14px';
+      slot.color = '#f2ede4';
+      slot.fontPx = 14;
     }
   }
 
   update(dt: number, camera: THREE.Camera, width: number, height: number): void {
+    if (!this.ctx) return;
+    if (width !== this.lastW || height !== this.lastH) {
+      this.lastW = width;
+      this.lastH = height;
+      this.canvas.width = Math.max(1, Math.floor(width));
+      this.canvas.height = Math.max(1, Math.floor(height));
+    }
+
+    const ctx = this.ctx;
+    ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.lineJoin = 'round';
+
     for (let i = 0; i < this.pool.length; i++) {
       const item = this.pool[i];
       if (!item.active) continue;
@@ -91,35 +116,40 @@ export class DamageNumbers {
       item.worldY += dt * 1.65;
       if (item.age >= item.lifetime) {
         item.active = false;
-        item.el.style.display = 'none';
         continue;
       }
 
       _proj.set(item.worldX, item.worldY, item.worldZ).project(camera);
-      if (_proj.z > 1) {
-        item.el.style.display = 'none';
-        continue;
-      }
+      if (_proj.z > 1) continue;
 
       const sx = (_proj.x * 0.5 + 0.5) * width;
       const sy = (-_proj.y * 0.5 + 0.5) * height;
-      const alpha = 1 - Math.pow(item.age / item.lifetime, 2);
-      item.el.style.display = 'block';
-      item.el.style.left = `${sx}px`;
-      item.el.style.top = `${sy}px`;
-      item.el.style.opacity = alpha.toFixed(2);
+      const alpha = Math.max(0, 1 - Math.pow(item.age / item.lifetime, 2));
+      const pop = item.age < 0.08 ? 1 + (1 - item.age / 0.08) * 0.35 : 1;
+
+      ctx.globalAlpha = alpha;
+      ctx.font = `700 ${Math.round(item.fontPx * pop)}px "JetBrains Mono", monospace`;
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = 'rgba(8, 6, 5, 0.92)';
+      ctx.strokeText(item.text, sx, sy);
+      ctx.fillStyle = item.color;
+      ctx.fillText(item.text, sx, sy);
     }
+    ctx.globalAlpha = 1;
   }
 
   clear(): void {
     for (let i = 0; i < this.pool.length; i++) {
       this.pool[i].active = false;
-      this.pool[i].el.style.display = 'none';
+    }
+    if (this.ctx) {
+      this.ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
     }
   }
 
   dispose(): void {
     this.container.innerHTML = '';
     this.pool.length = 0;
+    this.ctx = null;
   }
 }

@@ -2,14 +2,18 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
   BookOpen,
+  Check,
   ChevronLeft,
   ChevronRight,
   Compass,
+  Eye,
   FolderDown,
-  Gamepad2,
+  Hammer,
   Lock,
+  MapPin,
   Play,
   Shield,
+  Skull,
   Sliders,
   Sparkles,
   Store,
@@ -19,23 +23,46 @@ import {
   Volume2,
   VolumeX,
 } from 'lucide-react';
-import type { HeroId, Language, PauseEmoteKind, SaveData, SaveSlotMeta } from '../core/types';
-import { deleteSaveSlot, hasExistingSave, listSaveSlots, loadFromSlot } from '../core/SaveManager';
+import type { HeroId, Language, PauseEmoteKind, SaveData, SaveSlotMeta, UniversalWeaponId } from '../core/types';
+import {
+  deleteSaveSlot,
+  getAutosaveMeta,
+  hasExistingSave,
+  listSaveSlots,
+  loadAutosave,
+  loadFromSlot,
+} from '../core/SaveManager';
 import type { HubScreenMode } from '../game/GameEngine';
+import type { MenuTrackId } from '../systems/AudioSystem';
 import { getHeroIdleCatalog, getHeroIdleDef } from '../models/HeroAnimConfig';
 import type { ShowcaseWeaponKey } from '../models/WeaponShowcaseModels';
 import { computePlayerStats } from '../core/Stats';
 import { t } from '../i18n/translations';
 import { BestiaryView } from './BestiaryView';
-import { DIFFICULTIES, ZONES } from '../systems/ZoneManager';
+import { ClairObscurAtmosphere } from './ClairObscurAtmosphere';
+import { SettingsPanel } from './SettingsPanel';
+import {
+  DIFFICULTIES,
+  ZONES,
+  getDifficultyRequirement,
+  getShopProgressionSummary,
+  getZoneCurseTier,
+  isDifficultyUnlocked,
+} from '../systems/ZoneManager';
 import { SECONDARY_WEAPONS } from '../systems/UpgradeSystem';
 import { tauriBridge } from '../systems/TauriBridge';
 import {
+  ARTIFACTS,
   GEAR_RECIPES,
+  UNIVERSAL_WEAPONS,
+  canCraftUniversalWeapon,
   canUpgradeHeroRelic,
   canUpgradeZoneRelic,
   getDoublingCost,
+  getDwarfDialogue,
+  getRotatingShopOffers,
   getZoneRelicMaterial,
+  type RotatingShopOffer,
 } from '../systems/CraftingSystem';
 
 import dwarfBlacksmithImg from '../assets/images/shop_dwarf_blacksmith_1795947868890.jpg';
@@ -76,7 +103,6 @@ interface HubViewProps {
   onSetConstellationMode: (active: boolean) => void;
   onSetInspectWeapon: (key: ShowcaseWeaponKey) => void;
   onRotatePreview: (deltaRad: number) => void;
-  onZoomPreview: (delta: number) => void;
   onUiClick: () => void;
   onUiHover: () => void;
   onForgeSound: () => void;
@@ -84,6 +110,9 @@ interface HubViewProps {
   onCyclePauseEmote: (dir: -1 | 1) => void;
   onSelectPauseEmote: (poseId: PauseEmoteKind) => void;
   onSetShopAudio: (active: boolean) => void;
+  onMenuTrackChange?: (track: MenuTrackId) => void;
+  onLoadActiveRunSlot?: (slotId: number) => void;
+  onLoadAutosave?: () => void;
 }
 
 const HeroCrestSvg: React.FC<{ heroId: HeroId; className?: string }> = ({ heroId, className = 'h-6 w-6' }) => {
@@ -114,35 +143,47 @@ const HeroCrestSvg: React.FC<{ heroId: HeroId; className?: string }> = ({ heroId
 
 const HERO_THEME: Record<HeroId, { accent: string; border: string; glowBg: string; starHex: string }> = {
   paladin: {
-    accent: 'text-[#d9b394]',
-    border: 'border-[#9c3a44]/75',
-    glowBg: 'bg-[#8c2630]/20',
-    starHex: '#c87368',
+    accent: 'text-[#f28d96]',
+    border: 'border-[#e83b4c]/80',
+    glowBg: 'bg-[#e83b4c]/20',
+    starHex: '#e83b4c',
   },
   saint: {
-    accent: 'text-[#ebca7a]',
-    border: 'border-[#c89d54]/75',
-    glowBg: 'bg-[#b88f4c]/20',
-    starHex: '#e6be72',
+    accent: 'text-[#fae088]',
+    border: 'border-[#f4c44e]/80',
+    glowBg: 'bg-[#f4c44e]/20',
+    starHex: '#f4c44e',
   },
   astrologer: {
-    accent: 'text-[#b79fe0]',
-    border: 'border-[#7d689e]/75',
-    glowBg: 'bg-[#6b558e]/20',
-    starHex: '#a58bd1',
+    accent: 'text-[#87c3ff]',
+    border: 'border-[#4ba3ff]/80',
+    glowBg: 'bg-[#4ba3ff]/20',
+    starHex: '#4ba3ff',
   },
 };
 
 const WEAPON_CATALOG: Array<{
   key: ShowcaseWeaponKey;
-  kind: 'primary' | 'secondary';
-  titleKey: string;
-  descKey: string;
+  kind: 'primary' | 'universal' | 'secondary';
+  titleKey?: string;
+  descKey?: string;
+  titleRu?: string;
+  titleEn?: string;
+  descRu?: string;
+  descEn?: string;
   pairKey?: string;
 }> = [
   { key: 'hero_paladin', kind: 'primary', titleKey: 'hero_paladin_weapon', descKey: 'hero_paladin_weapon_desc' },
   { key: 'hero_saint', kind: 'primary', titleKey: 'hero_saint_weapon', descKey: 'hero_saint_weapon_desc' },
   { key: 'hero_astrologer', kind: 'primary', titleKey: 'hero_astrologer_weapon', descKey: 'hero_astrologer_weapon_desc' },
+  ...UNIVERSAL_WEAPONS.map((u) => ({
+    key: u.id as ShowcaseWeaponKey,
+    kind: 'universal' as const,
+    titleRu: u.nameRu,
+    titleEn: u.nameEn,
+    descRu: u.descRu,
+    descEn: u.descEn,
+  })),
   ...SECONDARY_WEAPONS.map((w) => ({
     key: w.id as ShowcaseWeaponKey,
     kind: 'secondary' as const,
@@ -161,7 +202,6 @@ export const HubView: React.FC<HubViewProps> = ({
   onSetConstellationMode,
   onSetInspectWeapon,
   onRotatePreview,
-  onZoomPreview,
   onUiClick,
   onUiHover,
   onForgeSound,
@@ -169,20 +209,25 @@ export const HubView: React.FC<HubViewProps> = ({
   onCyclePauseEmote,
   onSelectPauseEmote,
   onSetShopAudio,
+  onMenuTrackChange,
+  onLoadActiveRunSlot,
+  onLoadAutosave,
 }) => {
   const [screen, setScreen] = useState<HubScreen>('main_menu');
   const [charTab, setCharTab] = useState<CharInspectTab>('attributes');
   const [selectedWeapon, setSelectedWeapon] = useState<ShowcaseWeaponKey>('hero_paladin');
-  const [shopTab, setShopTab] = useState<'gear' | 'talents'>('gear');
+  const [shopTab, setShopTab] = useState<'gear' | 'universal' | 'artifacts' | 'stock' | 'talents'>('gear');
+  const [archiveTab, setArchiveTab] = useState<'lore' | 'curse' | 'mobs' | 'boss'>('lore');
   const [expeditionFlow, setExpeditionFlow] = useState(false);
   const [slots, setSlots] = useState<SaveSlotMeta[]>(() => listSaveSlots());
+  const [autosaveMeta, setAutosaveMeta] = useState<SaveSlotMeta>(() => getAutosaveMeta());
   const [slotNotice, setSlotNotice] = useState<string | null>(null);
   const [exitNotice, setExitNotice] = useState<string | null>(null);
-  const [hapticStatus, setHapticStatus] = useState<string | null>(null);
   const [selectedConstellationNode, setSelectedConstellationNode] = useState(0);
   const [merchantImgErr, setMerchantImgErr] = useState(false);
   const [zoneImgErr, setZoneImgErr] = useState(false);
-  const [bestiaryReturnTo, setBestiaryReturnTo] = useState<'main_menu' | 'prep_hub'>('main_menu');
+  const [bestiaryReturnTo, setBestiaryReturnTo] = useState<'main_menu' | 'prep_hub' | 'shop'>('main_menu');
+  const [shopReturnTo, setShopReturnTo] = useState<'main_menu' | 'prep_hub' | 'zone_select'>('main_menu');
 
   const dragRef = useRef<{ active: boolean; lastX: number }>({ active: false, lastX: 0 });
 
@@ -203,6 +248,15 @@ export const HubView: React.FC<HubViewProps> = ({
     } else if (screen === 'party_setup') {
       onSetConstellationMode(false);
       onScreenModeChange('party_setup');
+    } else if (screen === 'prep_hub') {
+      onSetConstellationMode(false);
+      onScreenModeChange('prep_hub');
+    } else if (screen === 'shop') {
+      onSetConstellationMode(false);
+      onScreenModeChange('shop');
+    } else if (screen === 'bestiary') {
+      onSetConstellationMode(false);
+      onScreenModeChange('bestiary');
     } else {
       onSetConstellationMode(false);
       onScreenModeChange('none');
@@ -213,6 +267,23 @@ export const HubView: React.FC<HubViewProps> = ({
     onSetShopAudio(screen === 'shop');
     return () => onSetShopAudio(false);
   }, [screen, onSetShopAudio]);
+
+  useEffect(() => {
+    if (!onMenuTrackChange) return;
+    const trackMap: Record<HubScreen, MenuTrackId> = {
+      main_menu: 'main_menu',
+      prep_hub: 'prep_hub',
+      character_inspect: 'prep_hub',
+      weapon_viewer: 'prep_hub',
+      party_setup: 'party_setup',
+      shop: 'shop_forge',
+      zone_select: 'archive_map',
+      bestiary: 'archive_map',
+      load_menu: 'archive_map',
+      settings: 'archive_map',
+    };
+    onMenuTrackChange(trackMap[screen]);
+  }, [screen, onMenuTrackChange]);
 
   // Arrow keys for Party Setup switching
   useEffect(() => {
@@ -237,6 +308,7 @@ export const HubView: React.FC<HubViewProps> = ({
     setExitNotice(null);
     if (next === 'load_menu') {
       setSlots(listSaveSlots());
+      setAutosaveMeta(getAutosaveMeta());
       setSlotNotice(null);
     }
     if (next === 'weapon_viewer') {
@@ -289,7 +361,7 @@ export const HubView: React.FC<HubViewProps> = ({
   };
 
   const handleUpgradeHeroRelic = (heroId: HeroId) => {
-    if (!canUpgradeHeroRelic(save, heroId)) return;
+    if (!save.boss1Defeated || !canUpgradeHeroRelic(save, heroId)) return;
     const lvl = save.heroRelics[heroId] ?? 0;
     const cost = getDoublingCost(100, lvl);
     onForgeSound();
@@ -298,6 +370,72 @@ export const HubView: React.FC<HubViewProps> = ({
       gold: prev.gold - cost,
       heroRelics: { ...prev.heroRelics, [heroId]: lvl + 1 },
     }));
+  };
+
+  const handleCraftOrEquipUniversal = (wId: UniversalWeaponId) => {
+    const owned = save.craftedUniversalWeapons.includes(wId);
+    if (owned) {
+      onUiClick();
+      const isEq = save.equippedUniversalWeapon === wId;
+      onUpdateSave((prev) => ({
+        ...prev,
+        equippedUniversalWeapon: isEq ? null : wId,
+      }));
+      return;
+    }
+    if (!canCraftUniversalWeapon(save, wId)) return;
+    const rec = UNIVERSAL_WEAPONS.find((w) => w.id === wId);
+    if (!rec) return;
+    onForgeSound();
+    onUpdateSave((prev) => {
+      const nextMats = { ...prev.materials };
+      for (const [mKey, req] of Object.entries(rec.materials)) {
+        nextMats[mKey as keyof SaveData['materials']] -= req ?? 0;
+      }
+      return {
+        ...prev,
+        gold: prev.gold - rec.goldCost,
+        materials: nextMats,
+        craftedUniversalWeapons: [...prev.craftedUniversalWeapons, wId],
+        equippedUniversalWeapon: wId,
+      };
+    });
+  };
+
+  const handleToggleArtifact = (artId: string) => {
+    if (!save.unlockedArtifacts.includes(artId)) return;
+    onUiClick();
+    onUpdateSave((prev) => {
+      const equipped = prev.equippedArtifacts ?? [];
+      if (equipped.includes(artId)) {
+        return { ...prev, equippedArtifacts: equipped.filter((a) => a !== artId) };
+      }
+      const next = equipped.length >= 2 ? [...equipped.slice(1), artId] : [...equipped, artId];
+      return { ...prev, equippedArtifacts: next };
+    });
+  };
+
+  const handleBuyRotatingOffer = (offer: RotatingShopOffer) => {
+    const token = `${offer.id}_${save.shopRotationSeed || 1}`;
+    if (save.shopPurchasedIds.includes(token) || save.gold < offer.goldCost) return;
+    onForgeSound();
+    onUpdateSave((prev) => {
+      const nextMats = { ...prev.materials };
+      const nextRelics = { ...prev.heroRelics };
+      if (offer.rewardKind === 'material_bundle' && offer.materialKey && offer.materialAmt) {
+        nextMats[offer.materialKey] = (nextMats[offer.materialKey] ?? 0) + offer.materialAmt;
+      } else if (offer.rewardKind === 'hero_relic_boost') {
+        const cur = nextRelics[prev.selectedHero] ?? 0;
+        nextRelics[prev.selectedHero] = Math.min(5, cur + 1);
+      }
+      return {
+        ...prev,
+        gold: prev.gold - offer.goldCost,
+        materials: nextMats,
+        heroRelics: nextRelics,
+        shopPurchasedIds: [...prev.shopPurchasedIds, token],
+      };
+    });
   };
 
   const handleCraftOrEquip = (recipeId: string) => {
@@ -337,104 +475,132 @@ export const HubView: React.FC<HubViewProps> = ({
   };
 
   // ==========================================================================
-  // 1. MAIN MENU (Pure Minimalism — Forged Obsidian & Antique Brass)
+  // 1. MAIN MENU (Clair Obscur: Expedition 33 Inspired Painterly Charcoal & Aged Gold)
   // ==========================================================================
   if (screen === 'main_menu') {
-    return (
-      <div className="fixed inset-0 z-10 flex flex-col items-center justify-center bg-[#0b0908] px-6 text-[#e8decb]">
-        <div
-          className="pointer-events-none absolute inset-0"
-          style={{
-            background:
-              'radial-gradient(circle at 50% 34%, rgba(164, 114, 52, 0.14) 0%, rgba(18, 14, 11, 0.94) 55%, #090706 100%)',
-          }}
-        />
+    const menuItems: Array<{
+      id: string;
+      label: string;
+      disabled?: boolean;
+      danger?: boolean;
+      onClick: () => void;
+    }> = [
+      ...(saveExists
+        ? [
+            {
+              id: 'continue',
+              label: t(lang, 'menuContinue'),
+              onClick: () => navigate('prep_hub'),
+            },
+          ]
+        : []),
+      {
+        id: 'new_game',
+        label: t(lang, 'menuNewGame'),
+        onClick: () => {
+          onUiClick();
+          onNewGame();
+          setScreen('prep_hub');
+        },
+      },
+      {
+        id: 'load',
+        label: t(lang, 'menuLoad'),
+        onClick: () => navigate('load_menu'),
+      },
+      {
+        id: 'shop',
+        label: t(lang, 'menuShop'),
+        onClick: () => {
+          setShopReturnTo('main_menu');
+          navigate('shop');
+        },
+      },
+      {
+        id: 'bestiary',
+        label: t(lang, 'menuBestiary'),
+        onClick: () => {
+          setBestiaryReturnTo('main_menu');
+          navigate('bestiary');
+        },
+      },
+      {
+        id: 'settings',
+        label: t(lang, 'menuSettings'),
+        onClick: () => navigate('settings'),
+      },
+      {
+        id: 'exit',
+        label: t(lang, 'menuExit'),
+        danger: true,
+        onClick: () => {
+          onUiClick();
+          const closed = tauriBridge.exitApp();
+          if (!closed) {
+            setExitNotice(t(lang, 'menuExitNotice'));
+          }
+        },
+      },
+    ];
 
-        <div className="df-panel relative z-10 w-full max-w-[400px] rounded-xl px-7 py-8 text-center">
-          <div className="text-[11px] uppercase tracking-[0.3em] text-[#b88f4c] font-semibold">
+    const fullTitle = t(lang, 'gameTitle');
+    const titleWords = fullTitle.split(' ');
+    const titleTop = titleWords[0] ?? fullTitle;
+    const titleBottom = titleWords.slice(1).join(' ');
+
+    return (
+      <div className="fixed inset-0 z-10 flex flex-col items-center justify-between overflow-hidden bg-[#060506] px-6 py-10 md:py-14 text-[#e8decb]">
+        <ClairObscurAtmosphere />
+
+        {/* Top Spacer */}
+        <div className="h-4" />
+
+        {/* Centered Clair Obscur Title Monolith */}
+        <div className="relative z-10 flex w-full max-w-[820px] flex-col items-center text-center select-none">
+          <div className="font-display text-xs md:text-sm uppercase tracking-[0.42em] text-[#ded6c6]/90">
             {t(lang, 'menuTagline')}
           </div>
-          <h1 className="mt-3 font-display text-4xl md:text-[42px] font-bold tracking-wider text-[#efe4cf] text-balance">
-            {t(lang, 'gameTitle')}
+
+          {/* Ultra-Thin Weathered Gold Divider */}
+          <div className="my-3.5 h-px w-[280px] sm:w-[440px] bg-gradient-to-r from-transparent via-[#c7ab76]/85 to-transparent" />
+
+          <h1 className="co-title-gold font-display text-4xl sm:text-6xl md:text-[66px] font-bold tracking-[0.14em] leading-[1.06]">
+            {titleTop}
           </h1>
-          <div className="mx-auto mt-5 h-px w-36 bg-gradient-to-r from-transparent via-[#9c7840] to-transparent" />
+          {titleBottom && (
+            <div className="co-title-gold mt-1 font-display text-5xl sm:text-7xl md:text-[84px] font-normal tracking-[0.18em] leading-none">
+              {titleBottom}
+            </div>
+          )}
+        </div>
 
-          <nav className="mt-8 flex flex-col gap-2.5">
-            <button
-              onMouseEnter={onUiHover}
-              onClick={() => navigate('prep_hub')}
-              disabled={!saveExists}
-              className="df-btn-brass rounded-lg px-6 py-3 text-sm font-bold tracking-wide disabled:opacity-40 transition-all"
-            >
-              {t(lang, 'menuContinue')}
-            </button>
-
-            <button
-              onMouseEnter={onUiHover}
-              onClick={() => {
-                onUiClick();
-                onNewGame();
-                setScreen('prep_hub');
-              }}
-              className="df-btn-iron rounded-lg px-6 py-2.5 text-sm font-medium transition-all"
-            >
-              {t(lang, 'menuNewGame')}
-            </button>
-
-            <button
-              onMouseEnter={onUiHover}
-              onClick={() => navigate('load_menu')}
-              className="df-btn-iron rounded-lg px-6 py-2.5 text-sm font-medium transition-all"
-            >
-              {t(lang, 'menuLoad')}
-            </button>
-
-            <button
-              onMouseEnter={onUiHover}
-              onClick={() => navigate('shop')}
-              className="df-btn-iron rounded-lg px-6 py-2.5 text-sm font-medium transition-all"
-            >
-              {t(lang, 'menuShop')}
-            </button>
-
-            <button
-              onMouseEnter={onUiHover}
-              onClick={() => {
-                setBestiaryReturnTo('main_menu');
-                navigate('bestiary');
-              }}
-              className="df-btn-iron rounded-lg px-6 py-2.5 text-sm font-medium transition-all"
-            >
-              {t(lang, 'menuBestiary')}
-            </button>
-
-            <button
-              onMouseEnter={onUiHover}
-              onClick={() => navigate('settings')}
-              className="df-btn-iron rounded-lg px-6 py-2.5 text-sm font-medium transition-all"
-            >
-              {t(lang, 'menuSettings')}
-            </button>
-
-            <div className="my-1.5 h-px w-full bg-[#7c5f35]/30" />
-
-            <button
-              onMouseEnter={onUiHover}
-              onClick={() => {
-                onUiClick();
-                const closed = tauriBridge.exitApp();
-                if (!closed) {
-                  setExitNotice(t(lang, 'menuExitNotice'));
-                }
-              }}
-              className="rounded-lg border border-[#5e472d]/35 bg-[#120e0c] px-6 py-2.5 text-sm font-medium text-[#9e917d] hover:border-[#8c2630]/80 hover:bg-[#1d1112] hover:text-[#dfa0a6] transition-colors"
-            >
-              {t(lang, 'menuExit')}
-            </button>
+        {/* Bottom-Centered Unboxed Vertical Serif Menu */}
+        <div className="relative z-10 flex flex-col items-center">
+          <nav className="flex flex-col items-center gap-1.5 sm:gap-2">
+            {menuItems.map((item) => (
+              <button
+                key={item.id}
+                onMouseEnter={onUiHover}
+                onClick={item.onClick}
+                className={`group relative px-6 py-1 font-display text-base sm:text-lg tracking-[0.22em] uppercase transition-all duration-200 ${
+                  item.danger
+                    ? 'text-[#cfc4b2]/80 hover:text-[#e6a59e]'
+                    : 'text-[#e9dec9]/90 hover:text-[#f7e2b2]'
+                }`}
+              >
+                <span className="pointer-events-none absolute left-1 top-1/2 h-1.5 w-1.5 -translate-y-1/2 rotate-45 bg-[#d6b676] opacity-0 transition-opacity duration-200 group-hover:opacity-100" />
+                <span className="inline-block first-letter:text-[1.24em] drop-shadow-[0_2px_10px_rgba(0,0,0,0.95)]">
+                  {item.label}
+                </span>
+                <span className="pointer-events-none absolute right-1 top-1/2 h-1.5 w-1.5 -translate-y-1/2 rotate-45 bg-[#d6b676] opacity-0 transition-opacity duration-200 group-hover:opacity-100" />
+              </button>
+            ))}
           </nav>
 
           {exitNotice && (
-            <p className="mt-4 text-xs text-[#9e917d] leading-relaxed">{exitNotice}</p>
+            <p className="mt-4 max-w-md text-center text-xs text-[#9e917d] leading-relaxed">
+              {exitNotice}
+            </p>
           )}
         </div>
       </div>
@@ -442,7 +608,7 @@ export const HubView: React.FC<HubViewProps> = ({
   }
 
   // ==========================================================================
-  // 2. PREP HUB / ARCHIVE EQUIPMENT SCREEN (Tactile Iron & Brass Sanctum)
+  // 2. PREP HUB (Live 3D Hero in Luminous Astral Space + Clair Obscur Sanctum Nav)
   // ==========================================================================
   if (screen === 'prep_hub') {
     const hubSections = [
@@ -471,7 +637,10 @@ export const HubView: React.FC<HubViewProps> = ({
         id: 'shop',
         label: t(lang, 'prepShop'),
         icon: Store,
-        onClick: () => navigate('shop'),
+        onClick: () => {
+          setShopReturnTo('prep_hub');
+          navigate('shop');
+        },
       },
       {
         id: 'bestiary',
@@ -486,58 +655,44 @@ export const HubView: React.FC<HubViewProps> = ({
 
     return (
       <div
-        className="fixed inset-0 z-10 flex flex-col justify-between overflow-hidden p-6 md:p-10 text-[#e8decb]"
+        className="pointer-events-none fixed inset-0 z-10 flex flex-col justify-between overflow-hidden p-5 md:p-8 text-[#ebe0cb]"
         style={{
           background:
-            'radial-gradient(ellipse at 50% 42%, #1d1510 0%, #100c0a 56%, #080706 100%)',
+            'radial-gradient(circle at 50% 48%, rgba(10, 9, 10, 0.0) 32%, rgba(8, 7, 8, 0.42) 74%, rgba(6, 5, 6, 0.84) 100%)',
         }}
       >
-        {/* Subtle Tarnished Brass Astrolabe Lines */}
-        <svg
-          className="pointer-events-none absolute inset-0 h-full w-full opacity-20"
-          viewBox="0 0 1200 720"
-          preserveAspectRatio="xMidYMid slice"
-          fill="none"
-        >
-          <circle cx="600" cy="760" r="460" stroke="#b88f4c" strokeWidth="1" />
-          <circle cx="600" cy="760" r="590" stroke="#94713b" strokeWidth="0.7" strokeDasharray="5 7" />
-          <circle cx="600" cy="760" r="720" stroke="#7c5f35" strokeWidth="0.6" />
-          <circle cx="240" cy="180" r="2.0" fill="#d9b574" />
-          <circle cx="430" cy="130" r="1.6" fill="#d9b574" />
-          <circle cx="770" cy="150" r="2.2" fill="#d9b574" />
-          <circle cx="960" cy="210" r="1.6" fill="#d9b574" />
-          <circle cx="320" cy="360" r="1.5" fill="#b88f4c" />
-          <circle cx="880" cy="340" r="1.5" fill="#b88f4c" />
-        </svg>
 
         {/* Top Bar */}
-        <header className="relative z-10 flex items-center justify-between">
+        <header className="pointer-events-auto relative z-10 flex items-center justify-between gap-4">
           <div className="flex items-center gap-4">
             <button
               onMouseEnter={onUiHover}
               onClick={() => navigate('main_menu')}
-              className="df-btn-iron flex items-center gap-2 rounded-lg px-4 py-2 text-xs md:text-sm font-medium transition-all"
+              className="co-btn-ghost flex items-center gap-2 px-3.5 py-2 font-display text-xs tracking-[0.16em] uppercase transition-all whitespace-nowrap shrink-0"
             >
-              <ArrowLeft className="h-4 w-4 text-[#c89d54]" />
+              <ArrowLeft className="h-3.5 w-3.5 text-[#d4b67d]" />
               <span>{t(lang, 'backToMenu')}</span>
             </button>
-            <h2 className="font-display text-lg md:text-2xl font-bold tracking-wide text-[#efe4cf]">
-              {t(lang, 'prepHubTitle')}
-            </h2>
+            <div>
+              <h2 className="co-title-gold font-display text-lg md:text-2xl font-bold tracking-[0.14em] uppercase">
+                {t(lang, 'prepHubTitle')}
+              </h2>
+            </div>
           </div>
 
-          <div className="flex items-center gap-4 text-xs md:text-sm">
-            <span className="text-[#a89b87]">
+          <div className="co-panel-stage flex items-center gap-3.5 px-4 py-2 text-xs md:text-sm">
+            <span className="font-display tracking-wider text-[#d4c6af]">
               {t(lang, `hero_${save.selectedHero}`)} · {t(lang, `zone_${save.selectedZone}`)}
             </span>
-            <span className="font-mono-num font-bold text-[#e6be72]">{save.gold}g</span>
+            <span className="h-3 w-px bg-[#c7ab76]/35" />
+            <span className="font-mono-num font-semibold text-[#ecd08f]">{save.gold}g</span>
             <button
               onMouseEnter={onUiHover}
               onClick={() => {
                 onUiClick();
                 onUpdateSave((p) => ({ ...p, soundVolume: p.soundVolume > 0.05 ? 0 : 0.55 }));
               }}
-              className="df-btn-iron rounded-lg p-2 text-[#d8ccb8] hover:text-[#e6be72]"
+              className="text-[#d8ccb8] hover:text-[#f7e2b2] transition-colors"
               aria-label="Toggle Sound"
             >
               {save.soundVolume > 0.05 ? <Volume2 className="h-4 w-4" /> : <VolumeX className="h-4 w-4" />}
@@ -545,65 +700,107 @@ export const HubView: React.FC<HubViewProps> = ({
           </div>
         </header>
 
-        {/* Center Arched Iron & Brass Medallions */}
-        <main className="relative z-10 my-auto flex flex-col items-center justify-center gap-12">
-          <div className="flex flex-wrap items-center justify-center gap-7 md:gap-11">
-            {hubSections.map((sec, i) => {
+        {/* Middle Layer: Left Unboxed Serif Nav Rail + Open Center 3D Hero Stage */}
+        <div className="relative z-10 my-auto flex flex-1 items-center justify-between gap-4 py-4">
+          <nav className="pointer-events-auto flex flex-col gap-2 w-[230px]">
+            {hubSections.map((sec) => {
               const Icon = sec.icon;
-              const arcOffset = i === 1 || i === 3 ? '-translate-y-3' : i === 2 ? '-translate-y-5' : 'translate-y-1';
               return (
                 <button
                   key={sec.id}
                   onMouseEnter={onUiHover}
                   onClick={sec.onClick}
-                  className={`group flex flex-col items-center gap-3.5 transition-transform hover:-translate-y-2 ${arcOffset}`}
+                  className="group relative flex items-center gap-3 py-2.5 pl-4 pr-3 text-left transition-all duration-200 hover:translate-x-1.5"
                 >
-                  <div className="df-btn-iron flex h-24 w-24 md:h-28 md:w-28 items-center justify-center rounded-full border-2 border-[#7c5f35]/70 text-[#dfd2bc] shadow-[inset_0_2px_6px_rgba(232,222,203,0.12),0_10px_22px_rgba(0,0,0,0.72)] group-hover:border-[#d9b574] group-hover:text-[#f0d18c] transition-all">
-                    <Icon className="h-10 w-10 md:h-11 md:w-11 stroke-[1.5]" />
-                  </div>
-                  <span className="font-display text-sm md:text-base font-semibold tracking-wide text-[#e5dac6] group-hover:text-[#f0d18c] transition-colors">
+                  <span className="pointer-events-none absolute left-0 top-1/2 h-1.5 w-1.5 -translate-y-1/2 rotate-45 bg-[#d6b676] opacity-0 transition-opacity duration-200 group-hover:opacity-100" />
+                  <Icon className="h-4 w-4 shrink-0 text-[#b89b67] transition-colors group-hover:text-[#f5dfa9]" />
+                  <span className="font-display text-sm md:text-base tracking-[0.16em] uppercase text-[#e6dac3]/90 drop-shadow-[0_2px_10px_rgba(0,0,0,0.95)] group-hover:text-[#f7e2b2] first-letter:text-[1.18em]">
                     {sec.label}
                   </span>
                 </button>
               );
             })}
-          </div>
+          </nav>
 
-          {/* Primary Expedition Flow Button ("Начать" -> Party Setup -> Location -> Combat) */}
-          <div className="flex flex-col items-center gap-2.5">
-            <button
-              onMouseEnter={onUiHover}
-              onClick={() => {
-                setExpeditionFlow(true);
-                navigate('party_setup');
-              }}
-              className="df-btn-brass flex items-center gap-3 rounded-lg px-12 py-3.5 font-display text-lg font-bold tracking-wider transition-all"
-            >
-              <Play className="h-5 w-5 fill-current" />
-              <span>{t(lang, 'prepBegin')}</span>
-            </button>
-            <div className="text-xs text-[#9e917d]">{t(lang, 'prepBeginHint')}</div>
-          </div>
-        </main>
+          {/* Draggable 3D Hero Center Stage */}
+          <div
+            className="pointer-events-auto flex-1 self-stretch cursor-grab active:cursor-grabbing"
+            onPointerDown={(e) => {
+              dragRef.current = { active: true, lastX: e.clientX };
+              e.currentTarget.setPointerCapture(e.pointerId);
+            }}
+            onPointerMove={(e) => {
+              if (!dragRef.current.active) return;
+              const dx = e.clientX - dragRef.current.lastX;
+              dragRef.current.lastX = e.clientX;
+              onRotatePreview(-dx * 0.011);
+            }}
+            onPointerUp={(e) => {
+              dragRef.current.active = false;
+              if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+                e.currentTarget.releasePointerCapture(e.pointerId);
+              }
+            }}
+          />
 
-        {/* Bottom Bound Tome & Brass Spine Motif */}
-        <footer className="relative z-10 flex justify-center pb-1">
-          <svg width="160" height="44" viewBox="0 0 160 44" fill="none" className="opacity-80">
-            <path
-              d="M16 32 C42 22, 68 24, 80 34 C92 24, 118 22, 144 32 L134 10 C112 4, 92 8, 80 18 C68 8, 48 4, 26 10 Z"
-              stroke="#b88f4c"
-              strokeWidth="1.5"
-              fill="rgba(76, 52, 26, 0.45)"
-            />
-            <line x1="80" y1="18" x2="80" y2="35" stroke="#d9b574" strokeWidth="1.5" />
-          </svg>
+          {/* Right Quick Summary Plaque */}
+          <aside className="co-panel-stage pointer-events-auto hidden lg:flex w-[250px] flex-col gap-3 p-4 text-xs">
+            <div>
+              <div className={`font-display text-[10px] uppercase tracking-[0.24em] ${activeTheme.accent}`}>
+                {t(lang, `element_${save.selectedHero}`)}
+              </div>
+              <div className="co-title-gold mt-0.5 font-display text-lg font-bold tracking-wide">
+                {t(lang, `hero_${save.selectedHero}`)}
+              </div>
+              <div className="co-rule-left mt-2 w-full" />
+            </div>
+            <div className="space-y-2 font-mono-num text-[11px] text-[#cfc3ae]">
+              <div className="flex justify-between">
+                <span className="text-[#9e917d]">{t(lang, 'stat_maxHp')}</span>
+                <span className="text-[#f3e7d1]">{computedHeroStats.maxHp}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-[#9e917d]">{t(lang, 'stat_damage')}</span>
+                <span className="text-[#ebd08f]">x{computedHeroStats.damageMult.toFixed(2)}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-[#9e917d]">{t(lang, 'kills')}</span>
+                <span className="text-[#f3e7d1]">{save.totalKills}</span>
+              </div>
+            </div>
+            {save.showDebugControls && (
+              <div className="border-t border-[#c7ab76]/18 pt-2 text-[11px] italic text-[#9e917d]">
+                {t(lang, 'dragToRotateHint')}
+              </div>
+            )}
+          </aside>
+        </div>
+
+        {/* Bottom Primary Expedition CTA */}
+        <footer className="pointer-events-auto relative z-10 flex flex-col items-center gap-2 pb-1">
+          <button
+            onMouseEnter={onUiHover}
+            onClick={() => {
+              setExpeditionFlow(true);
+              navigate('party_setup');
+            }}
+            className="co-btn-gold flex items-center gap-3 px-14 py-3.5 font-display text-base md:text-lg font-bold tracking-[0.2em] uppercase transition-all whitespace-nowrap shrink-0"
+          >
+            <Play className="h-4 w-4 fill-current" />
+            <span>{t(lang, 'prepBegin')}</span>
+          </button>
+          {save.showDebugControls && (
+            <div className="text-xs text-[#b5a790] drop-shadow-[0_1px_4px_rgba(0,0,0,0.9)]">
+              {t(lang, 'prepBeginHint')}
+            </div>
+          )}
         </footer>
       </div>
     );
   }
 
   // ==========================================================================
-  // 2Б. CHARACTER INSPECT SCREEN (Genshin Attributes / Weapon / Constellations)
+  // 2Б. CHARACTER INSPECT SCREEN (Attributes / Weapon / Constellations / Lore)
   // ==========================================================================
   if (screen === 'character_inspect') {
     const statRows = [
@@ -628,33 +825,39 @@ export const HubView: React.FC<HubViewProps> = ({
     const activeIdle = getHeroIdleDef(save.selectedHero, pauseEmote);
 
     return (
-      <div className="pointer-events-none fixed inset-0 z-10 flex flex-col justify-between p-4 md:p-7">
+      <div className="pointer-events-none fixed inset-0 z-10 flex flex-col justify-between p-5 md:p-8 text-[#ebe0cb]">
         {/* Top Bar */}
-        <header className="pointer-events-auto flex items-center justify-between">
-          <div className="flex items-center gap-3">
+        <header className="pointer-events-auto flex items-center justify-between gap-4">
+          <div className="flex items-center gap-3.5">
             <button
               onMouseEnter={onUiHover}
               onClick={() => navigate('prep_hub')}
-              className="df-btn-iron flex items-center gap-2 rounded-lg px-3.5 py-2 text-xs md:text-sm font-medium transition-all"
+              className="co-btn-ghost flex items-center gap-2 px-3.5 py-2 font-display text-xs tracking-[0.16em] uppercase transition-all whitespace-nowrap shrink-0"
             >
-              <ArrowLeft className="h-4 w-4 text-[#c89d54]" />
+              <ArrowLeft className="h-3.5 w-3.5 text-[#d4b67d]" />
               <span>{t(lang, 'backToHub')}</span>
             </button>
-            <div className="text-xs md:text-sm text-[#cfc7ba]">
-              <span className={activeTheme.accent}>{t(lang, `element_${save.selectedHero}`)}</span>
-              <span className="mx-2 text-[#7c5f35]">/</span>
-              <span className="font-display font-bold text-[#efe4cf]">{t(lang, `hero_${save.selectedHero}`)}</span>
+            <div className="co-panel-stage px-3.5 py-1.5 text-xs md:text-sm text-[#e4d9c5]">
+              <span className={`font-display tracking-wider ${activeTheme.accent}`}>
+                {t(lang, `element_${save.selectedHero}`)}
+              </span>
+              <span className="mx-2 text-[#c7ab76]/50">·</span>
+              <span className="font-display font-bold tracking-wide text-[#f3e6cf]">
+                {t(lang, `hero_${save.selectedHero}`)}
+              </span>
             </div>
           </div>
 
-          <div className="font-mono-num text-sm font-bold text-[#e6be72]">{save.gold}g</div>
+          <div className="co-panel-stage px-3.5 py-1.5 font-mono-num text-sm font-semibold text-[#ecd08f]">
+            {save.gold}g
+          </div>
         </header>
 
         {/* Main 3-Zone Layout: Left Rail + Tabs | Center 3D Hero or Constellation | Right Details */}
         <div className="my-auto flex flex-1 flex-col md:flex-row items-stretch justify-between gap-4 py-4 min-h-0">
-          {/* Left Character Switcher + Dark Fantasy Tabs */}
+          {/* Left Character Switcher + Clair Obscur Editorial Tabs */}
           <div className="pointer-events-auto flex gap-4">
-            <div className="flex flex-col gap-2.5 justify-center">
+            <div className="flex flex-col gap-3 justify-center">
               {heroIds.map((hId) => {
                 const active = save.selectedHero === hId;
                 const theme = HERO_THEME[hId];
@@ -664,10 +867,10 @@ export const HubView: React.FC<HubViewProps> = ({
                     onMouseEnter={onUiHover}
                     onClick={() => onUpdateSave((p) => ({ ...p, selectedHero: hId }))}
                     title={t(lang, `hero_${hId}`)}
-                    className={`flex h-12 w-12 items-center justify-center rounded-full border-2 transition-all ${
+                    className={`flex h-12 w-12 items-center justify-center border transition-all ${
                       active
-                        ? `${theme.border} ${theme.glowBg} ${theme.accent} scale-110 shadow-[0_6px_16px_rgba(0,0,0,0.75)]`
-                        : 'df-btn-iron text-[#9e917d] hover:text-[#e8decb]'
+                        ? `${theme.border} ${theme.glowBg} ${theme.accent} scale-105 shadow-[0_8px_22px_rgba(0,0,0,0.85)]`
+                        : 'co-btn-ghost text-[#9e917d] hover:text-[#f2e4c9]'
                     }`}
                   >
                     <HeroCrestSvg heroId={hId} className="h-5 w-5" />
@@ -676,7 +879,7 @@ export const HubView: React.FC<HubViewProps> = ({
               })}
             </div>
 
-            <nav className="flex flex-col justify-center gap-2 text-sm">
+            <nav className="my-auto flex flex-col justify-center gap-1.5 px-1 py-2 text-sm">
               {(
                 [
                   { id: 'attributes', label: t(lang, 'charTabAttributes') },
@@ -694,18 +897,18 @@ export const HubView: React.FC<HubViewProps> = ({
                       onUiClick();
                       setCharTab(item.id);
                     }}
-                    className={`flex items-center gap-2.5 px-3 py-2 text-left transition-colors ${
+                    className={`group flex items-center gap-3 py-2 pl-2 pr-3 text-left font-display text-xs md:text-sm tracking-[0.16em] uppercase transition-all whitespace-nowrap shrink-0 ${
                       active
-                        ? 'font-semibold text-[#efe4cf]'
-                        : 'text-[#9e917d] hover:text-[#e8decb]'
+                        ? 'text-[#f7e2b2]'
+                        : 'text-[#cfc2ab]/85 hover:text-[#f7e2b2] hover:translate-x-1'
                     }`}
                   >
                     <span
-                      className={`h-2 w-2 rotate-45 transition-colors ${
-                        active ? 'bg-[#d9b574]' : 'bg-[#5d4728]'
+                      className={`h-1.5 w-1.5 rotate-45 transition-all ${
+                        active ? 'bg-[#d6b676] opacity-100' : 'bg-[#d6b676] opacity-0 group-hover:opacity-100'
                       }`}
                     />
-                    <span>{item.label}</span>
+                    <span className="drop-shadow-[0_2px_8px_rgba(0,0,0,0.95)]">{item.label}</span>
                   </button>
                 );
               })}
@@ -768,9 +971,9 @@ export const HubView: React.FC<HubViewProps> = ({
                         cx={n.x}
                         cy={n.y}
                         r={focused ? 4.4 : 3.2}
-                        fill={unlocked ? activeTheme.starHex : '#201914'}
+                        fill={unlocked ? activeTheme.starHex : '#14100e'}
                         fillOpacity={unlocked ? 0.95 : 0.85}
-                        stroke={focused ? '#efe4cf' : activeTheme.starHex}
+                        stroke={focused ? '#f5e2bc' : activeTheme.starHex}
                         strokeWidth={focused ? '0.9' : '0.5'}
                       />
                     </g>
@@ -800,84 +1003,86 @@ export const HubView: React.FC<HubViewProps> = ({
                 }}
               />
 
-              <div className="pointer-events-auto mx-auto mb-1 flex flex-col items-center gap-2 rounded-xl border border-[#7c5f35]/55 bg-[#120f0d]/92 px-4 py-2.5 df-bevel">
-                <div className="flex items-center gap-3">
-                  <button
-                    onClick={() => {
-                      onUiClick();
-                      onCyclePauseEmote(-1);
-                    }}
-                    aria-label={t(lang, 'prevPoseAria')}
-                    className="df-btn-iron flex h-7 w-7 items-center justify-center rounded-md"
-                  >
-                    <ChevronLeft className="h-4 w-4" />
-                  </button>
-
-                  <div className="min-w-[205px] text-center">
-                    <div className="font-display text-xs font-bold text-[#efe4cf]">
-                      {lang === 'ru' ? activeIdle.labelRu : activeIdle.labelEn}
-                    </div>
-                    <div
-                      className={`mt-0.5 text-[10px] font-mono-num ${
-                        activeIdle.usesWeapon ? 'text-[#dfb76d]' : 'text-[#9e917d]'
-                      }`}
+              {save.showDebugControls && (
+                <div className="co-panel-stage pointer-events-auto mx-auto mb-1 flex flex-col items-center gap-2 px-5 py-2.5">
+                  <div className="flex items-center gap-3">
+                    <button
+                      onClick={() => {
+                        onUiClick();
+                        onCyclePauseEmote(-1);
+                      }}
+                      aria-label={t(lang, 'prevPoseAria')}
+                      className="co-btn-ghost flex h-7 w-7 items-center justify-center"
                     >
-                      {activeIdle.usesWeapon ? t(lang, 'weaponVisibleTag') : t(lang, 'unarmedPoseTag')}
-                    </div>
-                  </div>
+                      <ChevronLeft className="h-4 w-4" />
+                    </button>
 
-                  <button
-                    onClick={() => {
-                      onUiClick();
-                      onCyclePauseEmote(1);
-                    }}
-                    aria-label={t(lang, 'nextPoseAria')}
-                    className="df-btn-iron flex h-7 w-7 items-center justify-center rounded-md"
-                  >
-                    <ChevronRight className="h-4 w-4" />
-                  </button>
-                </div>
-
-                <div className="flex items-center gap-1.5">
-                  {idleCatalog.map((pose) => {
-                    const selected = pose.id === activeIdle.id;
-                    return (
-                      <button
-                        key={pose.id}
-                        onClick={() => {
-                          onUiClick();
-                          onSelectPauseEmote(pose.id);
-                        }}
-                        title={lang === 'ru' ? pose.labelRu : pose.labelEn}
-                        className={`h-6 w-7 rounded border font-mono-num text-[11px] font-semibold transition-all active:translate-y-px ${
-                          selected
-                            ? 'border-[#d9b574] bg-[#b88f4c] text-[#14100c]'
-                            : pose.usesWeapon
-                            ? 'border-[#8c5a32]/65 bg-[#201610] text-[#dfb76d] hover:border-[#b88f4c]'
-                            : 'border-[#7c5f35]/35 bg-[#1a1612] text-[#a79983] hover:border-[#b88f4c]/60'
+                    <div className="min-w-[205px] text-center">
+                      <div className="font-display text-xs tracking-wider text-[#f3e6cf]">
+                        {lang === 'ru' ? activeIdle.labelRu : activeIdle.labelEn}
+                      </div>
+                      <div
+                        className={`mt-0.5 text-[10px] font-mono-num ${
+                          activeIdle.usesWeapon ? 'text-[#e3bf76]' : 'text-[#9e917d]'
                         }`}
                       >
-                        {pose.index}
-                      </button>
-                    );
-                  })}
+                        {activeIdle.usesWeapon ? t(lang, 'weaponVisibleTag') : t(lang, 'unarmedPoseTag')}
+                      </div>
+                    </div>
+
+                    <button
+                      onClick={() => {
+                        onUiClick();
+                        onCyclePauseEmote(1);
+                      }}
+                      aria-label={t(lang, 'nextPoseAria')}
+                      className="co-btn-ghost flex h-7 w-7 items-center justify-center"
+                    >
+                      <ChevronRight className="h-4 w-4" />
+                    </button>
+                  </div>
+
+                  <div className="flex items-center gap-1.5">
+                    {idleCatalog.map((pose) => {
+                      const selected = pose.id === activeIdle.id;
+                      return (
+                        <button
+                          key={pose.id}
+                          onClick={() => {
+                            onUiClick();
+                            onSelectPauseEmote(pose.id);
+                          }}
+                          title={lang === 'ru' ? pose.labelRu : pose.labelEn}
+                          className={`h-6 w-7 border font-mono-num text-[11px] font-semibold transition-all active:translate-y-px ${
+                            selected
+                              ? 'co-btn-gold'
+                              : pose.usesWeapon
+                              ? 'border-[#b88f4c]/55 bg-[#1b140d] text-[#e6c278] hover:border-[#e6c278]'
+                              : 'border-[#c7ab76]/22 bg-[#0d0b0a] text-[#a79983] hover:border-[#c7ab76]/55'
+                          }`}
+                        >
+                          {pose.index}
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
-              </div>
+              )}
             </div>
           )}
 
           {/* Right Details Column */}
-          <aside className="df-panel pointer-events-auto flex w-full md:w-[370px] flex-col justify-between rounded-xl p-5 overflow-y-auto max-h-[72vh] md:max-h-full">
+          <aside className="co-panel pointer-events-auto flex w-full md:w-[375px] flex-col justify-between p-5 overflow-y-auto max-h-[72vh] md:max-h-full">
             {charTab === 'constellation' ? (
               <div className="space-y-4">
                 <div>
-                  <div className={`text-[11px] uppercase tracking-wider font-semibold ${activeTheme.accent}`}>
+                  <div className={`font-display text-[11px] uppercase tracking-[0.22em] ${activeTheme.accent}`}>
                     {t(lang, 'constellationTitle')}
                   </div>
-                  <h3 className="mt-1 font-display text-2xl font-bold text-[#efe4cf]">
+                  <h3 className="co-title-gold mt-1 font-display text-2xl font-bold tracking-wide">
                     {t(lang, `hero_${save.selectedHero}_weapon`)}
                   </h3>
-                  <p className="mt-1.5 text-xs text-[#b5a996] leading-relaxed">
+                  <p className="mt-1.5 text-sm text-[#c4b7a2] leading-relaxed">
                     {t(lang, 'constellationDesc')}
                   </p>
                 </div>
@@ -896,10 +1101,8 @@ export const HubView: React.FC<HubViewProps> = ({
                           onUiClick();
                           setSelectedConstellationNode(idx);
                         }}
-                        className={`w-full flex items-center justify-between rounded-lg border px-3.5 py-2.5 text-left text-xs transition-colors ${
-                          focused
-                            ? `${activeTheme.border} ${activeTheme.glowBg}`
-                            : 'border-[#5e472d]/35 bg-[#120f0d] hover:border-[#b88f4c]/55'
+                        className={`w-full flex items-center justify-between px-3.5 py-2.5 text-left text-xs ${
+                          focused ? 'co-card co-card-active' : 'co-card'
                         }`}
                       >
                         <div className="flex items-center gap-2.5">
@@ -907,7 +1110,7 @@ export const HubView: React.FC<HubViewProps> = ({
                             className={`h-4 w-4 ${unlocked ? activeTheme.accent : 'text-[#6c6050]'}`}
                           />
                           <div>
-                            <div className="font-semibold text-[#efe4cf]">
+                            <div className="font-display text-xs tracking-wide text-[#f3e6cf]">
                               {idx + 1}. {lang === 'ru' ? node.nameRu : node.nameEn}
                             </div>
                             <div className="text-[11px] text-[#9e917d]">
@@ -925,18 +1128,27 @@ export const HubView: React.FC<HubViewProps> = ({
                         </div>
                         {!unlocked && !isNext && <Lock className="h-3.5 w-3.5 text-[#6c6050]" />}
                         {unlocked && (
-                          <span className={`font-mono-num text-[11px] ${activeTheme.accent}`}>ACTIVE</span>
+                          <span className={`font-mono-num text-[10px] tracking-widest ${activeTheme.accent}`}>
+                            ACTIVE
+                          </span>
                         )}
                       </button>
                     );
                   })}
                 </div>
 
+                {!save.boss1Defeated && (
+                  <div className="flex items-center gap-2 border border-[#9c2b37]/60 bg-[#230e11] px-3 py-2 text-[11px] text-[#eca7ad]">
+                    <Lock className="h-3.5 w-3.5 shrink-0" />
+                    <span>{t(lang, 'boss1ForgeLockHint')}</span>
+                  </div>
+                )}
+
                 <button
                   onMouseEnter={onUiHover}
                   onClick={() => handleUpgradeHeroRelic(save.selectedHero)}
-                  disabled={!canUpgradeHeroRelic(save, save.selectedHero)}
-                  className="df-btn-brass w-full rounded-lg py-2.5 text-sm font-bold disabled:opacity-40 transition-all"
+                  disabled={!save.boss1Defeated || !canUpgradeHeroRelic(save, save.selectedHero)}
+                  className="co-btn-gold w-full py-2.5 font-display text-xs font-bold tracking-[0.16em] uppercase disabled:opacity-40 transition-all"
                 >
                   {heroRelicLvl >= 5
                     ? 'MAX (6/6)'
@@ -945,43 +1157,44 @@ export const HubView: React.FC<HubViewProps> = ({
               </div>
             ) : (
               <div className="space-y-4">
-                <div className="border-b border-[#7c5f35]/35 pb-3">
-                  <div className="flex items-center justify-between">
-                    <h2 className="font-display text-2xl font-bold text-[#efe4cf]">
+                <div className="border-b border-[#c7ab76]/22 pb-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <h2 className="co-title-gold font-display text-2xl font-bold tracking-wide">
                       {t(lang, `hero_${save.selectedHero}`)}
                     </h2>
-                    <span className="font-mono-num text-xs text-[#e6be72]">
+                    <span className="font-mono-num text-xs text-[#ecd08f]">
                       {t(lang, 'heroRelicLevel')} {heroRelicLvl}/5
                     </span>
                   </div>
-                  <div className="mt-1 text-xs text-[#9e917d]">
+                  <div className="mt-1 text-xs italic text-[#9e917d]">
                     {t(lang, `hero_${save.selectedHero}_title`)}
                   </div>
                 </div>
 
                 {charTab === 'attributes' && (
                   <>
-                    <div className="divide-y divide-[#7c5f35]/25 text-xs">
+                    <div className="divide-y divide-[#c7ab76]/16 text-xs">
                       {statRows.map((row) => (
                         <div key={row.label} className="flex items-center justify-between py-2">
                           <span className="text-[#9e917d]">{row.label}</span>
-                          <span className="font-mono-num font-semibold text-[#efe4cf]">{row.val}</span>
+                          <span className="font-mono-num font-semibold text-[#f3e6cf]">{row.val}</span>
                         </div>
                       ))}
                     </div>
-                    <p className="text-xs leading-relaxed text-[#bdb09c]">
+                    <p className="border-t border-[#c7ab76]/18 pt-3 font-sans-body text-sm italic leading-relaxed text-[#cfc3ae]">
                       {t(lang, `hero_${save.selectedHero}_lore`)}
                     </p>
                   </>
                 )}
 
                 {charTab === 'weapon' && (
-                  <div className="space-y-3 text-xs">
-                    <div className="rounded-lg border border-[#7c5f35]/40 bg-[#120f0d] p-3.5">
-                      <div className="font-display text-sm font-bold text-[#e6be72]">
+                  <div className="space-y-3.5 text-xs">
+                    <div className="border border-[#c7ab76]/22 bg-[#0b0909]/90 p-4">
+                      <div className="font-display text-sm tracking-wide text-[#e9cb8c]">
                         {t(lang, `hero_${save.selectedHero}_weapon`)}
                       </div>
-                      <p className="mt-1.5 text-[#c7bba7] leading-relaxed">
+                      <div className="co-rule-left my-2 w-24" />
+                      <p className="text-sm text-[#c7bba7] leading-relaxed">
                         {t(lang, `hero_${save.selectedHero}_weapon_desc`)}
                       </p>
                     </div>
@@ -993,7 +1206,7 @@ export const HubView: React.FC<HubViewProps> = ({
                         onSetInspectWeapon(wk);
                         navigate('weapon_viewer');
                       }}
-                      className="df-btn-iron w-full rounded-lg py-2.5 text-xs font-semibold text-[#e6be72] transition-all"
+                      className="co-btn-ghost w-full py-2.5 font-display text-xs tracking-[0.16em] uppercase text-[#e6be72] transition-all"
                     >
                       {t(lang, 'weaponViewerTitle')} →
                     </button>
@@ -1001,35 +1214,36 @@ export const HubView: React.FC<HubViewProps> = ({
                 )}
 
                 {charTab === 'lore' && (
-                  <div className="space-y-3 text-xs">
-                    <p className="leading-relaxed text-[#c9bda8]">
+                  <div className="space-y-3 text-sm">
+                    <p className="leading-relaxed text-[#d4c8b3]">
                       {t(lang, `hero_${save.selectedHero}_lore`)}
                     </p>
-                    <p className="leading-relaxed text-[#9e917d]">
+                    <p className="italic leading-relaxed text-[#9e917d]">
                       {t(lang, `story_${save.selectedHero}`)}
                     </p>
-                    <div className="pt-2 border-t border-[#7c5f35]/30">
-                      <div className="text-[#9e917d] mb-2">
+                    <div className="pt-3 border-t border-[#c7ab76]/20 text-xs">
+                      <div className="font-display uppercase tracking-[0.16em] text-[#9e917d] mb-2">
                         {lang === 'ru' ? 'Облик персонажа' : 'Character Attire'}
                       </div>
                       <div className="grid grid-cols-2 gap-2">
-                        {(['default', 'halloween'] as const).map((sk) => (
-                          <button
-                            key={sk}
-                            onMouseEnter={onUiHover}
-                            onClick={() => {
-                              onUiClick();
-                              onUpdateSave((p) => ({ ...p, selectedSkin: sk }));
-                            }}
-                            className={`rounded-lg border py-2 px-3 font-medium transition-colors ${
-                              save.selectedSkin === sk
-                                ? 'border-[#c89d54] bg-[#c89d54]/20 text-[#f3d48e]'
-                                : 'border-[#5e472d]/35 bg-[#120f0d] text-[#a89b87]'
-                            }`}
-                          >
-                            {t(lang, sk === 'default' ? 'skinDefault' : 'skinHalloween')}
-                          </button>
-                        ))}
+                        {(['default', 'halloween'] as const).map((sk) => {
+                          const active = save.selectedSkin === sk;
+                          return (
+                            <button
+                              key={sk}
+                              onMouseEnter={onUiHover}
+                              onClick={() => {
+                                onUiClick();
+                                onUpdateSave((p) => ({ ...p, selectedSkin: sk }));
+                              }}
+                              className={`py-2 px-3 font-medium ${
+                                active ? 'co-card co-card-active text-[#f6dfa8]' : 'co-card text-[#a89b87]'
+                              }`}
+                            >
+                              {t(lang, sk === 'default' ? 'skinDefault' : 'skinHalloween')}
+                            </button>
+                          );
+                        })}
                       </div>
                     </div>
                   </div>
@@ -1037,9 +1251,11 @@ export const HubView: React.FC<HubViewProps> = ({
               </div>
             )}
 
-            <div className="mt-4 pt-3 border-t border-[#7c5f35]/30 text-[11px] text-[#8f8371]">
-              {t(lang, 'dragToRotateHint')}
-            </div>
+            {save.showDebugControls && (
+              <div className="mt-4 pt-3 border-t border-[#c7ab76]/20 text-[11px] text-[#a79a86]">
+                {t(lang, 'dragToRotateHint')}
+              </div>
+            )}
           </aside>
         </div>
       </div>
@@ -1051,20 +1267,30 @@ export const HubView: React.FC<HubViewProps> = ({
   // ==========================================================================
   if (screen === 'weapon_viewer') {
     const curWeapon = WEAPON_CATALOG.find((w) => w.key === selectedWeapon) ?? WEAPON_CATALOG[0];
+    const curTitle = curWeapon.titleKey
+      ? t(lang, curWeapon.titleKey)
+      : lang === 'ru'
+      ? curWeapon.titleRu ?? ''
+      : curWeapon.titleEn ?? '';
+    const curDesc = curWeapon.descKey
+      ? t(lang, curWeapon.descKey)
+      : lang === 'ru'
+      ? curWeapon.descRu ?? ''
+      : curWeapon.descEn ?? '';
 
     return (
-      <div className="pointer-events-none fixed inset-0 z-10 flex flex-col justify-between p-4 md:p-7">
+      <div className="pointer-events-none fixed inset-0 z-10 flex flex-col justify-between p-5 md:p-8 text-[#ebe0cb]">
         <header className="pointer-events-auto flex items-center justify-between">
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-4">
             <button
               onMouseEnter={onUiHover}
               onClick={() => navigate('prep_hub')}
-              className="df-btn-iron flex items-center gap-2 rounded-lg px-3.5 py-2 text-xs md:text-sm font-medium transition-all"
+              className="co-btn-ghost flex items-center gap-2 px-3.5 py-2 font-display text-xs tracking-[0.16em] uppercase transition-all whitespace-nowrap shrink-0"
             >
-              <ArrowLeft className="h-4 w-4 text-[#c89d54]" />
+              <ArrowLeft className="h-3.5 w-3.5 text-[#d4b67d]" />
               <span>{t(lang, 'backToHub')}</span>
             </button>
-            <h2 className="font-display text-lg md:text-xl font-bold text-[#efe4cf]">
+            <h2 className="co-title-gold font-display text-lg md:text-2xl font-bold tracking-[0.12em] uppercase">
               {t(lang, 'weaponViewerTitle')}
             </h2>
           </div>
@@ -1072,9 +1298,14 @@ export const HubView: React.FC<HubViewProps> = ({
 
         <div className="my-auto flex flex-1 flex-col md:flex-row items-stretch justify-between gap-4 py-4 min-h-0">
           {/* Left Weapon List */}
-          <aside className="df-panel pointer-events-auto w-full md:w-[270px] overflow-y-auto rounded-xl p-3 space-y-1.5 max-h-[68vh] md:max-h-full">
+          <aside className="co-panel pointer-events-auto w-full md:w-[290px] overflow-y-auto p-3 space-y-1.5 max-h-[68vh] md:max-h-full">
             {WEAPON_CATALOG.map((w) => {
               const active = selectedWeapon === w.key;
+              const label = w.titleKey
+                ? t(lang, w.titleKey)
+                : lang === 'ru'
+                ? w.titleRu ?? ''
+                : w.titleEn ?? '';
               return (
                 <button
                   key={w.key}
@@ -1084,15 +1315,13 @@ export const HubView: React.FC<HubViewProps> = ({
                     setSelectedWeapon(w.key);
                     onSetInspectWeapon(w.key);
                   }}
-                  className={`w-full flex items-center justify-between rounded-lg border px-3 py-2 text-left text-xs transition-colors ${
-                    active
-                      ? 'border-[#c89d54] bg-[#c89d54]/20 text-[#efe4cf] font-semibold'
-                      : 'border-[#5e472d]/30 bg-[#120f0d] text-[#a89b87] hover:border-[#b88f4c]/55'
+                  className={`w-full flex items-center justify-between px-3 py-2 text-left text-xs ${
+                    active ? 'co-card co-card-active text-[#f6ead3] font-semibold' : 'co-card text-[#a89b87]'
                   }`}
                 >
-                  <span className="truncate">{t(lang, w.titleKey)}</span>
-                  <span className="text-[10px] text-[#8f8371]">
-                    {w.kind === 'primary' ? 'CORE' : 'AUX'}
+                  <span className="truncate pr-2">{label}</span>
+                  <span className="font-mono-num text-[10px] tracking-wider text-[#9e917d]">
+                    {w.kind === 'primary' ? 'CORE' : w.kind === 'universal' ? 'VOID' : 'AUX'}
                   </span>
                 </button>
               );
@@ -1121,31 +1350,36 @@ export const HubView: React.FC<HubViewProps> = ({
           />
 
           {/* Right Weapon Stats & Evolution Synergy */}
-          <aside className="df-panel pointer-events-auto w-full md:w-[340px] flex flex-col justify-between rounded-xl p-5 space-y-4">
+          <aside className="co-panel pointer-events-auto w-full md:w-[345px] flex flex-col justify-between p-5 space-y-4">
             <div className="space-y-3">
-              <div className="text-[11px] uppercase tracking-wider text-[#c89d54] font-semibold">
+              <div className="font-display text-[11px] uppercase tracking-[0.22em] text-[#d4b67d]">
                 {curWeapon.kind === 'primary'
                   ? lang === 'ru'
                     ? 'Сигнатурное оружие'
                     : 'Signature Weapon'
+                  : curWeapon.kind === 'universal'
+                  ? t(lang, 'shopUniversalTab')
                   : lang === 'ru'
                   ? 'Арсенал вылазки'
                   : 'Arsenal Weapon'}
               </div>
-              <h3 className="font-display text-2xl font-bold text-[#efe4cf]">
-                {t(lang, curWeapon.titleKey)}
-              </h3>
-              <p className="text-xs leading-relaxed text-[#c6baa5]">{t(lang, curWeapon.descKey)}</p>
+              <h3 className="co-title-gold font-display text-2xl font-bold tracking-wide">{curTitle}</h3>
+              <div className="co-rule-left w-28" />
+              <p className="text-sm leading-relaxed text-[#cfc2ab]">{curDesc}</p>
 
               {curWeapon.pairKey && (
-                <div className="rounded-lg border border-[#7c5f35]/35 bg-[#120f0d] p-3 text-xs">
+                <div className="border border-[#c7ab76]/22 bg-[#0b0909]/90 p-3 text-xs">
                   <div className="text-[#9e917d]">{t(lang, 'evolutionPair')}</div>
-                  <div className="mt-1 font-semibold text-[#e6be72]">{t(lang, curWeapon.pairKey)}</div>
+                  <div className="mt-1 font-display tracking-wide text-[#e9cb8c]">
+                    {t(lang, curWeapon.pairKey)}
+                  </div>
                 </div>
               )}
             </div>
 
-            <div className="text-[11px] text-[#8f8371]">{t(lang, 'dragToRotateHint')}</div>
+            {save.showDebugControls && (
+              <div className="text-[11px] text-[#8f8371]">{t(lang, 'dragToRotateHint')}</div>
+            )}
           </aside>
         </div>
       </div>
@@ -1153,32 +1387,34 @@ export const HubView: React.FC<HubViewProps> = ({
   }
 
   // ==========================================================================
-  // 3. PARTY SETUP SCREEN (3 Heroes in Dark Sanctum, Arrow Switch, In/Idle/Out)
+  // 3. PARTY SETUP SCREEN (3 Heroes in Luminous Astral Stage, Arrow Switch)
   // ==========================================================================
   if (screen === 'party_setup') {
     return (
-      <div className="pointer-events-none fixed inset-0 z-10 flex flex-col justify-between p-4 md:p-7">
+      <div className="pointer-events-none fixed inset-0 z-10 flex flex-col justify-between p-5 md:p-8 text-[#ebe0cb]">
         {/* Top Bar */}
         <header className="pointer-events-auto flex items-center justify-between">
           <button
             onMouseEnter={onUiHover}
             onClick={() => navigate('prep_hub')}
-            className="df-btn-iron flex items-center gap-2 rounded-lg px-4 py-2 text-xs md:text-sm font-medium transition-all"
+            className="co-btn-ghost flex items-center gap-2 px-4 py-2 font-display text-xs tracking-[0.16em] uppercase transition-all whitespace-nowrap shrink-0"
           >
-            <ArrowLeft className="h-4 w-4 text-[#c89d54]" />
+            <ArrowLeft className="h-3.5 w-3.5 text-[#d4b67d]" />
             <span>{t(lang, 'backToHub')}</span>
           </button>
 
           <div className="text-center">
-            <div className="text-[10px] uppercase tracking-[0.24em] text-[#c89d54]">
+            <div className="font-display text-[10px] uppercase tracking-[0.34em] text-[#d4b67d]">
               {t(lang, 'partySelectTitle')}
             </div>
-            <div className="font-display text-lg md:text-xl font-bold text-[#efe4cf]">
+            <div className="co-title-gold mt-0.5 font-display text-xl md:text-2xl font-bold tracking-[0.12em]">
               {t(lang, `hero_${save.selectedHero}`)}
             </div>
           </div>
 
-          <div className="font-mono-num text-sm font-bold text-[#e6be72]">{save.gold}g</div>
+          <div className="co-panel-stage px-3.5 py-1.5 font-mono-num text-sm font-semibold text-[#ecd08f]">
+            {save.gold}g
+          </div>
         </header>
 
         {/* Middle Left/Right Arrow Controls */}
@@ -1187,28 +1423,28 @@ export const HubView: React.FC<HubViewProps> = ({
             onMouseEnter={onUiHover}
             onClick={() => stepPartyHero(-1)}
             aria-label="Previous Hero"
-            className="df-btn-iron pointer-events-auto flex h-12 w-12 items-center justify-center rounded-full border-2 border-[#7c5f35]/70 text-[#e8decb] hover:border-[#d9b574] hover:text-[#e6be72] transition-all"
+            className="co-btn-ghost pointer-events-auto flex h-12 w-12 items-center justify-center transition-all"
           >
-            <ChevronLeft className="h-6 w-6" />
+            <ChevronLeft className="h-6 w-6 text-[#d4b67d]" />
           </button>
 
           <button
             onMouseEnter={onUiHover}
             onClick={() => stepPartyHero(1)}
             aria-label="Next Hero"
-            className="df-btn-iron pointer-events-auto flex h-12 w-12 items-center justify-center rounded-full border-2 border-[#7c5f35]/70 text-[#e8decb] hover:border-[#d9b574] hover:text-[#e6be72] transition-all"
+            className="co-btn-ghost pointer-events-auto flex h-12 w-12 items-center justify-center transition-all"
           >
-            <ChevronRight className="h-6 w-6" />
+            <ChevronRight className="h-6 w-6 text-[#d4b67d]" />
           </button>
         </div>
 
         {/* Bottom Summary & Expedition Next Step */}
-        <footer className="df-panel pointer-events-auto mx-auto flex w-full max-w-[820px] flex-col md:flex-row items-center justify-between gap-4 rounded-xl px-6 py-4">
+        <footer className="co-panel pointer-events-auto mx-auto flex w-full max-w-[840px] flex-col md:flex-row items-center justify-between gap-4 px-6 py-4">
           <div className="space-y-1 text-center md:text-left">
-            <div className={`text-xs font-semibold ${activeTheme.accent}`}>
+            <div className={`font-display text-xs tracking-wider ${activeTheme.accent}`}>
               {t(lang, `element_${save.selectedHero}`)} · {t(lang, `hero_${save.selectedHero}_weapon`)}
             </div>
-            <div className="text-xs text-[#bdb09c] max-w-md">
+            <div className="text-sm text-[#c6b9a3] max-w-md">
               {t(lang, `hero_${save.selectedHero}_lore`)}
             </div>
           </div>
@@ -1216,7 +1452,7 @@ export const HubView: React.FC<HubViewProps> = ({
           <button
             onMouseEnter={onUiHover}
             onClick={() => navigate('zone_select')}
-            className="df-btn-brass shrink-0 flex items-center gap-2 rounded-lg px-7 py-3 text-sm font-bold transition-all whitespace-nowrap"
+            className="co-btn-gold shrink-0 flex items-center gap-2 px-7 py-3 font-display text-xs md:text-sm font-bold tracking-[0.16em] uppercase transition-all whitespace-nowrap"
           >
             <span>{expeditionFlow ? t(lang, 'proceedToZone') : t(lang, 'menuZones')}</span>
             <ChevronRight className="h-4 w-4" />
@@ -1227,138 +1463,511 @@ export const HubView: React.FC<HubViewProps> = ({
   }
 
   // ==========================================================================
-  // 2А. LOCATION SELECT SCREEN (Preview Image + Description + Difficulty + Start)
+  // 2А. INTERACTIVE CAMPAIGN MAP & PROGRESSIVE LOCATION ARCHIVE
   // ==========================================================================
   if (screen === 'zone_select') {
     const activeZone = ZONES[save.selectedZone - 1] ?? ZONES[0];
     const zoneImg = ZONE_PREVIEWS[save.selectedZone];
     const zoneWard = save.zoneRelics[save.selectedZone] ?? 0;
+    const curseTier = getZoneCurseTier(save, activeZone.id);
+    const zoneVisited = (save.visitedZones ?? [1]).includes(activeZone.id);
+    const curseUnlocked = save.totalKills >= 1000;
+    const unlockedZones = save.unlockedZones ?? [1, 2];
+    const shopSummary = getShopProgressionSummary(save);
+    const selectedDiffReq = getDifficultyRequirement(save, save.selectedDifficulty);
+    const diff4Req = getDifficultyRequirement(save, 4);
+    const diff5Req = getDifficultyRequirement(save, 5);
+    const zoneMobs = Array.from(
+      new Set([...activeZone.mobPool, activeZone.miniBoss1, activeZone.miniBoss2])
+    );
+    const finalBossId = activeZone.finalBoss;
+    const bossDefeated = (save.defeatedBosses ?? []).includes(finalBossId);
+    const bossEntry = save.bestiary?.[finalBossId];
+
+    const mapNodeCoords: Record<number, { x: number; y: number }> = {
+      1: { x: 18, y: 78 },
+      2: { x: 24, y: 45 },
+      3: { x: 52, y: 46 },
+      4: { x: 80, y: 32 },
+      5: { x: 46, y: 17 },
+    };
+
+    const archiveTabs: Array<{ id: typeof archiveTab; label: string }> = [
+      { id: 'lore', label: t(lang, 'archiveLoreTab') },
+      { id: 'curse', label: t(lang, 'archiveCurseTab') },
+      { id: 'mobs', label: t(lang, 'archiveMobsTab') },
+      { id: 'boss', label: t(lang, 'archiveBossTab') },
+    ];
 
     return (
-      <div className="fixed inset-0 z-10 flex flex-col justify-between bg-[#0c0a09] p-5 md:p-8 text-[#e8decb]">
-        <header className="mx-auto flex w-full max-w-[1160px] items-center justify-between">
-          <div className="flex items-center gap-3">
-            <button
-              onMouseEnter={onUiHover}
-              onClick={() => navigate(expeditionFlow ? 'party_setup' : 'prep_hub')}
-              className="df-btn-iron flex items-center gap-2 rounded-lg px-3.5 py-2 text-xs md:text-sm font-medium transition-all"
-            >
-              <ArrowLeft className="h-4 w-4 text-[#c89d54]" />
-              <span>{expeditionFlow ? t(lang, 'partySelectTitle') : t(lang, 'backToHub')}</span>
-            </button>
-            <h2 className="font-display text-xl md:text-2xl font-bold text-[#efe4cf]">
-              {t(lang, 'menuZones')}
-            </h2>
-          </div>
+      <div className="fixed inset-0 z-10 flex flex-col justify-between overflow-hidden bg-[#060506] p-4 md:p-7 text-[#ebe0cb]">
+        <ClairObscurAtmosphere subtle />
 
-          <div className="text-xs md:text-sm text-[#9e917d]">
-            {t(lang, `hero_${save.selectedHero}`)} ·{' '}
-            <span className="font-mono-num font-bold text-[#e6be72]">{save.gold}g</span>
+        <header className="relative z-10 mx-auto w-full max-w-[1260px]">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-4">
+              <button
+                onMouseEnter={onUiHover}
+                onClick={() => navigate(expeditionFlow ? 'party_setup' : 'prep_hub')}
+                className="co-btn-ghost flex items-center gap-2 px-3.5 py-2 font-display text-xs tracking-[0.16em] uppercase transition-all whitespace-nowrap shrink-0"
+              >
+                <ArrowLeft className="h-3.5 w-3.5 text-[#d4b67d]" />
+                <span>{expeditionFlow ? t(lang, 'partySelectTitle') : t(lang, 'backToHub')}</span>
+              </button>
+              <div>
+                <h2 className="co-title-gold font-display text-xl md:text-2xl font-bold tracking-[0.12em] uppercase">
+                  {t(lang, 'campaignMapTitle')}
+                </h2>
+                <p className="hidden sm:block text-xs text-[#9e917d]">{t(lang, 'campaignMapSubtitle')}</p>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-3 text-xs md:text-sm text-[#a69883]">
+              <span className="font-mono-num text-[11px] text-[#cbbca4]">
+                {t(lang, 'shopPowerLabel')}: <strong className="text-[#e3bf76]">{shopSummary.powerScore}</strong>
+              </span>
+              <span className="h-3 w-px bg-[#c7ab76]/35" />
+              <span className="font-display tracking-wider">{t(lang, `hero_${save.selectedHero}`)}</span>
+              <span className="h-3 w-px bg-[#c7ab76]/35" />
+              <span className="font-mono-num font-semibold text-[#ecd08f]">{save.gold}g</span>
+            </div>
           </div>
+          <div className="co-rule mt-3 w-full opacity-65" />
         </header>
 
-        <main className="mx-auto my-auto grid w-full max-w-[1160px] grid-cols-1 lg:grid-cols-12 gap-6 py-4 items-stretch">
-          {/* Left Zone List (5 Locations) */}
-          <div className="lg:col-span-4 flex flex-col justify-between gap-2.5">
-            {ZONES.map((z) => {
-              const active = save.selectedZone === z.id;
-              const ward = save.zoneRelics[z.id] ?? 0;
-              return (
-                <button
-                  key={z.id}
-                  onMouseEnter={onUiHover}
-                  onClick={() => {
-                    onUiClick();
-                    setZoneImgErr(false);
-                    onUpdateSave((p) => ({ ...p, selectedZone: z.id }));
-                  }}
-                  className={`rounded-xl border p-4 text-left transition-all ${
-                    active
-                      ? 'border-[#d9b574] bg-[#2a2014] shadow-[inset_0_1px_0_rgba(255,235,190,0.18)]'
-                      : 'df-panel border-[#5e472d]/40 hover:border-[#b88f4c]/70'
-                  }`}
-                >
-                  <div className="flex items-center justify-between">
-                    <span className="font-display text-base font-bold text-[#efe4cf]">
-                      {z.id}. {t(lang, z.key)}
-                    </span>
-                    <span className="font-mono-num text-[11px] text-[#9e917d]">
-                      {z.id > 1 ? `Ward Lv.${ward}/5` : lang === 'ru' ? 'Без дебаффа' : 'Clear'}
-                    </span>
+        <main className="relative z-10 mx-auto my-auto grid min-h-0 w-full max-w-[1260px] flex-1 grid-cols-1 lg:grid-cols-12 gap-5 py-3 items-stretch">
+          {/* LEFT: INTERACTIVE CAMPAIGN MAP + BROGG'S FORGE NODE */}
+          <div className="co-panel relative lg:col-span-7 flex flex-col justify-between overflow-hidden min-h-[360px] p-4">
+            {/* Subtle Radial Cartographic Canvas (Desktop interactive map) */}
+            <div className="relative hidden md:block flex-1 min-h-[390px] overflow-hidden border border-[#c7ab76]/22 bg-[#080708]">
+              <div
+                className="pointer-events-none absolute inset-0 opacity-75"
+                style={{
+                  background:
+                    'radial-gradient(circle at 26% 74%, rgba(164, 120, 56, 0.16) 0%, transparent 32%), radial-gradient(circle at 25% 42%, rgba(74, 152, 92, 0.18) 0%, transparent 30%), radial-gradient(circle at 52% 45%, rgba(124, 136, 156, 0.14) 0%, transparent 28%), radial-gradient(circle at 80% 30%, rgba(92, 134, 212, 0.18) 0%, transparent 30%), radial-gradient(circle at 46% 16%, rgba(196, 52, 74, 0.24) 0%, transparent 32%), radial-gradient(circle at 79% 78%, rgba(212, 162, 78, 0.18) 0%, transparent 28%)',
+                }}
+              />
+
+              {/* Cartographic Compass & SVG Trail Paths */}
+              <svg viewBox="0 0 100 100" preserveAspectRatio="none" className="pointer-events-none absolute inset-0 h-full w-full">
+                {/* Main Expedition Route: 1 -> 2 -> 3 -> 4 & 3 -> 5 */}
+                <path
+                  d="M 18 78 Q 16 60 24 45 T 52 46 Q 68 42 80 32"
+                  fill="none"
+                  stroke="#c7ab76"
+                  strokeWidth="0.45"
+                  strokeDasharray="1.4 1.2"
+                  strokeOpacity="0.55"
+                />
+                <path
+                  d="M 52 46 Q 52 30 46 17"
+                  fill="none"
+                  stroke="#d95466"
+                  strokeWidth="0.5"
+                  strokeDasharray="1.4 1.2"
+                  strokeOpacity="0.62"
+                />
+                {/* Forge Supply Road: 1 -> Shop -> 3 / 4 */}
+                <path
+                  d="M 18 78 Q 48 86 78 78 Q 84 56 80 32"
+                  fill="none"
+                  stroke="#e3b868"
+                  strokeWidth="0.4"
+                  strokeDasharray="1.1 1.4"
+                  strokeOpacity="0.45"
+                />
+              </svg>
+
+              <div className="pointer-events-none absolute left-4 top-3 flex items-center gap-2 text-[#c7ab76]/75">
+                <Compass className="h-5 w-5" />
+                <span className="font-display text-[10px] uppercase tracking-[0.26em]">
+                  {t(lang, 'gameTitle')}
+                </span>
+              </div>
+
+              {/* 5 Zone Map Nodes */}
+              {ZONES.map((z) => {
+                const pos = mapNodeCoords[z.id];
+                const active = save.selectedZone === z.id;
+                const isUnlocked = unlockedZones.includes(z.id);
+                const ward = save.zoneRelics[z.id] ?? 0;
+                const bossDone = (save.defeatedBosses ?? []).includes(z.finalBoss);
+                return (
+                  <button
+                    key={z.id}
+                    type="button"
+                    disabled={!isUnlocked}
+                    onMouseEnter={onUiHover}
+                    onClick={() => {
+                      if (!isUnlocked) return;
+                      onUiClick();
+                      setZoneImgErr(false);
+                      onUpdateSave((p) => ({ ...p, selectedZone: z.id }));
+                    }}
+                    style={{ left: `${pos.x}%`, top: `${pos.y}%` }}
+                    className={`group absolute -translate-x-1/2 -translate-y-1/2 w-[174px] border p-1.5 text-left transition-all ${
+                      !isUnlocked
+                        ? 'border-[#c7ab76]/18 bg-[#0b0909]/85 opacity-55 cursor-not-allowed'
+                        : active
+                        ? 'border-[#e8c67c] bg-[#17120c]/95 shadow-[0_0_24px_rgba(222,182,102,0.35)] scale-[1.03] z-20'
+                        : 'border-[#c7ab76]/36 bg-[#0b0909]/92 hover:border-[#e3bf76] hover:z-10'
+                    }`}
+                  >
+                    <div className="relative h-14 w-full overflow-hidden bg-[#120e0c]">
+                      <img
+                        src={ZONE_PREVIEWS[z.id]}
+                        alt={t(lang, z.key)}
+                        className={`h-full w-full object-cover transition-transform duration-300 group-hover:scale-105 ${
+                          !isUnlocked ? 'grayscale' : ''
+                        }`}
+                      />
+                      <div className="absolute inset-0 bg-gradient-to-t from-[#080708] via-transparent to-transparent" />
+                      <span className="absolute left-1.5 top-1 border border-[#c7ab76]/45 bg-[#080708]/85 px-1.5 py-0.5 font-mono-num text-[10px] font-bold text-[#ecd08f]">
+                        {z.id}
+                      </span>
+                      {!isUnlocked ? (
+                        <Lock className="absolute right-1.5 top-1.5 h-3.5 w-3.5 text-[#a89b86]" />
+                      ) : bossDone ? (
+                        <Check className="absolute right-1.5 top-1.5 h-3.5 w-3.5 text-[#8fd498]" />
+                      ) : (
+                        <MapPin className="absolute right-1.5 top-1.5 h-3.5 w-3.5 text-[#e3bf76]" />
+                      )}
+                    </div>
+                    <div className="mt-1 px-0.5">
+                      <div className="truncate font-display text-[11px] font-bold tracking-wide text-[#f3e6cf]">
+                        {t(lang, z.key)}
+                      </div>
+                      <div className="flex items-center justify-between text-[10px] text-[#a79983] font-mono-num">
+                        <span>{z.id > 1 ? `Ward ${ward}/5` : 'Clear'}</span>
+                        <span>{bossDone ? '★' : ''}</span>
+                      </div>
+                    </div>
+                  </button>
+                );
+              })}
+
+              {/* Clickable Dwarf's Forge Node on Campaign Map */}
+              <button
+                type="button"
+                onMouseEnter={onUiHover}
+                onClick={() => {
+                  setShopReturnTo('zone_select');
+                  navigate('shop');
+                }}
+                style={{ left: '78%', top: '78%' }}
+                className="group absolute -translate-x-1/2 -translate-y-1/2 w-[184px] border border-[#e3b868]/75 bg-[#19120b]/95 p-1.5 text-left shadow-[0_8px_24px_rgba(0,0,0,0.85)] transition-all hover:border-[#f8db98] hover:scale-[1.03] z-10"
+              >
+                <div className="relative h-14 w-full overflow-hidden bg-[#120e0c]">
+                  <img
+                    src={dwarfBlacksmithImg}
+                    alt={t(lang, 'dwarfShopNode')}
+                    className="h-full w-full object-cover object-top transition-transform duration-300 group-hover:scale-105"
+                  />
+                  <div className="absolute inset-0 bg-gradient-to-t from-[#080708] via-transparent to-transparent" />
+                  <Hammer className="absolute right-1.5 top-1.5 h-3.5 w-3.5 text-[#f4d084]" />
+                </div>
+                <div className="mt-1 px-0.5">
+                  <div className="truncate font-display text-[11px] font-bold tracking-wide text-[#f7dca2]">
+                    {t(lang, 'dwarfShopNode')}
                   </div>
-                  <div className="mt-1 text-xs text-[#c89d54]">{t(lang, `boss_${z.finalBoss}`)}</div>
-                </button>
-              );
-            })}
+                  <div className="truncate text-[10px] text-[#b8aa93]">{t(lang, 'dwarfShopNodeSub')}</div>
+                </div>
+              </button>
+            </div>
+
+            {/* Compact Responsive List Fallback (<md screens) */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 md:hidden">
+              {ZONES.map((z) => {
+                const active = save.selectedZone === z.id;
+                const ward = save.zoneRelics[z.id] ?? 0;
+                const isUnlocked = unlockedZones.includes(z.id);
+                return (
+                  <button
+                    key={z.id}
+                    type="button"
+                    disabled={!isUnlocked}
+                    onClick={() => {
+                      if (!isUnlocked) return;
+                      onUiClick();
+                      setZoneImgErr(false);
+                      onUpdateSave((p) => ({ ...p, selectedZone: z.id }));
+                    }}
+                    className={`p-3 text-left ${
+                      !isUnlocked ? 'co-card opacity-50' : active ? 'co-card co-card-active' : 'co-card'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between text-xs font-display text-[#f3e6cf]">
+                      <span>
+                        {z.id}. {t(lang, z.key)}
+                      </span>
+                      <span className="font-mono-num text-[10px] text-[#9e917d]">
+                        {!isUnlocked ? <Lock className="h-3.5 w-3.5" /> : z.id > 1 ? `Lv.${ward}/5` : 'Clear'}
+                      </span>
+                    </div>
+                  </button>
+                );
+              })}
+              <button
+                type="button"
+                onClick={() => {
+                  setShopReturnTo('zone_select');
+                  navigate('shop');
+                }}
+                className="co-card border-[#e3b868]/60 p-3 text-left text-xs font-display text-[#f4d084]"
+              >
+                <div className="flex items-center gap-2">
+                  <Hammer className="h-3.5 w-3.5" />
+                  <span>{t(lang, 'dwarfShopNode')}</span>
+                </div>
+              </button>
+            </div>
           </div>
 
-          {/* Right Zone Preview Artwork + Description + Difficulty + Start CTA */}
-          <div className="df-panel lg:col-span-8 flex flex-col justify-between rounded-xl overflow-hidden">
-            <div className="relative h-[240px] md:h-[310px] w-full bg-[#120f0c]">
+          {/* RIGHT: PROGRESSIVE LOCATION ARCHIVE & EXPEDITION CONTROLS */}
+          <div className="co-panel lg:col-span-5 flex flex-col justify-between overflow-hidden">
+            <div className="relative h-[145px] w-full shrink-0 bg-[#0a0808]">
               {!zoneImgErr ? (
                 <img
                   src={zoneImg}
                   alt={t(lang, activeZone.key)}
-                  referrerPolicy="no-referrer"
                   onError={() => setZoneImgErr(true)}
                   className="h-full w-full object-cover"
                 />
               ) : (
-                <div className="flex h-full w-full items-center justify-center bg-[#18130f]">
-                  <Compass className="h-12 w-12 text-[#c89d54]/60" />
+                <div className="flex h-full w-full items-center justify-center bg-[#120e0c]">
+                  <Compass className="h-10 w-10 text-[#d4b67d]/50" />
                 </div>
               )}
-              <div className="absolute inset-0 bg-gradient-to-t from-[#13100d] via-[#13100d]/40 to-transparent" />
-              <div className="absolute bottom-4 left-6 right-6">
-                <div className="text-xs uppercase tracking-wider text-[#e6be72] font-semibold">
-                  {t(lang, `boss_${activeZone.finalBoss}`)}
+              <div className="absolute inset-0 bg-gradient-to-t from-[#090808] via-[#090808]/50 to-transparent" />
+              <div className="absolute bottom-3 left-5 right-5 flex items-end justify-between gap-2">
+                <div>
+                  <div className="font-display text-[10px] uppercase tracking-[0.22em] text-[#ecd08f]">
+                    {t(lang, 'locationArchiveTitle')} · {activeZone.id}/5
+                  </div>
+                  <h3 className="co-title-gold mt-0.5 font-display text-xl md:text-2xl font-bold tracking-wide">
+                    {t(lang, activeZone.key)}
+                  </h3>
                 </div>
-                <h3 className="mt-0.5 font-display text-2xl md:text-3xl font-bold text-[#efe4cf]">
-                  {t(lang, activeZone.key)}
-                </h3>
+                {zoneVisited && (
+                  <span className="border border-[#8fd498]/55 bg-[#102013]/85 px-2 py-0.5 font-mono-num text-[10px] text-[#a9e4b1]">
+                    {t(lang, 'archiveVisitedTag')}
+                  </span>
+                )}
               </div>
             </div>
 
-            <div className="flex flex-1 flex-col justify-between gap-5 p-6">
-              <div className="space-y-2">
-                <p className="text-sm leading-relaxed text-[#cfc3ae]">
-                  {t(lang, `zone_${save.selectedZone}_desc`)}
-                </p>
-                <div className="text-xs text-[#9e917d]">
-                  {activeZone.mobPool.map((m) => t(lang, `enemy_${m}`)).join(' · ')}
-                  {activeZone.debuffType !== 'none' && ` · ${t(lang, `debuff_${activeZone.debuffType}`)}`}
-                  {save.selectedZone > 1 && ` · Ward Lv.${zoneWard}/5`}
-                </div>
-              </div>
-
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-t border-[#7c5f35]/30 pt-4">
-                <div className="flex flex-wrap gap-1.5">
-                  {DIFFICULTIES.map((d) => (
+            <div className="flex flex-1 flex-col justify-between gap-3.5 p-4 md:p-5 overflow-y-auto">
+              {/* Progressive Location Archive Tabs */}
+              <div className="space-y-2.5">
+                <div className="flex flex-wrap gap-1 border-b border-[#c7ab76]/20 pb-2">
+                  {archiveTabs.map((tab) => (
                     <button
-                      key={d.level}
+                      key={tab.id}
+                      type="button"
                       onMouseEnter={onUiHover}
                       onClick={() => {
                         onUiClick();
-                        onUpdateSave((p) => ({ ...p, selectedDifficulty: d.level }));
+                        setArchiveTab(tab.id);
                       }}
-                      className={`rounded-lg px-3 py-2 text-xs font-medium whitespace-nowrap transition-all ${
-                        save.selectedDifficulty === d.level
-                          ? 'df-btn-brass font-bold'
-                          : 'df-btn-iron'
+                      className={`px-2.5 py-1 font-display text-[10px] tracking-[0.14em] uppercase whitespace-nowrap shrink-0 transition-all ${
+                        archiveTab === tab.id ? 'co-btn-gold font-bold' : 'co-btn-ghost'
                       }`}
                     >
-                      {t(lang, d.key)}
+                      {tab.label}
                     </button>
                   ))}
                 </div>
 
+                {archiveTab === 'lore' && (
+                  <div className="space-y-2 text-xs leading-relaxed">
+                    <p className="text-[#d7cab4]">{t(lang, `zone_${activeZone.id}_desc`)}</p>
+                    <div className="border border-[#c7ab76]/18 bg-[#0b0909]/90 p-2.5 italic text-[#b9ab94]">
+                      {zoneVisited ? t(lang, `zone_intro_${activeZone.id}`) : `??? — ${t(lang, 'archiveUnvisitedHint')}`}
+                    </div>
+                  </div>
+                )}
+
+                {archiveTab === 'curse' && (
+                  <div className="space-y-2 text-xs leading-relaxed">
+                    {activeZone.debuffType === 'none' ? (
+                      <div className="border border-[#8fd498]/25 bg-[#0f1710] p-3 text-[#b8deb9]">
+                        {t(lang, 'archiveCurseClear')}
+                      </div>
+                    ) : (
+                      <div className="border border-[#c7ab76]/22 bg-[#0b0909]/90 p-3 space-y-1.5">
+                        <div className="flex items-center justify-between font-display text-[#e6c278]">
+                          <span>{t(lang, `debuff_${activeZone.debuffType}`)}</span>
+                          <span className="font-mono-num text-[11px]">
+                            Ward Lv.{zoneWard}/5 ({Math.min(100, zoneWard * 20)}%)
+                          </span>
+                        </div>
+                        <p className="text-[#d2c5b0]">{t(lang, `archiveCurseTier${curseTier}`)}</p>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {archiveTab === 'mobs' && (
+                  <div className="grid grid-cols-1 gap-1.5 text-xs">
+                    {zoneMobs.map((mId) => {
+                      const prog = save.bestiary?.[mId];
+                      const disc = Boolean(prog?.discovered);
+                      return (
+                        <div
+                          key={mId}
+                          className="flex items-center justify-between border border-[#c7ab76]/16 bg-[#0b0909]/90 px-3 py-1.5"
+                        >
+                          <span className={disc ? 'text-[#f2e5cb]' : 'text-[#6e6253]'}>
+                            {disc ? t(lang, `enemy_${mId}`) : '???'}
+                          </span>
+                          <span className="font-mono-num text-[11px] text-[#9e917d]">
+                            {disc ? `${t(lang, 'bestiaryKills')}: ${prog?.kills ?? 0}` : '—'}
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {archiveTab === 'boss' && (
+                  <div className="border border-[#c7ab76]/22 bg-[#0b0909]/90 p-3 text-xs space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-display text-sm font-bold text-[#f3e6cf]">
+                        {bossDefeated || bossEntry?.discovered ? t(lang, `boss_${finalBossId}`) : '???'}
+                      </span>
+                      <span
+                        className={`font-mono-num text-[10px] font-semibold ${
+                          bossDefeated
+                            ? 'text-[#8fd498]'
+                            : bossEntry?.discovered
+                            ? 'text-[#e3bf76]'
+                            : 'text-[#7c6f5e]'
+                        }`}
+                      >
+                        {bossDefeated
+                          ? t(lang, 'archiveBossDefeated')
+                          : bossEntry?.discovered
+                          ? t(lang, 'archiveBossEncountered')
+                          : '???'}
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-[#b9ab94]">
+                      {bossDefeated || bossEntry?.discovered
+                        ? `${t(lang, 'bestiaryKills')}: ${bossEntry?.kills ?? 0}`
+                        : t(lang, 'archiveBossUnknown')}
+                    </p>
+                  </div>
+                )}
+              </div>
+
+              {/* Abyssal Curse (×3 Rewards) Toggle */}
+              <button
+                type="button"
+                disabled={!curseUnlocked}
+                onMouseEnter={onUiHover}
+                onClick={() => {
+                  if (!curseUnlocked) return;
+                  onUiClick();
+                  onUpdateSave((p) => ({ ...p, cursesEnabled: !p.cursesEnabled }));
+                }}
+                className={`flex items-center justify-between gap-2 border px-3.5 py-2 text-left text-xs transition-all ${
+                  !curseUnlocked
+                    ? 'border-[#c7ab76]/15 bg-[#0b0909] opacity-55 cursor-not-allowed'
+                    : save.cursesEnabled
+                    ? 'border-[#c43b49] bg-[#2a1013] text-[#f7d2d5]'
+                    : 'co-card text-[#cfc3ae]'
+                }`}
+              >
+                <div className="flex items-center gap-2">
+                  {curseUnlocked ? (
+                    <Skull className={`h-4 w-4 shrink-0 ${save.cursesEnabled ? 'text-[#eb5b69]' : 'text-[#d4b67d]'}`} />
+                  ) : (
+                    <Lock className="h-4 w-4 shrink-0 text-[#7c6e5c]" />
+                  )}
+                  <div>
+                    <div className="font-display tracking-wide text-[#f3e6cf]">{t(lang, 'curseToggleTitle')}</div>
+                    <div className="text-[10px] text-[#a79983]">
+                      {curseUnlocked
+                        ? t(lang, 'curseToggleDesc')
+                        : t(lang, 'curseLockedHint').replace('{n}', String(save.totalKills))}
+                    </div>
+                  </div>
+                </div>
+                <span className="font-mono-num text-[10px] font-bold whitespace-nowrap shrink-0">
+                  {curseUnlocked ? (save.cursesEnabled ? 'ON (×3)' : 'OFF') : 'LOCKED'}
+                </span>
+              </button>
+
+              {/* StopGame Hardmode Difficulty Gating + Launch CTA */}
+              <div className="space-y-2.5 border-t border-[#c7ab76]/20 pt-3">
+                <div className="flex flex-wrap gap-1.5">
+                  {DIFFICULTIES.map((d) => {
+                    const req = getDifficultyRequirement(save, d.level);
+                    const locked = !req.unlocked;
+                    const active = save.selectedDifficulty === d.level;
+                    return (
+                      <button
+                        key={d.level}
+                        type="button"
+                        disabled={locked}
+                        onMouseEnter={onUiHover}
+                        onClick={() => {
+                          if (locked) return;
+                          onUiClick();
+                          onUpdateSave((p) => ({ ...p, selectedDifficulty: d.level }));
+                        }}
+                        title={
+                          locked
+                            ? d.level === 4
+                              ? t(lang, 'diff4ReqHint')
+                                  .replace('{score}', String(req.summary.powerScore))
+                                  .replace('{meta}', String(req.summary.metaCount))
+                              : t(lang, 'diff5ReqHint')
+                                  .replace('{score}', String(req.summary.powerScore))
+                                  .replace('{meta}', String(req.summary.metaCount))
+                                  .replace('{ward}', String(req.summary.wardTotal))
+                                  .replace('{gear}', String(req.summary.gearCount))
+                            : undefined
+                        }
+                        className={`flex items-center gap-1 px-2.5 py-1.5 font-display text-[11px] tracking-wider uppercase whitespace-nowrap shrink-0 transition-all ${
+                          locked
+                            ? 'border border-[#c7ab76]/15 bg-[#0b0909] text-[#6e6253] opacity-60 cursor-not-allowed'
+                            : active
+                            ? 'co-btn-gold font-bold'
+                            : 'co-btn-ghost'
+                        }`}
+                      >
+                        {locked && <Lock className="h-3 w-3" />}
+                        <span>{t(lang, d.key)}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {(!diff4Req.unlocked || !diff5Req.unlocked) && (
+                  <div className="border border-[#c7ab76]/18 bg-[#0b0909]/90 px-3 py-2 text-[10px] leading-relaxed text-[#b9ab94]">
+                    {!diff4Req.unlocked
+                      ? t(lang, 'diff4ReqHint')
+                          .replace('{score}', String(diff4Req.summary.powerScore))
+                          .replace('{meta}', String(diff4Req.summary.metaCount))
+                      : t(lang, 'diff5ReqHint')
+                          .replace('{score}', String(diff5Req.summary.powerScore))
+                          .replace('{meta}', String(diff5Req.summary.metaCount))
+                          .replace('{ward}', String(diff5Req.summary.wardTotal))
+                          .replace('{gear}', String(diff5Req.summary.gearCount))}
+                  </div>
+                )}
+
                 <button
+                  type="button"
+                  disabled={!selectedDiffReq.unlocked}
                   onMouseEnter={onUiHover}
                   onClick={() => {
+                    if (!isDifficultyUnlocked(save, save.selectedDifficulty)) return;
                     onUiClick();
                     onStartRun();
                   }}
-                  className="df-btn-brass shrink-0 flex items-center justify-center gap-2 rounded-lg px-8 py-3 text-sm font-bold transition-all"
+                  className="co-btn-gold w-full flex items-center justify-center gap-2 px-6 py-2.5 font-display text-xs md:text-sm font-bold tracking-[0.16em] uppercase whitespace-nowrap transition-all disabled:opacity-40"
                 >
                   <Play className="h-4 w-4 fill-current" />
                   <span>{t(lang, 'prepBegin')}</span>
@@ -1382,87 +1991,148 @@ export const HubView: React.FC<HubViewProps> = ({
         onClose={() => navigate(bestiaryReturnTo)}
         onUiClick={onUiClick}
         onUiHover={onUiHover}
+        backLabel={
+          bestiaryReturnTo === 'shop'
+            ? t(lang, 'backToShop')
+            : bestiaryReturnTo === 'main_menu'
+            ? t(lang, 'backToMenu')
+            : t(lang, 'backToHub')
+        }
       />
     );
   }
 
   // ==========================================================================
-  // 4. SHOP SCREEN (Duke-Inspired 2D Merchant Artwork + Gear / Wards / Talents)
+  // 4. SHOP SCREEN (Brogg's Forge: Bestiary Book + Hero Dialogue + Universal Arms + Artifacts + Rotating Stock)
   // ==========================================================================
   if (screen === 'shop') {
-    return (
-      <div className="fixed inset-0 z-10 flex flex-col justify-between bg-[#0c0a09] p-5 md:p-8 text-[#e8decb]">
-        <header className="mx-auto flex w-full max-w-[1160px] items-center justify-between">
-          <div className="flex items-center gap-3">
-            <button
-              onMouseEnter={onUiHover}
-              onClick={() => navigate('main_menu')}
-              className="df-btn-iron flex items-center gap-2 rounded-lg px-3.5 py-2 text-xs md:text-sm font-medium transition-all"
-            >
-              <ArrowLeft className="h-4 w-4 text-[#c89d54]" />
-              <span>{t(lang, 'backToMenu')}</span>
-            </button>
-            <h2 className="font-display text-xl md:text-2xl font-bold text-[#efe4cf]">
-              {t(lang, 'shopMerchantTitle')}
-            </h2>
-          </div>
+    const rotatingOffers = getRotatingShopOffers(save);
+    const seed = save.shopRotationSeed || 1;
+    const dwarfLine = getDwarfDialogue(save.selectedHero, lang, save.boss1Defeated);
+    const equippedArtifactCount = (save.equippedArtifacts ?? []).length;
 
-          <div className="font-mono-num text-sm font-bold text-[#e6be72]">{save.gold}g</div>
+    const shopTabs: Array<{ id: typeof shopTab; label: string }> = [
+      { id: 'gear', label: t(lang, 'shopGearTab') },
+      { id: 'universal', label: t(lang, 'shopUniversalTab') },
+      { id: 'artifacts', label: t(lang, 'shopArtifactsTab') },
+      { id: 'stock', label: t(lang, 'shopStockTab') },
+      { id: 'talents', label: t(lang, 'shopTalentsTab') },
+    ];
+
+    return (
+      <div className="fixed inset-0 z-10 flex flex-col justify-between overflow-hidden bg-[#060506] p-5 md:p-8 text-[#ebe0cb]">
+        <ClairObscurAtmosphere subtle />
+
+        <header className="relative z-10 mx-auto w-full max-w-[1200px]">
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div className="flex items-center gap-4">
+              <button
+                onMouseEnter={onUiHover}
+                onClick={() => navigate(shopReturnTo)}
+                className="co-btn-ghost flex items-center gap-2 px-3.5 py-2 font-display text-xs tracking-[0.16em] uppercase transition-all whitespace-nowrap shrink-0"
+              >
+                <ArrowLeft className="h-3.5 w-3.5 text-[#d4b67d]" />
+                <span>
+                  {t(
+                    lang,
+                    shopReturnTo === 'zone_select'
+                      ? 'campaignMapTitle'
+                      : shopReturnTo === 'prep_hub'
+                      ? 'backToHub'
+                      : 'backToMenu'
+                  )}
+                </span>
+              </button>
+              <h2 className="co-title-gold font-display text-xl md:text-2xl font-bold tracking-[0.12em] uppercase">
+                {t(lang, 'shopMerchantTitle')}
+              </h2>
+            </div>
+
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                onMouseEnter={onUiHover}
+                onClick={() => {
+                  setBestiaryReturnTo('shop');
+                  navigate('bestiary');
+                }}
+                className="co-btn-ghost flex items-center gap-2 px-3.5 py-1.5 font-display text-xs tracking-[0.14em] uppercase text-[#e9cb8c] whitespace-nowrap shrink-0"
+              >
+                <BookOpen className="h-3.5 w-3.5 text-[#d4b67d]" />
+                <span>{t(lang, 'shopBestiaryBtn')}</span>
+              </button>
+              <div className="font-mono-num text-sm font-semibold text-[#ecd08f]">{save.gold}g</div>
+            </div>
+          </div>
+          <div className="co-rule mt-3.5 w-full opacity-65" />
         </header>
 
-        <main className="mx-auto my-auto grid w-full max-w-[1160px] grid-cols-1 lg:grid-cols-12 gap-6 py-4 items-stretch max-h-[82vh]">
-          {/* Left 2D Merchant Portrait */}
-          <div className="df-panel lg:col-span-4 relative flex flex-col justify-end overflow-hidden rounded-xl min-h-[260px]">
+        <main className="relative z-10 mx-auto my-auto grid w-full max-w-[1200px] grid-cols-1 lg:grid-cols-12 gap-6 py-4 items-stretch max-h-[82vh]">
+          {/* Left 2D Merchant Portrait + Interactive Bestiary Tome + Hero-Aware Dialogue */}
+          <div className="co-panel lg:col-span-4 relative flex flex-col justify-between overflow-hidden min-h-[260px]">
             {!merchantImgErr ? (
               <img
                 src={dwarfBlacksmithImg}
                 alt={t(lang, 'shopMerchantTitle')}
-                referrerPolicy="no-referrer"
                 onError={() => setMerchantImgErr(true)}
                 className="absolute inset-0 h-full w-full object-cover object-top"
               />
             ) : (
-              <div className="absolute inset-0 flex items-center justify-center bg-[#18130f]">
-                <Store className="h-14 w-14 text-[#c89d54]/50" />
+              <div className="absolute inset-0 flex items-center justify-center bg-[#120e0c]">
+                <Store className="h-14 w-14 text-[#d4b67d]/45" />
               </div>
             )}
-            <div className="relative z-10 bg-gradient-to-t from-[#0d0a08] via-[#0d0a08]/85 to-transparent p-5 pt-16">
-              <p className="text-xs italic leading-relaxed text-[#e5dcc9]">
-                {t(lang, 'shopMerchantLine')}
-              </p>
+
+            {/* Clickable Bestiary Tome on Forge Counter */}
+            <div className="relative z-10 flex justify-end p-3.5">
+              <button
+                type="button"
+                onMouseEnter={onUiHover}
+                onClick={() => {
+                  setBestiaryReturnTo('shop');
+                  navigate('bestiary');
+                }}
+                className="flex items-center gap-2 border border-[#c7ab76]/60 bg-[#0b0908]/92 px-3 py-2 text-left transition-all hover:border-[#f4d794]"
+              >
+                <BookOpen className="h-4 w-4 text-[#e3bf76]" />
+                <div>
+                  <div className="font-display text-[11px] font-bold tracking-wider uppercase text-[#f3e6cf]">
+                    {t(lang, 'shopBestiaryBtn')}
+                  </div>
+                  <div className="text-[10px] text-[#a79983]">{t(lang, 'shopBestiarySub')}</div>
+                </div>
+              </button>
+            </div>
+
+            <div className="relative z-10 bg-gradient-to-t from-[#060506] via-[#060506]/90 to-transparent p-5 pt-14">
+              <div className={`mb-1 font-display text-[10px] uppercase tracking-[0.24em] ${activeTheme.accent}`}>
+                {t(lang, `hero_${save.selectedHero}`)}
+              </div>
+              <p className="font-sans-body text-sm italic leading-relaxed text-[#e8decb]">{dwarfLine}</p>
             </div>
           </div>
 
           {/* Right Wares & Upgrades */}
-          <div className="df-panel lg:col-span-8 flex flex-col rounded-xl p-5 md:p-6 overflow-y-auto">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#7c5f35]/35 pb-3 mb-4">
-              <div className="flex gap-2 rounded-lg border border-[#7c5f35]/35 bg-[#120f0c] p-1 text-xs">
-                <button
-                  onMouseEnter={onUiHover}
-                  onClick={() => {
-                    onUiClick();
-                    setShopTab('gear');
-                  }}
-                  className={`rounded-md px-4 py-1.5 font-semibold transition-all ${
-                    shopTab === 'gear' ? 'df-btn-brass' : 'text-[#9e917d] hover:text-[#e8decb]'
-                  }`}
-                >
-                  {t(lang, 'shopGearTab')}
-                </button>
-                <button
-                  onMouseEnter={onUiHover}
-                  onClick={() => {
-                    onUiClick();
-                    setShopTab('talents');
-                  }}
-                  className={`rounded-md px-4 py-1.5 font-semibold transition-all ${
-                    shopTab === 'talents' ? 'df-btn-brass' : 'text-[#9e917d] hover:text-[#e8decb]'
-                  }`}
-                >
-                  {t(lang, 'shopTalentsTab')}
-                </button>
+          <div className="co-panel lg:col-span-8 flex flex-col p-5 md:p-6 overflow-y-auto">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#c7ab76]/20 pb-3.5 mb-4">
+              <div className="flex flex-wrap gap-1.5 text-xs">
+                {shopTabs.map((st) => (
+                  <button
+                    key={st.id}
+                    onMouseEnter={onUiHover}
+                    onClick={() => {
+                      onUiClick();
+                      setShopTab(st.id);
+                    }}
+                    className={`px-3 py-1.5 font-display text-[11px] tracking-[0.14em] uppercase whitespace-nowrap shrink-0 transition-all ${
+                      shopTab === st.id ? 'co-btn-gold font-bold' : 'co-btn-ghost'
+                    }`}
+                  >
+                    {st.label}
+                  </button>
+                ))}
               </div>
-              <div className="text-[11px] font-mono-num text-[#9e917d]">
+              <div className="text-[11px] font-mono-num text-[#a69883]">
                 {t(lang, 'mat_plague_bone')} {save.materials.plague_bone} ·{' '}
                 {t(lang, 'mat_cursed_iron')} {save.materials.cursed_iron} ·{' '}
                 {t(lang, 'mat_astral_dust')} {save.materials.astral_dust} ·{' '}
@@ -1470,10 +2140,10 @@ export const HubView: React.FC<HubViewProps> = ({
               </div>
             </div>
 
-            {shopTab === 'gear' ? (
+            {shopTab === 'gear' && (
               <div className="space-y-5">
                 <div>
-                  <div className="text-xs font-semibold uppercase tracking-wider text-[#d9b26a] mb-2.5">
+                  <div className="font-display text-xs uppercase tracking-[0.18em] text-[#d4b67d] mb-2.5">
                     {t(lang, 'craftGear')}
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
@@ -1485,15 +2155,13 @@ export const HubView: React.FC<HubViewProps> = ({
                           key={rec.id}
                           onMouseEnter={onUiHover}
                           onClick={() => handleCraftOrEquip(rec.id)}
-                          className={`rounded-lg border px-3.5 py-3 text-left text-xs transition-colors ${
-                            eq
-                              ? 'border-[#d9b574] bg-[#2a2014]'
-                              : 'border-[#5e472d]/35 bg-[#120f0c] hover:border-[#b88f4c]/60'
+                          className={`px-3.5 py-3 text-left text-xs ${
+                            eq ? 'co-card co-card-active' : 'co-card'
                           }`}
                         >
-                          <div className="flex justify-between font-semibold text-[#efe4cf]">
+                          <div className="flex justify-between font-display tracking-wide text-[#f3e6cf]">
                             <span>{lang === 'ru' ? rec.nameRu : rec.nameEn}</span>
-                            <span className="text-[#d9b26a]">
+                            <span className="font-mono-num text-[#e3bf76]">
                               {owned ? (eq ? t(lang, 'equipped') : t(lang, 'equipBtn')) : `${rec.goldCost}g`}
                             </span>
                           </div>
@@ -1507,7 +2175,7 @@ export const HubView: React.FC<HubViewProps> = ({
                 </div>
 
                 <div>
-                  <div className="text-xs font-semibold uppercase tracking-wider text-[#d9b26a] mb-2.5">
+                  <div className="font-display text-xs uppercase tracking-[0.18em] text-[#d4b67d] mb-2.5">
                     {t(lang, 'craftZoneProt')}
                   </div>
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
@@ -1521,10 +2189,10 @@ export const HubView: React.FC<HubViewProps> = ({
                           onMouseEnter={onUiHover}
                           onClick={() => handleUpgradeZoneRelic(zId)}
                           disabled={!canBuy}
-                          className="rounded-lg border border-[#5e472d]/35 bg-[#120f0c] px-3 py-2.5 text-left text-xs hover:border-[#b88f4c]/60 disabled:opacity-45 transition-colors"
+                          className="co-card px-3 py-2.5 text-left text-xs disabled:opacity-45"
                         >
-                          <div className="font-semibold text-[#efe4cf] truncate">{t(lang, `zone_${zId}`)}</div>
-                          <div className="mt-1 font-mono-num text-[11px] text-[#d9b26a]">
+                          <div className="font-display text-xs text-[#f3e6cf] truncate">{t(lang, `zone_${zId}`)}</div>
+                          <div className="mt-1 font-mono-num text-[11px] text-[#e3bf76]">
                             Lv.{lvl}/5 · {lvl >= 5 ? 'MAX' : `${cost}g + ${lvl + 1}`}
                           </div>
                         </button>
@@ -1532,8 +2200,189 @@ export const HubView: React.FC<HubViewProps> = ({
                     })}
                   </div>
                 </div>
+
+                {/* Hero Relic Evolution Forge (Unlocks after Boss 1) */}
+                <div className="border border-[#c7ab76]/28 bg-[#0b0909]/92 p-3.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <div className="font-display text-xs uppercase tracking-[0.16em] text-[#ecd08f]">
+                        {t(lang, 'heroRelicLevel')} · {t(lang, `hero_${save.selectedHero}`)} ({heroRelicLvl}/5)
+                      </div>
+                      <div className="mt-0.5 text-[11px] text-[#9e917d]">
+                        {save.boss1Defeated ? t(lang, 'constellationDesc') : t(lang, 'boss1ForgeLockHint')}
+                      </div>
+                    </div>
+                    <button
+                      onMouseEnter={onUiHover}
+                      onClick={() => handleUpgradeHeroRelic(save.selectedHero)}
+                      disabled={!save.boss1Defeated || !canUpgradeHeroRelic(save, save.selectedHero)}
+                      className="co-btn-gold px-4 py-2 font-display text-xs font-bold tracking-wider uppercase disabled:opacity-40 transition-all whitespace-nowrap shrink-0"
+                    >
+                      {!save.boss1Defeated
+                        ? 'LOCKED'
+                        : heroRelicLvl >= 5
+                        ? 'MAX'
+                        : `${t(lang, 'upgradeRelic')} · ${getDoublingCost(100, heroRelicLvl)}g`}
+                    </button>
+                  </div>
+                </div>
               </div>
-            ) : (
+            )}
+
+            {shopTab === 'universal' && (
+              <div className="space-y-3">
+                {UNIVERSAL_WEAPONS.map((uw) => {
+                  const owned = save.craftedUniversalWeapons.includes(uw.id);
+                  const eq = save.equippedUniversalWeapon === uw.id;
+                  const canCraft = canCraftUniversalWeapon(save, uw.id);
+                  const matStr = Object.entries(uw.materials)
+                    .map(([mk, amt]) => `${t(lang, `mat_${mk}`)} ×${amt}`)
+                    .join(' · ');
+
+                  return (
+                    <div
+                      key={uw.id}
+                      className={`flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 text-xs ${
+                        eq ? 'co-card co-card-active' : 'co-card'
+                      }`}
+                    >
+                      <div className="space-y-1 flex-1">
+                        <div className="font-display text-sm tracking-wide text-[#f3e6cf]">
+                          {lang === 'ru' ? uw.nameRu : uw.nameEn}
+                        </div>
+                        <p className="text-[12px] leading-relaxed text-[#bdb09c]">
+                          {lang === 'ru' ? uw.descRu : uw.descEn}
+                        </p>
+                        {!owned && (
+                          <div className="font-mono-num text-[11px] text-[#e3bf76]">
+                            {uw.goldCost}g · {matStr}
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="flex items-center gap-2 shrink-0">
+                        <button
+                          onMouseEnter={onUiHover}
+                          onClick={() => {
+                            onUiClick();
+                            setSelectedWeapon(uw.id);
+                            onSetInspectWeapon(uw.id);
+                            navigate('weapon_viewer');
+                          }}
+                          className="co-btn-ghost flex items-center gap-1 px-2.5 py-2 text-[11px] whitespace-nowrap"
+                          title={t(lang, 'inspect3dBtn')}
+                        >
+                          <Eye className="h-3.5 w-3.5 text-[#d4b67d]" />
+                          <span>3D</span>
+                        </button>
+                        <button
+                          onMouseEnter={onUiHover}
+                          onClick={() => handleCraftOrEquipUniversal(uw.id)}
+                          disabled={!owned && !canCraft}
+                          className={`px-4 py-2 font-display text-[11px] font-bold tracking-wider uppercase disabled:opacity-40 transition-all whitespace-nowrap ${
+                            owned ? (eq ? 'co-btn-ghost text-[#e6be72]' : 'co-btn-gold') : 'co-btn-gold'
+                          }`}
+                        >
+                          {owned
+                            ? eq
+                              ? t(lang, 'unequipBtn')
+                              : t(lang, 'equipBtn')
+                            : t(lang, 'craftBtn')}
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+
+            {shopTab === 'artifacts' && (
+              <div className="space-y-3">
+                <div className="flex items-center justify-between text-xs text-[#a79983]">
+                  <span>{t(lang, 'artifactMaxHint')}</span>
+                  <span className="font-mono-num font-semibold text-[#ecd08f]">{equippedArtifactCount} / 2</span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  {ARTIFACTS.map((art) => {
+                    const unlocked = (save.unlockedArtifacts ?? []).includes(art.id);
+                    const eq = (save.equippedArtifacts ?? []).includes(art.id);
+                    return (
+                      <button
+                        key={art.id}
+                        disabled={!unlocked}
+                        onMouseEnter={onUiHover}
+                        onClick={() => handleToggleArtifact(art.id)}
+                        className={`p-4 text-left text-xs ${
+                          !unlocked
+                            ? 'co-card opacity-50 cursor-not-allowed'
+                            : eq
+                            ? 'co-card co-card-active'
+                            : 'co-card'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-display text-sm tracking-wide text-[#f3e6cf] flex items-center gap-1.5">
+                            {!unlocked && <Lock className="h-3.5 w-3.5 text-[#7a6d5b]" />}
+                            {lang === 'ru' ? art.nameRu : art.nameEn}
+                          </span>
+                          {unlocked && (
+                            <span className="font-mono-num text-[11px] font-semibold text-[#e6be72]">
+                              {eq ? t(lang, 'equipped') : t(lang, 'equipBtn')}
+                            </span>
+                          )}
+                        </div>
+                        <p className="mt-1.5 text-[12px] text-[#c7bba7]">
+                          {unlocked
+                            ? lang === 'ru'
+                              ? art.descRu
+                              : art.descEn
+                            : lang === 'ru'
+                            ? art.unlockHintRu
+                            : art.unlockHintEn}
+                        </p>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {shopTab === 'stock' && (
+              <div className="space-y-3">
+                <div className="text-xs italic text-[#9e917d]">{t(lang, 'stockRotationNote')}</div>
+                <div className="space-y-2.5">
+                  {rotatingOffers.map((offer) => {
+                    const bought = (save.shopPurchasedIds ?? []).includes(`${offer.id}_${seed}`);
+                    const canBuy = !bought && save.gold >= offer.goldCost;
+                    return (
+                      <div
+                        key={offer.id}
+                        className="co-card flex items-center justify-between gap-3 p-3.5 text-xs"
+                      >
+                        <div>
+                          <div className="font-display text-sm tracking-wide text-[#f3e6cf]">
+                            {lang === 'ru' ? offer.titleRu : offer.titleEn}
+                          </div>
+                          <div className="mt-0.5 text-[12px] text-[#9e917d]">
+                            {lang === 'ru' ? offer.descRu : offer.descEn}
+                          </div>
+                        </div>
+                        <button
+                          disabled={!canBuy}
+                          onMouseEnter={onUiHover}
+                          onClick={() => handleBuyRotatingOffer(offer)}
+                          className="co-btn-gold shrink-0 px-4 py-2 font-mono-num font-bold disabled:opacity-40 whitespace-nowrap"
+                        >
+                          {bought ? t(lang, 'stockSoldOut') : `${offer.goldCost}g`}
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {shopTab === 'talents' && (
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
                 {metaKeys.map((m) => {
                   const lvl = save.metaUpgrades[m.key];
@@ -1544,13 +2393,13 @@ export const HubView: React.FC<HubViewProps> = ({
                       onMouseEnter={onUiHover}
                       onClick={() => handleBuyMeta(m.key)}
                       disabled={lvl >= 5 || save.gold < cost}
-                      className="rounded-xl border border-[#5e472d]/35 bg-[#120f0c] p-4 text-left hover:border-[#b88f4c]/60 disabled:opacity-45 transition-colors"
+                      className="co-card p-4 text-left disabled:opacity-45"
                     >
-                      <div className="text-xs font-semibold text-[#efe4cf]">
+                      <div className="font-display text-xs tracking-wide text-[#f3e6cf]">
                         {lang === 'ru' ? m.labelRu : m.labelEn}
                       </div>
-                      <div className="mt-1 text-[11px] text-[#98b493] font-mono-num">{m.bonus}/lvl</div>
-                      <div className="mt-2 text-xs font-mono-num font-bold text-[#d9b26a]">
+                      <div className="mt-1 text-[11px] text-[#9ec2a0] font-mono-num">{m.bonus}/lvl</div>
+                      <div className="mt-2 text-xs font-mono-num font-semibold text-[#e3bf76]">
                         Lv.{lvl}/5 · {lvl >= 5 ? 'MAX' : `${cost}g`}
                       </div>
                     </button>
@@ -1566,270 +2415,195 @@ export const HubView: React.FC<HubViewProps> = ({
   }
 
   // ==========================================================================
-  // 5. LOAD GAME & SETTINGS SUBSCREENS (Forged Obsidian & Brass Panels)
+  // 5. LOAD GAME & SETTINGS SUBSCREENS (Clair Obscur Obsidian & Aged Gold)
   // ==========================================================================
   return (
-    <div className="fixed inset-0 z-10 flex flex-col justify-between bg-[#0c0a09] p-5 md:p-8 text-[#e8decb]">
-      <header className="mx-auto flex w-full max-w-[960px] items-center justify-between">
-        <div className="flex items-center gap-3">
-          <button
-            onMouseEnter={onUiHover}
-            onClick={() => navigate('main_menu')}
-            className="df-btn-iron flex items-center gap-2 rounded-lg px-3.5 py-2 text-xs md:text-sm font-medium transition-all"
-          >
-            <ArrowLeft className="h-4 w-4 text-[#c89d54]" />
-            <span>{t(lang, 'backToMenu')}</span>
-          </button>
-          <h2 className="font-display text-xl font-bold text-[#efe4cf]">
-            {screen === 'load_menu' ? t(lang, 'menuLoad') : t(lang, 'menuSettings')}
-          </h2>
-        </div>
+    <div className="fixed inset-0 z-10 flex flex-col justify-between overflow-hidden bg-[#060506] p-5 md:p-8 text-[#ebe0cb]">
+      <ClairObscurAtmosphere subtle />
 
-        <Sliders className="h-5 w-5 text-[#c89d54]" />
+      <header className="relative z-10 mx-auto w-full max-w-[960px]">
+        <div className="flex items-center justify-between gap-4">
+          <div className="flex items-center gap-4">
+            <button
+              onMouseEnter={onUiHover}
+              onClick={() => navigate('main_menu')}
+              className="co-btn-ghost flex items-center gap-2 px-3.5 py-2 font-display text-xs tracking-[0.16em] uppercase transition-all whitespace-nowrap shrink-0"
+            >
+              <ArrowLeft className="h-3.5 w-3.5 text-[#d4b67d]" />
+              <span>{t(lang, 'backToMenu')}</span>
+            </button>
+            <h2 className="co-title-gold font-display text-xl md:text-2xl font-bold tracking-[0.12em] uppercase">
+              {screen === 'load_menu' ? t(lang, 'menuLoad') : t(lang, 'menuSettings')}
+            </h2>
+          </div>
+
+          <Sliders className="h-4 w-4 text-[#d4b67d]" />
+        </div>
+        <div className="co-rule mt-3.5 w-full opacity-65" />
       </header>
 
-      <main className="df-panel mx-auto my-auto w-full max-w-[960px] rounded-xl p-6">
+      <main className="co-panel relative z-10 mx-auto my-auto w-full max-w-[960px] max-h-[80vh] overflow-y-auto p-6">
         {screen === 'load_menu' ? (
           <div className="space-y-4">
-            {slotNotice && <div className="text-xs font-medium text-[#d9b26a]">{slotNotice}</div>}
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-              {slots.map((slot) => (
-                <div
-                  key={slot.slotId}
-                  className="flex flex-col justify-between rounded-xl border border-[#5e472d]/40 bg-[#120f0c] p-4"
-                >
-                  <div>
-                    <div className="flex items-center justify-between border-b border-[#7c5f35]/30 pb-2">
-                      <span className="font-display text-sm font-bold text-[#efe4cf]">
-                        {t(lang, 'saveSlotLabel')} {slot.slotId}
-                      </span>
-                      {!slot.empty && slot.savedAt && (
-                        <span className="font-mono-num text-[11px] text-[#9e917d]">
-                          {new Date(slot.savedAt).toLocaleTimeString([], {
-                            hour: '2-digit',
-                            minute: '2-digit',
-                          })}
-                        </span>
-                      )}
-                    </div>
-
-                    {slot.empty ? (
-                      <div className="py-6 text-center text-xs text-[#8a7d6c]">{t(lang, 'emptySlot')}</div>
-                    ) : (
-                      <div className="mt-3 space-y-1.5 text-xs">
-                        <div className="font-semibold text-[#d9b26a]">
-                          {t(lang, `hero_${slot.heroId}`)} · {t(lang, `zone_${slot.zoneId}`)}
-                        </div>
-                        <div className="font-mono-num text-[#cfc7ba]">
-                          {t(lang, 'gold')}: {slot.gold}g · {t(lang, 'slotMetaUpgrades')}: {slot.totalUpgrades}
-                        </div>
-                      </div>
-                    )}
-                  </div>
-
-                  <div className="mt-4 flex gap-2">
-                    <button
-                      disabled={slot.empty}
-                      onMouseEnter={onUiHover}
-                      onClick={() => {
-                        const loaded = loadFromSlot(slot.slotId);
-                        if (loaded) {
-                          onUiClick();
-                          onUpdateSave(() => loaded);
-                          setScreen('prep_hub');
-                        }
-                      }}
-                      className="df-btn-brass flex-1 flex items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-semibold disabled:opacity-35 transition-all"
-                    >
-                      <FolderDown className="h-3.5 w-3.5" />
-                      <span>{t(lang, 'loadBtn')}</span>
-                    </button>
-
-                    {!slot.empty && (
-                      <button
-                        onMouseEnter={onUiHover}
-                        onClick={() => {
-                          onUiClick();
-                          deleteSaveSlot(slot.slotId);
-                          setSlots(listSaveSlots());
-                        }}
-                        className="df-btn-iron rounded-lg px-2.5 py-2 text-[#a89b87] hover:text-[#dfa0a6] transition-colors"
-                        aria-label={t(lang, 'deleteBtn')}
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
-                    )}
-                  </div>
-                </div>
-              ))}
+            <div className="border border-[#c7ab76]/18 bg-[#0b0909]/85 px-3.5 py-2.5 text-xs leading-relaxed text-[#bfb29b]">
+              {t(lang, 'saveInRunOnlyHint')}
             </div>
-          </div>
-        ) : (
-          <div className="space-y-4">
-            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3 text-xs">
-              <button
-                onMouseEnter={onUiHover}
-                onClick={() => {
-                  onUiClick();
-                  onUpdateSave((p) => ({ ...p, language: p.language === 'ru' ? 'en' : 'ru' }));
-                }}
-                className="rounded-xl border border-[#5e472d]/40 bg-[#120f0c] px-4 py-3 text-left hover:border-[#b88f4c]/60 transition-colors"
-              >
-                <div className="text-[#9e917d]">{t(lang, 'settingLanguage')}</div>
-                <div className="mt-1 font-semibold text-sm text-[#efe4cf]">
-                  {save.language === 'ru' ? 'Русский (RU)' : 'English (EN)'}
-                </div>
-              </button>
+            {slotNotice && <div className="text-xs font-medium text-[#e3bf76]">{slotNotice}</div>}
 
-              <div className="rounded-xl border border-[#5e472d]/40 bg-[#120f0c] px-4 py-3">
-                <div className="flex items-center justify-between text-[#9e917d]">
-                  <span>{t(lang, 'settingVolume')}</span>
-                  <span className="font-mono-num font-semibold text-[#e6be72]">
-                    {Math.round(save.soundVolume * 100)}%
-                  </span>
-                </div>
-                <input
-                  type="range"
-                  min={0}
-                  max={100}
-                  value={Math.round(save.soundVolume * 100)}
-                  onChange={(e) =>
-                    onUpdateSave((p) => ({ ...p, soundVolume: Number(e.target.value) / 100 }))
-                  }
-                  className="mt-2.5 w-full accent-[#c89d54] cursor-pointer"
-                />
-              </div>
-
-              <button
-                onMouseEnter={onUiHover}
-                onClick={() => {
-                  onUiClick();
-                  onUpdateSave((p) => ({
-                    ...p,
-                    fpsLimit:
-                      p.fpsLimit === 240 ? 0 : p.fpsLimit === 0 ? 60 : p.fpsLimit === 60 ? 120 : 240,
-                  }));
-                }}
-                className="rounded-xl border border-[#5e472d]/40 bg-[#120f0c] px-4 py-3 text-left hover:border-[#b88f4c]/60 transition-colors"
-              >
-                <div className="text-[#9e917d]">{t(lang, 'fpsLimitSetting')}</div>
-                <div className="mt-1 font-mono-num font-semibold text-sm text-[#d9b574]">
-                  {save.fpsLimit === 0 ? t(lang, 'fpsUncapped') : `${save.fpsLimit} FPS`}
-                </div>
-              </button>
-
-              <button
-                onMouseEnter={onUiHover}
-                onClick={() => {
-                  onUiClick();
-                  onUpdateSave((p) => ({ ...p, ultCutsceneEnabled: !p.ultCutsceneEnabled }));
-                }}
-                className="rounded-xl border border-[#5e472d]/40 bg-[#120f0c] px-4 py-3 text-left hover:border-[#b88f4c]/60 transition-colors"
-              >
-                <div className="text-[#9e917d]">{t(lang, 'settingCutscene')}</div>
-                <div className="mt-1 font-semibold text-sm text-[#efe4cf]">
-                  {save.ultCutsceneEnabled ? 'ON' : 'OFF'}
-                </div>
-              </button>
-
-              <button
-                onMouseEnter={onUiHover}
-                onClick={() => {
-                  onUiClick();
-                  onUpdateSave((p) => ({
-                    ...p,
-                    halloweenOverride:
-                      p.halloweenOverride === 'auto'
-                        ? 'on'
-                        : p.halloweenOverride === 'on'
-                        ? 'off'
-                        : 'auto',
-                  }));
-                }}
-                className="rounded-xl border border-[#5e472d]/40 bg-[#120f0c] px-4 py-3 text-left hover:border-[#b88f4c]/60 transition-colors"
-              >
-                <div className="text-[#9e917d]">{t(lang, 'settingHalloween')}</div>
-                <div className="mt-1 font-semibold text-sm text-[#efe4cf]">
-                  {save.halloweenOverride === 'auto'
-                    ? t(lang, 'halloweenAuto')
-                    : save.halloweenOverride === 'on'
-                    ? t(lang, 'halloweenOn')
-                    : t(lang, 'halloweenOff')}
-                </div>
-              </button>
-
-              <button
-                onMouseEnter={onUiHover}
-                onClick={() => {
-                  onUiClick();
-                  onUpdateSave((p) => ({ ...p, invulnerable: !p.invulnerable }));
-                }}
-                className={`rounded-xl border px-4 py-3 text-left transition-colors ${
-                  save.invulnerable
-                    ? 'border-[#8aa88e]/70 bg-[#1c261c]'
-                    : 'border-[#5e472d]/40 bg-[#120f0c] hover:border-[#b88f4c]/60'
-                }`}
-              >
-                <div className="text-[#9e917d] flex items-center gap-1.5">
-                  <Shield className="h-3.5 w-3.5" />
-                  {t(lang, 'settingInvuln')}
-                </div>
-                <div className="mt-1 font-semibold text-sm text-[#efe4cf]">
-                  {save.invulnerable ? t(lang, 'invulnOn') : t(lang, 'invulnOff')}
-                </div>
-              </button>
-            </div>
-
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#5e472d]/40 bg-[#120f0c] p-4 text-xs">
-              <button
-                onMouseEnter={onUiHover}
-                onClick={() => {
-                  onUiClick();
-                  onUpdateSave((p) => ({ ...p, showDebugControls: !p.showDebugControls }));
-                }}
-                className="flex items-center gap-3 text-left"
-              >
-                <div
-                  className={`h-5 w-9 rounded-md border p-0.5 transition-colors ${
-                    save.showDebugControls
-                      ? 'border-[#c89d54] bg-[#c89d54]/30'
-                      : 'border-[#5e472d]/50 bg-[#1b1612]'
-                  }`}
-                >
-                  <div
-                    className={`h-3.5 w-3.5 rounded-sm bg-[#e6be72] transition-transform ${
-                      save.showDebugControls ? 'translate-x-4' : 'translate-x-0'
-                    }`}
-                  />
-                </div>
+            {/* Automatic Run-End Autosave Banner */}
+            <div className="border border-[#c7ab76]/35 bg-[#0e0b09]/95 p-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
-                  <div className="font-semibold text-[#efe4cf]">
-                    {t(lang, 'devModeSetting')}:{' '}
-                    {save.showDebugControls ? t(lang, 'devModeOn') : t(lang, 'devModeOff')}
+                  <div className="flex items-center gap-2 font-display text-sm tracking-wide text-[#ecd08f]">
+                    <span>{t(lang, 'autosaveLabel')}</span>
+                    {!autosaveMeta.empty && autosaveMeta.savedAt && (
+                      <span className="font-mono-num text-[11px] text-[#9e917d]">
+                        ·{' '}
+                        {new Date(autosaveMeta.savedAt).toLocaleTimeString([], {
+                          hour: '2-digit',
+                          minute: '2-digit',
+                        })}
+                      </span>
+                    )}
                   </div>
-                  <div className="text-[11px] text-[#9e917d]">{t(lang, 'devModeDesc')}</div>
+                  <div className="mt-1 text-xs text-[#9e917d]">
+                    {autosaveMeta.empty ? (
+                      t(lang, 'autosaveDesc')
+                    ) : (
+                      <span className="font-mono-num text-[#cfc7ba]">
+                        {t(lang, `hero_${autosaveMeta.heroId}`)} · {t(lang, `zone_${autosaveMeta.zoneId}`)} ·{' '}
+                        {t(lang, 'gold')}: {autosaveMeta.gold}g · {t(lang, 'slotMetaUpgrades')}:{' '}
+                        {autosaveMeta.totalUpgrades}
+                      </span>
+                    )}
+                  </div>
                 </div>
-              </button>
 
-              <div className="flex items-center gap-3">
-                {hapticStatus && (
-                  <span className="font-mono-num text-[11px] text-[#d9b574]">{hapticStatus}</span>
-                )}
                 <button
+                  type="button"
+                  disabled={autosaveMeta.empty}
                   onMouseEnter={onUiHover}
-                  onClick={async () => {
+                  onClick={() => {
                     onUiClick();
-                    const res = await tauriBridge.testHapticsDiagnostic();
-                    setHapticStatus(res);
+                    if (onLoadAutosave) {
+                      onLoadAutosave();
+                      setScreen('prep_hub');
+                      return;
+                    }
+                    const loaded = loadAutosave();
+                    if (loaded) {
+                      onUpdateSave(() => loaded);
+                      setScreen('prep_hub');
+                    }
                   }}
-                  className="df-btn-iron flex items-center gap-2 rounded-lg px-3 py-2 font-medium text-[#e6be72] transition-all"
+                  className="co-btn-gold flex items-center gap-1.5 px-4 py-2 font-display text-xs font-bold tracking-wider uppercase disabled:opacity-35 transition-all whitespace-nowrap shrink-0"
                 >
-                  <Gamepad2 className="h-3.5 w-3.5" />
-                  <span>{t(lang, 'testHapticsBtn')}</span>
+                  <FolderDown className="h-3.5 w-3.5" />
+                  <span>{t(lang, 'loadBtn')}</span>
                 </button>
               </div>
             </div>
+
+            {/* Manual Active-Run Save Slots 1-3 */}
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-stretch">
+              {slots.map((slot) => {
+                const runMins =
+                  slot.runTime !== undefined
+                    ? `${String(Math.floor(slot.runTime / 60)).padStart(2, '0')}:${String(
+                        Math.floor(slot.runTime % 60)
+                      ).padStart(2, '0')}`
+                    : null;
+                return (
+                  <div key={slot.slotId} className="co-card flex flex-col justify-between p-4">
+                    <div>
+                      <div className="flex items-center justify-between border-b border-[#c7ab76]/18 pb-2">
+                        <span className="font-display text-sm tracking-wide text-[#f3e6cf]">
+                          {t(lang, 'saveSlotLabel')} {slot.slotId}
+                        </span>
+                        {!slot.empty && slot.savedAt && (
+                          <span className="font-mono-num text-[11px] text-[#9e917d]">
+                            {new Date(slot.savedAt).toLocaleTimeString([], {
+                              hour: '2-digit',
+                              minute: '2-digit',
+                            })}
+                          </span>
+                        )}
+                      </div>
+
+                      {slot.empty ? (
+                        <div className="py-6 text-center text-xs italic text-[#8a7d6c]">
+                          {t(lang, 'emptySlot')}
+                        </div>
+                      ) : (
+                        <div className="mt-3 space-y-1.5 text-xs">
+                          <div className="font-display tracking-wide text-[#e3bf76]">
+                            {t(lang, `hero_${slot.heroId}`)} · {t(lang, `zone_${slot.zoneId}`)}
+                          </div>
+                          {slot.activeRun && (
+                            <div className="font-mono-num text-[11px] font-semibold text-[#9fc29b]">
+                              {t(lang, 'activeRunBadge')}
+                              {runMins ? ` · ${runMins}` : ''}
+                              {slot.runLevel ? ` · Lv.${slot.runLevel}` : ''}
+                            </div>
+                          )}
+                          <div className="font-mono-num text-[#cfc7ba]">
+                            {t(lang, 'gold')}: {slot.gold}g · {t(lang, 'slotMetaUpgrades')}:{' '}
+                            {slot.totalUpgrades}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="mt-4 flex gap-2">
+                      <button
+                        disabled={slot.empty}
+                        onMouseEnter={onUiHover}
+                        onClick={() => {
+                          if (slot.empty) return;
+                          onUiClick();
+                          if (slot.activeRun && onLoadActiveRunSlot) {
+                            onLoadActiveRunSlot(slot.slotId);
+                            return;
+                          }
+                          const loaded = loadFromSlot(slot.slotId);
+                          if (loaded) {
+                            onUpdateSave(() => loaded);
+                            setScreen('prep_hub');
+                          }
+                        }}
+                        className="co-btn-gold flex-1 flex items-center justify-center gap-1.5 py-2 font-display text-xs font-bold tracking-wider uppercase disabled:opacity-35 transition-all"
+                      >
+                        <FolderDown className="h-3.5 w-3.5" />
+                        <span>{t(lang, slot.activeRun ? 'resumeRunBtn' : 'loadBtn')}</span>
+                      </button>
+
+                      {!slot.empty && (
+                        <button
+                          onMouseEnter={onUiHover}
+                          onClick={() => {
+                            onUiClick();
+                            deleteSaveSlot(slot.slotId);
+                            setSlots(listSaveSlots());
+                          }}
+                          className="co-btn-ghost px-2.5 py-2 text-[#a89b87] hover:text-[#dfa0a6] transition-colors"
+                          aria-label={t(lang, 'deleteBtn')}
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
           </div>
+        ) : (
+          <SettingsPanel
+            save={save}
+            onUpdateSave={onUpdateSave}
+            onUiClick={onUiClick}
+            onUiHover={onUiHover}
+          />
         )}
       </main>
       <div />

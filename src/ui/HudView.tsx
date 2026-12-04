@@ -1,7 +1,8 @@
-import React from 'react';
-import { Crosshair, Flame, Pause, Shield, Sparkles, Wind, ZoomIn, ZoomOut } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { Flame, Pause, Shield, Skull, Sparkles, Wind, Wrench, ZoomIn, ZoomOut } from 'lucide-react';
 import type { HudSnapshot, Language } from '../core/types';
 import { t } from '../i18n/translations';
+import { UNIVERSAL_WEAPONS } from '../systems/CraftingSystem';
 
 interface HudViewProps {
   snap: HudSnapshot;
@@ -10,6 +11,14 @@ interface HudViewProps {
   onToggleInvuln: () => void;
   onJumpWave: (sec: number) => void;
   onAdjustZoom: (delta: number) => void;
+  onDebugLevelUp: (levels?: number) => void;
+  onDebugFillUlt: () => void;
+  onDebugHealFull: () => void;
+  onDebugKillAllMobs: () => void;
+  onDebugSpawn: (kind: 'mob' | 'elite' | 'chest' | 'altar') => void;
+  onDebugAddCurrency: (gold: number, mats: number) => void;
+  onDebugUnlockAll: () => void;
+  onDebugSetTimeScale: (scale: number) => void;
 }
 
 function formatTime(seconds: number): string {
@@ -19,29 +28,43 @@ function formatTime(seconds: number): string {
   return `${String(m).padStart(2, '0')}:${String(rem).padStart(2, '0')}`;
 }
 
-const CornerFiligree: React.FC<{ flipX?: boolean; flipY?: boolean }> = ({ flipX = false, flipY = false }) => (
-  <svg
-    viewBox="0 0 18 18"
-    aria-hidden="true"
-    className="pointer-events-none h-3.5 w-3.5 text-[#c89d54]/85"
-    style={{
-      transform: `scale(${flipX ? -1 : 1}, ${flipY ? -1 : 1})`,
-    }}
-    fill="none"
-    stroke="currentColor"
-    strokeWidth="1.4"
-  >
-    <path d="M1 14V2.5L2.5 1H14" />
-    <path d="M4.5 9V4.5H9" strokeOpacity="0.65" />
-    <rect x="2" y="2" width="2.2" height="2.2" fill="currentColor" stroke="none" />
-  </svg>
-);
+function useSmoothedNumber(target: number, decimals = 0): number {
+  const [display, setDisplay] = useState(target);
+  const curRef = useRef(target);
+  const targetRef = useRef(target);
+  const rafRef = useRef(0);
 
-const BrassDividerTick: React.FC = () => (
-  <svg viewBox="0 0 10 14" aria-hidden="true" className="h-3 w-2 text-[#8c6b3b]/75" fill="currentColor">
-    <path d="M5 1L8.5 7L5 13L1.5 7L5 1Z" />
-  </svg>
-);
+  targetRef.current = target;
+
+  useEffect(() => {
+    const step = () => {
+      const diff = targetRef.current - curRef.current;
+      const threshold = decimals > 0 ? 0.005 : 0.25;
+      if (Math.abs(diff) <= threshold) {
+        curRef.current = targetRef.current;
+        setDisplay(targetRef.current);
+        rafRef.current = 0;
+        return;
+      }
+      curRef.current += diff * 0.22;
+      const factor = Math.pow(10, decimals);
+      setDisplay(Math.round(curRef.current * factor) / factor);
+      rafRef.current = requestAnimationFrame(step);
+    };
+
+    if (!rafRef.current && Math.abs(targetRef.current - curRef.current) > (decimals > 0 ? 0.005 : 0.25)) {
+      rafRef.current = requestAnimationFrame(step);
+    }
+    return () => {
+      if (rafRef.current) {
+        cancelAnimationFrame(rafRef.current);
+        rafRef.current = 0;
+      }
+    };
+  }, [target, decimals]);
+
+  return display;
+}
 
 export const HudView: React.FC<HudViewProps> = ({
   snap,
@@ -50,60 +73,92 @@ export const HudView: React.FC<HudViewProps> = ({
   onToggleInvuln,
   onJumpWave,
   onAdjustZoom,
+  onDebugLevelUp,
+  onDebugFillUlt,
+  onDebugHealFull,
+  onDebugKillAllMobs,
+  onDebugSpawn,
+  onDebugAddCurrency,
+  onDebugUnlockAll,
+  onDebugSetTimeScale,
 }) => {
+  const [debugCollapsed, setDebugCollapsed] = useState(false);
+
+  const smoothHp = useSmoothedNumber(snap.hp, 0);
+  const smoothXp = useSmoothedNumber(snap.xp, 0);
+  const smoothKills = useSmoothedNumber(snap.kills, 0);
+  const smoothGold = useSmoothedNumber(snap.runGold, 0);
+  const smoothFlow = useSmoothedNumber(snap.flowMult ?? 1, 2);
+
   if (snap.phase === 'PAUSED' || snap.phase === 'VICTORY' || snap.phase === 'GAMEOVER') {
     return null;
   }
 
-  const xpPct = Math.min(100, Math.round((snap.xp / Math.max(1, snap.xpToNext)) * 100));
-  const hpPct = Math.min(100, Math.round((snap.hp / Math.max(1, snap.maxHp)) * 100));
+  const xpPct = Math.min(100, Math.round((smoothXp / Math.max(1, snap.xpToNext)) * 100));
+  const hpPct = Math.min(100, Math.round((smoothHp / Math.max(1, snap.maxHp)) * 100));
   const dashPct = Math.round((1 - snap.dashCooldownRatio) * 100);
   const dashReady = snap.dashCooldownRatio <= 0.01;
   const ultReady = snap.ultCharge >= 100;
+  const flowPct = Math.max(0, Math.min(100, Math.round((snap.flowProgress ?? 0) * 100)));
+  const flowHot = smoothFlow >= 2.0;
   const hovered = snap.hoveredEntity;
 
-  return (
-    <div className="pointer-events-none fixed inset-0 z-10 flex flex-col justify-between p-2.5 md:p-4">
-      {/* TOP PERIMETER CREST + XP FILAMENT */}
-      <div className="flex flex-col gap-1.5">
-        <div className="df-hud-frame pointer-events-auto relative mx-auto flex w-full max-w-[1220px] items-center justify-between gap-3 rounded-md px-3.5 py-1.5">
-          <div className="pointer-events-none absolute top-0.5 left-0.5"><CornerFiligree /></div>
-          <div className="pointer-events-none absolute top-0.5 right-0.5"><CornerFiligree flipX /></div>
+  const universalWeaponDef = snap.equippedUniversalWeapon
+    ? UNIVERSAL_WEAPONS.find((w) => w.id === snap.equippedUniversalWeapon)
+    : undefined;
+  const primaryWeaponLabel = universalWeaponDef
+    ? lang === 'ru'
+      ? universalWeaponDef.nameRu.split(' (')[0]
+      : universalWeaponDef.nameEn.split(' (')[0]
+    : t(lang, `hero_${snap.heroId}_weapon`);
 
-          {/* Left Run Telemetry */}
-          <div className="flex flex-wrap items-center gap-2.5 md:gap-3 text-xs">
-            <span className="font-mono-num text-sm md:text-base font-bold tracking-wide text-[#f2e6cf]">
+  const bannerKey = snap.cutsceneTextKey ?? snap.narrativeKey;
+
+  return (
+    <div className="pointer-events-none fixed inset-0 z-10 flex flex-col justify-between">
+      {/* Ultra-slim Hairline XP Filament along very top edge */}
+      <div className="fixed top-0 left-0 right-0 z-20 h-[2px] bg-[#16120e]/85">
+        <div
+          className="h-full bg-gradient-to-r from-[#7d5e2e] via-[#caa15a] to-[#f4d794] transition-[width] duration-150"
+          style={{ width: `${xpPct}%` }}
+        />
+      </div>
+
+      {/* TOP CORNERS & CENTER BOSS / STORY LINE (Clair Obscur Sparse Elegance) */}
+      <div className="relative flex w-full items-start justify-between px-4 pt-3.5 md:px-7 md:pt-5">
+        {/* Top-Left Minimalist Counters */}
+        <div className="flex flex-col gap-1.5 drop-shadow-[0_2px_8px_rgba(0,0,0,0.95)]">
+          <div className="flex items-baseline gap-3 text-xs md:text-sm">
+            <span className="font-mono-num text-base md:text-lg font-bold tracking-wider text-[#efe5d0]">
               {formatTime(snap.runTime)}
             </span>
-            <BrassDividerTick />
-            <span className="text-[#a5967e]">
-              {t(lang, 'level')}{' '}
-              <strong className="font-mono-num text-[#e3b96c]">{snap.runLevel}</strong>
+            <span className="h-2.5 w-px bg-[#c4a162]/45" />
+            <span className="font-display tracking-wider text-[#c9b99c]">
+              {t(lang, 'level')} <strong className="font-mono-num text-[#e6c37a]">{snap.runLevel}</strong>
             </span>
-            <BrassDividerTick />
-            <span className="text-[#a5967e]">
-              {t(lang, 'kills')}{' '}
-              <strong className="font-mono-num text-[#efe4cf]">{snap.kills}</strong>
+            <span className="h-2.5 w-px bg-[#c4a162]/45" />
+            <span className="font-mono-num text-[#d8ccb5]">
+              {Math.round(smoothKills)} <span className="text-[10px] uppercase tracking-widest text-[#9c8e78]">{t(lang, 'kills')}</span>
             </span>
-            <BrassDividerTick />
-            <span className="text-[#a5967e]">
-              {t(lang, 'gold')}{' '}
-              <strong className="font-mono-num text-[#d8ab5d]">{snap.runGold}</strong>
-            </span>
+            <span className="h-2.5 w-px bg-[#c4a162]/45" />
+            <span className="font-mono-num text-[#dfc07a]">{Math.round(smoothGold)}g</span>
+          </div>
 
+          <div className="flex flex-wrap items-center gap-2">
+            {snap.cursesEnabled && (
+              <span className="inline-flex items-center gap-1 border border-[#9c2b37]/75 bg-[#2a0f13]/85 px-2 py-0.5 font-mono-num text-[10px] font-bold tracking-wider text-[#f09ca3]">
+                <Skull className="h-3 w-3" />
+                {t(lang, 'curseActiveBadge')}
+              </span>
+            )}
             {snap.arcaneSurgeTimer > 0 && (
-              <span className="flex items-center gap-1 rounded border border-[#b88f4c]/60 bg-[#2a1f12] px-2 py-0.5 font-mono-num text-[11px] text-[#ecd08f]">
+              <span className="inline-flex items-center gap-1 border border-[#b88f4c]/55 bg-[#23190f]/85 px-2 py-0.5 font-mono-num text-[10px] text-[#ecd08f]">
                 <Sparkles className="h-3 w-3" />
                 {t(lang, 'surgeActive')} {snap.arcaneSurgeTimer.toFixed(1)}s
               </span>
             )}
-            {snap.storyRelicClaimed && (
-              <span className="hidden lg:inline-flex items-center gap-1 rounded border border-[#8f6c47]/55 bg-[#231a13] px-2 py-0.5 text-[11px] text-[#e0cca8]">
-                {t(lang, 'storyRelicDone')}
-              </span>
-            )}
             {snap.activeDebuffWarning && (
-              <span className="hidden md:inline text-xs font-medium text-[#d97759]">
+              <span className="text-xs font-medium italic text-[#e3866a]">
                 {(() => {
                   const [dType, dPct] = snap.activeDebuffWarning.split(':');
                   return dPct ? `${t(lang, `debuff_${dType}`)} (${dPct}%)` : snap.activeDebuffWarning;
@@ -111,247 +166,282 @@ export const HudView: React.FC<HudViewProps> = ({
               </span>
             )}
           </div>
-
-          {/* Right Controls */}
-          <div className="flex items-center gap-1.5">
-            {snap.showDebugControls && (
-              <>
-                <button
-                  onClick={() => onJumpWave(180)}
-                  className="df-btn-iron hidden sm:inline rounded px-2 py-1 font-mono-num text-[11px]"
-                >
-                  03:00
-                </button>
-                <button
-                  onClick={() => onJumpWave(360)}
-                  className="df-btn-iron hidden sm:inline rounded px-2 py-1 font-mono-num text-[11px]"
-                >
-                  06:00
-                </button>
-                <button
-                  onClick={() => onJumpWave(600)}
-                  className="rounded border border-[#8c2630]/80 bg-[#321216] px-2 py-1 font-mono-num text-[11px] text-[#eeb1ae] hover:bg-[#46191f] active:translate-y-px transition-colors"
-                >
-                  10:00 Boss
-                </button>
-                <button
-                  onClick={onToggleInvuln}
-                  className={`flex items-center gap-1 rounded border px-2 py-1 text-[11px] font-medium transition-colors ${
-                    snap.invulnerable
-                      ? 'border-[#8aa88e]/65 bg-[#1b241c] text-[#bdd8c0]'
-                      : 'df-btn-iron text-[#9e917d]'
-                  }`}
-                >
-                  <Shield className="h-3 w-3" />
-                  <span>{snap.invulnerable ? 'GOD ON' : 'GOD OFF'}</span>
-                </button>
-              </>
-            )}
-
-            <div className="hidden md:flex items-center gap-0.5 rounded border border-[#7c5f35]/45 bg-[#13100d] px-1.5 py-0.5 font-mono-num text-[11px] text-[#cfc3ae]">
-              <button
-                onClick={() => onAdjustZoom(-0.18)}
-                className="p-0.5 hover:text-[#dfb76d] transition-colors"
-                title={`${t(lang, 'zoomLabel')} +`}
-                aria-label="Zoom In"
-              >
-                <ZoomIn className="h-3.5 w-3.5" />
-              </button>
-              <span className="px-1">{Math.round((1 / Math.max(0.14, snap.cameraZoom)) * 100)}%</span>
-              <button
-                onClick={() => onAdjustZoom(0.18)}
-                className="p-0.5 hover:text-[#dfb76d] transition-colors"
-                title={`${t(lang, 'zoomLabel')} -`}
-                aria-label="Zoom Out"
-              >
-                <ZoomOut className="h-3.5 w-3.5" />
-              </button>
-            </div>
-
-            <button
-              onClick={onPause}
-              className="df-btn-iron flex items-center justify-center rounded px-2 py-1.5"
-              aria-label={t(lang, 'pauseTitle')}
-            >
-              <Pause className="h-4 w-4 text-[#e0b86d]" />
-            </button>
-          </div>
         </div>
 
-        {/* Tarnished-Brass XP Filament */}
-        <div className="df-hud-gauge mx-auto h-1.5 w-full max-w-[1220px] overflow-hidden rounded-sm">
-          <div
-            className="h-full bg-gradient-to-r from-[#7d5d2d] via-[#b88f4c] to-[#ebc77d] transition-[width] duration-150"
-            style={{ width: `${xpPct}%` }}
-          />
-        </div>
-
-        {/* Blood-Iron Boss Banner */}
-        {snap.bossInfo && (
-          <div className="relative mx-auto w-full max-w-[540px] rounded-md border border-[#962934]/85 bg-[#170b0c]/95 px-4 py-2 shadow-[0_10px_24px_rgba(0,0,0,0.75)]">
-            <div className="flex items-center justify-between text-xs font-semibold text-[#f1dede]">
-              <span className="font-display tracking-wide flex items-center gap-2">
-                <span className="h-2 w-2 rotate-45 bg-[#c93e4a]" />
-                {t(lang, snap.bossInfo.nameKey)}
-                {snap.bossInfo.maxPhases > 1 ? ` · Phase ${snap.bossInfo.phase}/${snap.bossInfo.maxPhases}` : ''}
-              </span>
-              <span className="font-mono-num text-[#e6c5c5]">
-                {snap.bossInfo.hp} / {snap.bossInfo.maxHp}
-              </span>
+        {/* Top-Center: Clair Obscur Boss Gauge, Story Subtitle & Target Inspector */}
+        <div className="pointer-events-none absolute left-1/2 top-4 -translate-x-1/2 flex w-full max-w-[540px] flex-col items-center gap-2 px-4">
+          {snap.bossInfo && (
+            <div className="w-full max-w-[460px] text-center drop-shadow-[0_3px_12px_rgba(0,0,0,0.95)]">
+              <div className="flex items-baseline justify-between px-1 text-xs">
+                <span className="font-display tracking-[0.16em] uppercase text-[#efe3cd]">
+                  {t(lang, snap.bossInfo.nameKey)}
+                  {snap.bossInfo.maxPhases > 1 ? ` · ${snap.bossInfo.phase}/${snap.bossInfo.maxPhases}` : ''}
+                </span>
+                <span className="font-mono-num text-[11px] text-[#d6b7b7]">
+                  {snap.bossInfo.hp} / {snap.bossInfo.maxHp}
+                </span>
+              </div>
+              <div className="mt-1 h-[5px] w-full overflow-hidden border border-[#8f2934]/65 bg-[#0a0607]/90">
+                <div
+                  className="h-full bg-gradient-to-r from-[#6d1822] via-[#ac2b38] to-[#df515c] transition-[width] duration-100"
+                  style={{
+                    width: `${Math.max(0, Math.min(100, (snap.bossInfo.hp / Math.max(1, snap.bossInfo.maxHp)) * 100))}%`,
+                  }}
+                />
+              </div>
             </div>
-            <div className="mt-1.5 h-2 w-full overflow-hidden rounded-sm border border-[#611d24]/70 bg-[#0b0707]">
-              <div
-                className="h-full bg-gradient-to-r from-[#691820] via-[#9e2632] to-[#cb3f4b] transition-[width] duration-100"
-                style={{
-                  width: `${Math.max(0, Math.min(100, (snap.bossInfo.hp / Math.max(1, snap.bossInfo.maxHp)) * 100))}%`,
-                }}
-              />
-            </div>
-          </div>
-        )}
+          )}
 
-        {/* World Hover Inspector Card */}
-        {hovered && (
-          <div className="df-hud-frame mx-auto w-full max-w-[400px] rounded-md px-3.5 py-1.5">
-            <div className="flex items-center justify-between gap-3 text-xs">
-              <div className="flex items-center gap-1.5 font-semibold text-[#efe4cf]">
-                <Crosshair className="h-3.5 w-3.5 text-[#c89d54]" />
-                <span>{t(lang, hovered.titleKey)}</span>
-                {hovered.isElite && (
-                  <span className="rounded border border-[#b88f4c]/50 bg-[#2a2013] px-1.5 py-0.5 text-[10px] text-[#e6c47d]">
-                    {t(lang, 'eliteTag')}
-                  </span>
-                )}
-                {hovered.isShielded && (
-                  <span className="rounded border border-[#7c5f35]/55 bg-[#1e1914] px-1.5 py-0.5 text-[10px] text-[#d6c4a4]">
-                    {t(lang, 'shieldedTag')}
+          {bannerKey && (
+            <div className="flex flex-col items-center text-center drop-shadow-[0_2px_12px_rgba(0,0,0,0.98)]">
+              <div className="mb-1.5 h-px w-44 bg-gradient-to-r from-transparent via-[#c7a76c]/80 to-transparent" />
+              <p className="max-w-xl font-sans-body text-sm md:text-base italic tracking-wide text-[#f2e6cf]">
+                {t(lang, bannerKey)}
+              </p>
+              <div className="mt-1.5 h-px w-28 bg-gradient-to-r from-transparent via-[#c7a76c]/55 to-transparent" />
+            </div>
+          )}
+
+          {hovered && (
+            <div className="w-full max-w-[300px] border-t border-b border-[#b89558]/40 bg-[#0a0808]/88 px-3 py-1">
+              <div className="flex items-center justify-between gap-2 text-[11px] text-[#efe4cf]">
+                <span className="font-display tracking-wide truncate">
+                  {t(lang, hovered.titleKey)}
+                  {hovered.isElite ? ` · ${t(lang, 'eliteTag')}` : ''}
+                </span>
+                {hovered.hp !== undefined && hovered.maxHp !== undefined && (
+                  <span className="font-mono-num text-[#cfc3ae]">
+                    {hovered.hp}/{hovered.maxHp}
                   </span>
                 )}
               </div>
               {hovered.hp !== undefined && hovered.maxHp !== undefined && (
-                <span className="font-mono-num text-[11px] text-[#cfc3ae]">
-                  {hovered.hp} / {hovered.maxHp}
-                </span>
+                <div className="mt-1 h-[3px] w-full bg-[#1a1310]">
+                  <div
+                    className={`h-full transition-[width] duration-100 ${
+                      hovered.kind === 'boss'
+                        ? 'bg-[#c23b47]'
+                        : hovered.kind === 'crate' || hovered.kind === 'pumpkin' || hovered.kind === 'barrel'
+                        ? 'bg-[#d4ab62]'
+                        : 'bg-[#b85d44]'
+                    }`}
+                    style={{ width: `${Math.max(0, Math.min(100, (hovered.hp / Math.max(1, hovered.maxHp)) * 100))}%` }}
+                  />
+                </div>
+              )}
+              {snap.showDebugControls && hovered.subtitleKey && (
+                <div className="mt-0.5 text-[10px] text-[#9e917d]">{t(lang, hovered.subtitleKey)}</div>
               )}
             </div>
-            {hovered.hp !== undefined && hovered.maxHp !== undefined && (
-              <div className="df-hud-gauge mt-1 h-1.5 w-full overflow-hidden rounded-sm">
-                <div
-                  className={`h-full transition-[width] duration-100 ${
-                    hovered.kind === 'boss'
-                      ? 'bg-[#b4303c]'
-                      : hovered.kind === 'crate' || hovered.kind === 'pumpkin' || hovered.kind === 'barrel'
-                      ? 'bg-[#c89d54]'
-                      : 'bg-[#b85d44]'
-                  }`}
-                  style={{ width: `${Math.max(0, Math.min(100, (hovered.hp / Math.max(1, hovered.maxHp)) * 100))}%` }}
-                />
-              </div>
-            )}
-            {hovered.subtitleKey && (
-              <div className="mt-1 text-[11px] text-[#b4a792]">{t(lang, hovered.subtitleKey)}</div>
-            )}
-          </div>
-        )}
+          )}
+        </div>
+
+        {/* Top-Right Pause Trigger + Optional Debug Trigger */}
+        <div className="pointer-events-auto relative flex items-center gap-2">
+
+          {snap.showDebugControls && (
+            <button
+              onClick={() => setDebugCollapsed((v) => !v)}
+              className="flex items-center gap-1 border border-[#b88f4c]/55 bg-[#120e0b]/88 px-2.5 py-1.5 font-mono-num text-[11px] text-[#e6c278] hover:border-[#e0bd7b]"
+              title="Toggle QA Workbench"
+            >
+              <Wrench className="h-3.5 w-3.5" />
+              <span>{t(lang, 'dbgTitle')}</span>
+            </button>
+          )}
+          <button
+            onClick={onPause}
+            className="flex h-9 w-9 items-center justify-center border border-[#b89558]/45 bg-[#0e0b09]/75 text-[#e6c785] transition-colors hover:border-[#e3c17a] hover:bg-[#1a140f]"
+            aria-label={t(lang, 'pauseTitle')}
+          >
+            <Pause className="h-4 w-4" />
+          </button>
+        </div>
       </div>
 
-      {/* CUTSCENE / BOSS ARRIVAL BANNER */}
-      {snap.cutsceneTextKey && (
-        <div className="df-hud-frame mx-auto max-w-2xl rounded-md px-6 py-3.5 text-center">
-          <p className="font-display text-base md:text-lg font-bold text-[#e6c486]">
-            {t(lang, snap.cutsceneTextKey)}
-          </p>
+      {/* FULL QA DEBUG WORKBENCH (Visible strictly when showDebugControls / F9 is ON) */}
+      {snap.showDebugControls && !debugCollapsed && (
+        <div className="pointer-events-auto mx-4 md:mx-7 mt-2 self-start border border-[#b88f4c]/50 bg-[#0d0a08]/92 px-3 py-2.5 text-[11px] text-[#dfd4c0] shadow-[0_12px_30px_rgba(0,0,0,0.8)] max-w-[660px]">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#7c5f35]/35 pb-1.5 mb-2 font-mono-num">
+            <span className="font-bold text-[#e6be72]">
+              QA BENCH · {snap.fps} FPS · {snap.graphicsBackend} · {snap.physicsBackend === 'wasm' ? 'WASM' : 'TS'} · E:{snap.enemyCount} · ({snap.playerX.toFixed(1)}, {snap.playerZ.toFixed(1)})
+            </span>
+            <span className="text-[#9e917d]">F9</span>
+          </div>
+
+          <div className="flex flex-wrap gap-1.5 font-mono-num">
+            <button onClick={() => onJumpWave(180)} className="df-btn-iron px-2 py-1">03:00</button>
+            <button onClick={() => onJumpWave(360)} className="df-btn-iron px-2 py-1">06:00</button>
+            <button onClick={() => onJumpWave(600)} className="border border-[#8c2630]/80 bg-[#321216] px-2 py-1 text-[#eeb1ae] hover:bg-[#46191f]">10:00</button>
+
+            <button
+              onClick={onToggleInvuln}
+              className={`flex items-center gap-1 border px-2 py-1 ${
+                snap.invulnerable ? 'border-[#8aa88e]/70 bg-[#1b241c] text-[#bdd8c0]' : 'df-btn-iron text-[#cfc3ae]'
+              }`}
+            >
+              <Shield className="h-3 w-3" />
+              {snap.invulnerable ? 'GOD ON' : 'GOD OFF'}
+            </button>
+
+            <button onClick={() => onDebugLevelUp(1)} className="df-btn-iron px-2 py-1">{t(lang, 'dbgAddLv')}</button>
+            <button onClick={() => onDebugLevelUp(5)} className="df-btn-iron px-2 py-1">{t(lang, 'dbgAdd5Lv')}</button>
+            <button onClick={onDebugFillUlt} className="df-btn-iron px-2 py-1 text-[#ebd088]">{t(lang, 'dbgUlt100')}</button>
+            <button onClick={onDebugHealFull} className="df-btn-iron px-2 py-1">{t(lang, 'dbgHeal')}</button>
+            <button onClick={onDebugKillAllMobs} className="df-btn-iron px-2 py-1 text-[#e8a3a8]">{t(lang, 'dbgClear')}</button>
+            <button onClick={() => onDebugAddCurrency(1000, 25)} className="df-btn-iron px-2 py-1 text-[#e6be72]">{t(lang, 'dbgGoldMats')}</button>
+            <button onClick={onDebugUnlockAll} className="df-btn-iron px-2 py-1">{t(lang, 'dbgUnlockAll')}</button>
+
+            <button onClick={() => onDebugSpawn('mob')} className="df-btn-iron px-2 py-1">{t(lang, 'dbgSpawnMob')}</button>
+            <button onClick={() => onDebugSpawn('elite')} className="df-btn-iron px-2 py-1">{t(lang, 'dbgSpawnElite')}</button>
+            <button onClick={() => onDebugSpawn('chest')} className="df-btn-iron px-2 py-1">{t(lang, 'dbgSpawnChest')}</button>
+            <button onClick={() => onDebugSpawn('altar')} className="df-btn-iron px-2 py-1">{t(lang, 'dbgSpawnAltar')}</button>
+
+            {[0.5, 1, 2, 4].map((sc) => (
+              <button
+                key={sc}
+                onClick={() => onDebugSetTimeScale(sc)}
+                className={`border px-2 py-1 ${
+                  Math.abs(snap.debugTimeScale - sc) < 0.05
+                    ? 'border-[#d9b574] bg-[#2a2013] text-[#f4d794] font-bold'
+                    : 'df-btn-iron text-[#afa28d]'
+                }`}
+              >
+                {sc}x
+              </button>
+            ))}
+
+            <div className="flex items-center gap-1 border border-[#7c5f35]/45 bg-[#13100d] px-1.5 py-0.5">
+              <button onClick={() => onAdjustZoom(-0.18)} aria-label="Zoom In" className="hover:text-[#dfb76d]">
+                <ZoomIn className="h-3.5 w-3.5" />
+              </button>
+              <span>{Math.round((1 / Math.max(0.14, snap.cameraZoom)) * 100)}%</span>
+              <button onClick={() => onAdjustZoom(0.18)} aria-label="Zoom Out" className="hover:text-[#dfb76d]">
+                <ZoomOut className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </div>
+
+          <div className="mt-1.5 border-t border-[#7c5f35]/25 pt-1 text-[10px] text-[#9e917d]">
+            {snap.activeInput === 'gamepad' ? t(lang, 'controlsHintPad') : t(lang, 'controlsHintKbm')}
+          </div>
         </div>
       )}
 
-      {/* BOTTOM PERIMETER ARPG DOCK */}
-      <div className="df-hud-frame relative mx-auto flex w-full max-w-[920px] flex-col gap-1.5 rounded-md px-3.5 py-2">
-        <div className="pointer-events-none absolute bottom-0.5 left-0.5"><CornerFiligree flipY /></div>
-        <div className="pointer-events-none absolute bottom-0.5 right-0.5"><CornerFiligree flipX flipY /></div>
+      {/* BOTTOM CORNERS: Slender Clair Obscur HP Vessel (Left) & Minimal Skill Diamonds (Right) */}
+      <div className="relative flex w-full items-end justify-between gap-4 px-4 pb-4 md:px-7 md:pb-6">
+        {/* Bottom-Left: Slender Crimson Health Bar + Wards */}
+        <div className="flex flex-col gap-1.5 min-w-[200px] sm:min-w-[240px] drop-shadow-[0_2px_10px_rgba(0,0,0,0.95)]">
+          <div className="flex items-baseline justify-between text-xs">
+            <span className="font-display tracking-[0.14em] uppercase text-[#d8ccb6]">
+              {t(lang, `hero_${snap.heroId}`)} {snap.invulnerable ? '· ∞' : ''}
+            </span>
+            <span className="font-mono-num text-xs font-semibold text-[#f3ead8]">
+              {Math.round(smoothHp)} <span className="text-[#9e917d]">/ {snap.maxHp}</span>
+            </span>
+          </div>
+          <div className="h-[6px] w-full overflow-hidden border border-[#8e6d3d]/60 bg-[#090707]/90">
+            <div
+              className="h-full bg-gradient-to-r from-[#6c1620] via-[#a72835] to-[#d64a56] transition-[width] duration-150"
+              style={{ width: `${hpPct}%` }}
+            />
+          </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-3 md:gap-4">
-          {/* Ruby Crimson HP Vessel & Wards */}
-          <div className="flex items-center gap-3 min-w-[190px]">
-            <div className="flex-1">
-              <div className="flex justify-between font-mono-num text-[11px] text-[#d6cab6]">
-                <span className="font-semibold tracking-wide">
-                  {t(lang, 'hp')} {snap.invulnerable ? '(∞)' : ''}
+          {(snap.aegisMaxCharges > 0 || snap.falseLivesRemaining > 0) && (
+            <div className="flex items-center gap-2 font-mono-num text-[10px] text-[#d6be96]">
+              {snap.aegisMaxCharges > 0 && (
+                <span>Aegis {snap.aegisCharges}/{snap.aegisMaxCharges}</span>
+              )}
+              {snap.falseLivesRemaining > 0 && <span>Rev {snap.falseLivesRemaining}</span>}
+            </div>
+          )}
+        </div>
+
+        {/* Bottom-Right: Minimalist Dash & Ultimate Sigils + Compact Arsenal Strip */}
+        <div className="flex flex-col items-end gap-2 drop-shadow-[0_2px_10px_rgba(0,0,0,0.95)]">
+          {/* Compact Arsenal Chips */}
+          <div className="flex flex-wrap justify-end gap-1.5 font-mono-num text-[10px] text-[#cbbca3]">
+            <span className="border-b border-[#b88f4c]/60 bg-[#0d0a08]/65 px-2 py-0.5 text-[#e6c37a]">
+              {primaryWeaponLabel} {snap.primaryWeaponLevel}
+              {snap.primaryEvolved ? ' ★' : ''}
+            </span>
+            {snap.secondaryWeapons.map((w) => (
+              <span key={w.id} className="border-b border-[#6e5633]/45 bg-[#0d0a08]/60 px-1.5 py-0.5 text-[#b8aa92]">
+                {t(lang, `wpn_${w.id}`)} {w.level}
+                {w.evolved ? ' ★' : ''}
+              </span>
+            ))}
+          </div>
+
+          {/* Dash, Ult & Flow Medallions */}
+          <div className="flex items-center gap-4">
+            {/* Flow Multiplier */}
+            <div className="flex flex-col items-end">
+              <div className="flex items-center gap-1.5 font-mono-num text-[10px]">
+                <span className={flowHot ? 'font-bold text-[#e6985e]' : 'text-[#9e917d]'}>
+                  {t(lang, 'flowLabel')}
                 </span>
-                <span className="text-[#efe4cf]">
-                  {snap.hp}/{snap.maxHp}
+                <span className={flowHot ? 'font-bold text-[#f4bd68]' : 'text-[#dfd3bd]'}>
+                  {smoothFlow.toFixed(2)}x
                 </span>
               </div>
-              <div className="df-hud-gauge mt-1 h-2.5 w-44 overflow-hidden rounded-sm">
+              <div className="mt-1 h-[3px] w-20 bg-[#14100d]/90">
                 <div
-                  className="h-full bg-gradient-to-r from-[#691820] via-[#9e2734] to-[#c93e4a] transition-[width] duration-150"
-                  style={{ width: `${hpPct}%` }}
+                  className={`h-full transition-[width] duration-150 ${
+                    flowHot ? 'bg-[#e8984f]' : 'bg-[#a98448]'
+                  }`}
+                  style={{ width: `${flowPct}%` }}
                 />
               </div>
             </div>
-            {snap.aegisMaxCharges > 0 && (
-              <span className="rounded border border-[#8e6f41]/45 bg-[#1b1611] px-1.5 py-0.5 font-mono-num text-[11px] text-[#d6c29f]">
-                Aegis {snap.aegisCharges}/{snap.aegisMaxCharges}
-              </span>
-            )}
-            {snap.falseLivesRemaining > 0 && (
-              <span className="rounded border border-[#8e6f41]/45 bg-[#1b1611] px-1.5 py-0.5 font-mono-num text-[11px] text-[#d8be90]">
-                Rev {snap.falseLivesRemaining}
-              </span>
-            )}
-          </div>
 
-          {/* Engraved Skill Medallions: Dash + Ultimate */}
-          <div className="flex items-center gap-3">
-            {/* Dash Medallion */}
+            {/* Hero Space Ability Medallion */}
             <div className="flex items-center gap-2">
               <div
-                className={`flex h-8 w-8 items-center justify-center rounded-md font-mono-num text-[10px] font-bold ${
-                  dashReady ? 'df-medallion df-medallion-ready text-[#f0dcb4]' : 'df-medallion text-[#8e816e]'
+                className={`flex h-9 w-9 items-center justify-center border font-mono-num text-[10px] font-bold transition-all ${
+                  dashReady
+                    ? 'border-[#d6b676] bg-[#1b150e]/85 text-[#f4dfb2] shadow-[0_0_12px_rgba(206,156,70,0.3)]'
+                    : 'border-[#5c482b]/55 bg-[#0e0b09]/80 text-[#867965]'
                 }`}
               >
                 {snap.activeInput === 'gamepad' ? '✕' : 'SPC'}
               </div>
-              <div className="w-20">
-                <div className="flex items-center justify-between font-mono-num text-[10px]">
-                  <span className={`flex items-center gap-0.5 ${dashReady ? 'text-[#e8d9bc] font-semibold' : 'text-[#968975]'}`}>
-                    <Wind className="h-2.5 w-2.5" />
-                    {t(lang, 'dashLabel')}
+              <div className="min-w-[82px]">
+                <div className="flex items-center justify-between gap-2 font-mono-num text-[10px] text-[#b8aa92]">
+                  <span className="flex items-center gap-1 truncate max-w-[92px] text-[#dfd3bd]">
+                    <Wind className="h-3 w-3 shrink-0" />
+                    <span className="truncate">{t(lang, snap.spaceAbilityKey)}</span>
                   </span>
-                  <span className="text-[#c9b38f]">
-                    {dashReady ? t(lang, 'dashReady') : `${dashPct}%`}
-                  </span>
+                  <span>{dashReady ? t(lang, 'dashReady') : `${dashPct}%`}</span>
                 </div>
-                <div className="df-hud-gauge mt-1 h-1.5 w-full overflow-hidden rounded-sm">
+                <div className="mt-1 h-[3px] w-full bg-[#14100d]/90">
                   <div
-                    className={`h-full transition-[width] duration-75 ${
-                      dashReady ? 'bg-gradient-to-r from-[#8f7858] to-[#d9c198]' : 'bg-[#6f5d44]'
-                    }`}
+                    className="h-full bg-[#cfb07a] transition-[width] duration-75"
                     style={{ width: `${dashPct}%` }}
                   />
                 </div>
               </div>
             </div>
 
-            <BrassDividerTick />
-
             {/* Ultimate Medallion */}
             <div className="flex items-center gap-2">
               <div
-                className={`flex h-8 w-8 items-center justify-center rounded-md font-mono-num text-xs font-bold ${
-                  ultReady ? 'df-medallion df-medallion-ready text-[#f6d992]' : 'df-medallion text-[#9c8e78]'
+                className={`flex h-9 w-9 items-center justify-center border font-mono-num text-xs font-bold transition-all ${
+                  ultReady
+                    ? 'border-[#ecd088] bg-[#241a0d]/90 text-[#f8de9d] shadow-[0_0_16px_rgba(218,166,72,0.45)]'
+                    : 'border-[#5c482b]/55 bg-[#0e0b09]/80 text-[#8e806b]'
                 }`}
               >
                 {snap.activeInput === 'gamepad' ? 'L2' : 'Q'}
               </div>
-              <div className="w-28">
+              <div className="w-20">
                 <div className="flex items-center justify-between font-mono-num text-[10px]">
-                  <span className={`flex items-center gap-0.5 ${ultReady ? 'text-[#e8c373] font-bold' : 'text-[#9e917d]'}`}>
-                    <Flame className="h-2.5 w-2.5" />
-                    {ultReady ? t(lang, 'ultReady') : t(lang, 'ultCharging')}
+                  <span className={ultReady ? 'font-bold text-[#ecd088]' : 'text-[#9e917d]'}>
+                    <Flame className="inline h-3 w-3 mr-0.5" />
+                    {snap.ultCharge}%
                   </span>
-                  <span className="text-[#d6ab5b]">{snap.ultCharge}%</span>
                 </div>
-                <div className="df-hud-gauge mt-1 h-1.5 w-full overflow-hidden rounded-sm">
+                <div className="mt-1 h-[3px] w-full bg-[#14100d]/90">
                   <div
                     className="h-full bg-gradient-to-r from-[#8c642c] via-[#c49245] to-[#ebd088] transition-[width] duration-150"
                     style={{ width: `${snap.ultCharge}%` }}
@@ -360,37 +450,6 @@ export const HudView: React.FC<HudViewProps> = ({
               </div>
             </div>
           </div>
-
-          {/* Compact Arsenal Strip */}
-          <div className="flex flex-wrap items-center gap-1.5 font-mono-num text-[11px] text-[#cfc3ae]">
-            <span className="rounded border border-[#96723b]/45 bg-[#1b1510] px-2 py-0.5 text-[#e4be74]">
-              {t(lang, `hero_${snap.heroId}_weapon`)} Lv.{snap.primaryWeaponLevel}
-              {snap.primaryEvolved ? '★' : ''}
-            </span>
-            {snap.secondaryWeapons.map((w) => (
-              <span key={w.id} className="rounded border border-[#5c472b]/40 bg-[#14100d] px-1.5 py-0.5 text-[#baa990]">
-                {t(lang, `wpn_${w.id}`)} {w.level}
-                {w.evolved ? '★' : ''}
-              </span>
-            ))}
-          </div>
-        </div>
-
-        {/* Engraved Footer Telemetry */}
-        <div className="flex items-center justify-between border-t border-[#7c5f35]/25 pt-1 text-[10px] text-[#8f826e]">
-          <span>
-            {snap.activeInput === 'gamepad' ? t(lang, 'controlsHintPad') : t(lang, 'controlsHintKbm')}
-          </span>
-          {snap.showDebugControls ? (
-            <span className="font-mono-num text-[#a39580]">
-              {snap.activeInput === 'gamepad' ? 'DualSense' : 'PC'} · {snap.graphicsBackend} ·{' '}
-              {snap.physicsBackend === 'wasm' ? 'Rust Wasm' : 'TS Sim'} · {snap.fps} FPS
-            </span>
-          ) : (
-            <span className="hidden sm:inline text-[#a39580]">
-              {t(lang, `zone_${snap.zoneId}`)} · {t(lang, `diff_${snap.difficulty}`)}
-            </span>
-          )}
         </div>
       </div>
     </div>

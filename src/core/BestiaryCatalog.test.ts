@@ -54,3 +54,12 @@ test('Bestiary trait recording is idempotent when already witnessed', () => {
   const second = recordTraitInMap(first.next, 'plague_knight', 'knight_front_shield');
   assert.equal(second.changed, false);
 });
+
+test('All Zone 2-5 bosses define radial, fan, dash, and phase2 traits', () => {
+  for (const bossId of ['blight_matriarch', 'ashen_behemoth', 'blight_archon', 'void_sovereign'] as const) {
+    const entry = BESTIARY_BY_ID[bossId]!;
+    assert.ok(entry, `Missing bestiary entry for ${bossId}`);
+    assert.equal(entry.traits.length, 4, `${bossId} should have 4 traits`);
+    assert.ok(entry.traits.some((tr) => tr.phase === 'phase2'), `${bossId} should have phase2 trait`);
+  }
+});

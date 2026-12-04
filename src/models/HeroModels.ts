@@ -1,12 +1,16 @@
-import * as THREE from 'three/webgpu';
-import type { HeroId, PartyAnimState, PauseEmoteKind, SkinMode } from '../core/types';
+import * as THREE from 'three';
+import type { HeroId, PartyAnimState, PauseEmoteKind, SkinMode, UniversalWeaponId, ZoneDefinition } from '../core/types';
 import type { ProceduralTexturePack } from './Materials';
 import type { LoadedGlbHero } from './AssetModelLoader';
 import {
+  computeAstroTomeCycle,
   computePaladinBladeInspectCycle,
   computePaladinShieldKnockCycle,
   computePaladinUltPhase,
   computePoseEnvelope,
+  computeSaintBenedictionCycle,
+  computeSaintCrosierCycle,
+  computeSaintPrayerCycle,
   heroUsesWeaponInPose,
   stepNierDissolve,
 } from './HeroAnimConfig';
@@ -47,6 +51,7 @@ export interface HeroRig {
   braidMid?: THREE.Group;
   braidTip?: THREE.Group;
   saintHaloPivot?: THREE.Group;
+  saintPrayerCircle?: THREE.Mesh;
   saintAuraLight?: THREE.PointLight;
   paladinSwordLight?: THREE.PointLight;
   paladinSwordRuneMat?: THREE.MeshStandardMaterial;
@@ -58,15 +63,20 @@ export interface HeroRig {
   grimoireLeftPivot?: THREE.Group;
   grimoireRightPivot?: THREE.Group;
   grimoireGlowPlane?: THREE.Mesh;
-  grimoireRunes?: THREE.Mesh[];
+  grimoireRunes?: THREE.Sprite[];
   grimoireOpenness: number;
   weaponPivot: THREE.Group;
+  signatureWeaponGroup: THREE.Group;
+  universalWeaponMeshes: Partial<Record<UniversalWeaponId, THREE.Group>>;
+  equippedUniversalWeapon: UniversalWeaponId | null;
   shieldPivot: THREE.Group;
   weaponDissolve: number;
   weaponDissolveRing: THREE.Mesh;
   weaponDissolveMotes: THREE.Mesh[];
   weaponContourSprites: WeaponContourSprite[];
   auraRing: THREE.Group;
+  ultOrbitalSpheres: THREE.Group;
+  debuffRing: THREE.Mesh;
   pauseRuneGroup: THREE.Group;
   pauseRuneCrystals: THREE.Mesh[];
   katanaOrbit?: THREE.Group;
@@ -82,11 +92,14 @@ export interface HeroRig {
 export interface AstralGroundGlow {
   root: THREE.Group;
   underLight: THREE.PointLight;
+  floorGlowMesh: THREE.Mesh;
   auraSprites: THREE.Sprite[];
-  bokehSprites: THREE.Sprite[];
+  starPoints: THREE.Points;
+  starMat: THREE.ShaderMaterial;
   moteSeeds: Array<{
     angle: number;
     radius: number;
+    depthZ: number;
     speed: number;
     phase: number;
     scale: number;
@@ -98,9 +111,66 @@ export interface AstralGroundGlow {
 }
 
 function getHeroAccentHex(heroId: HeroId, isHw: boolean): number {
-  if (heroId === 'paladin') return isHw ? 0xc86428 : 0x5d8296;
-  if (heroId === 'saint') return isHw ? 0xd94d2e : 0xcfa958;
-  return isHw ? 0x9b45c7 : 0x5689bd;
+  if (heroId === 'paladin') return isHw ? 0xe04856 : 0xe83b4c;
+  if (heroId === 'saint') return isHw ? 0xebba4c : 0xf4c44e;
+  return isHw ? 0x5da9ff : 0x4ba3ff;
+}
+
+function weldSeamNormals(geo: THREE.BufferGeometry): THREE.BufferGeometry {
+  geo.computeVertexNormals();
+  const pos = geo.attributes.position;
+  const norm = geo.attributes.normal;
+  if (!pos || !norm) return geo;
+
+  const accum = new Map<string, [number, number, number]>();
+  for (let i = 0; i < pos.count; i++) {
+    const k = `${Math.round(pos.getX(i) * 2000)},${Math.round(pos.getY(i) * 2000)},${Math.round(pos.getZ(i) * 2000)}`;
+    const prev = accum.get(k);
+    if (prev) {
+      prev[0] += norm.getX(i);
+      prev[1] += norm.getY(i);
+      prev[2] += norm.getZ(i);
+    } else {
+      accum.set(k, [norm.getX(i), norm.getY(i), norm.getZ(i)]);
+    }
+  }
+  for (let i = 0; i < pos.count; i++) {
+    const k = `${Math.round(pos.getX(i) * 2000)},${Math.round(pos.getY(i) * 2000)},${Math.round(pos.getZ(i) * 2000)}`;
+    const sum = accum.get(k);
+    if (sum) {
+      const len = Math.hypot(sum[0], sum[1], sum[2]) || 1;
+      norm.setXYZ(i, sum[0] / len, sum[1] / len, sum[2] / len);
+    }
+  }
+  norm.needsUpdate = true;
+  return geo;
+}
+
+function applySmoothWrapMaterial<T extends THREE.MeshStandardMaterial>(mat: T, wrap = 0.58): T {
+  const wrapStr = wrap.toFixed(2);
+  const invDenom = (1 + wrap).toFixed(2);
+  mat.customProgramCacheKey = () => `hero-wrap-v2-${wrapStr}`;
+  mat.onBeforeCompile = (shader) => {
+    const patchedLights = THREE.ShaderChunk.lights_physical_pars_fragment
+      .replace(
+        'float dotNL = saturate( dot( geometryNormal, directLight.direction ) );\n\tvec3 irradiance = dotNL * directLight.color;',
+        `float _rawNL = dot( geometryNormal, directLight.direction );
+\tfloat dotNL = saturate( _rawNL );
+\tvec3 irradiance = dotNL * directLight.color;
+\tfloat _wrapNL = clamp( ( _rawNL + ${wrapStr} ) / ${invDenom}, 0.0, 1.0 );
+\t_wrapNL = _wrapNL * _wrapNL * ( 3.0 - 2.0 * _wrapNL );
+\tvec3 _wrapIrradiance = _wrapNL * directLight.color;`
+      )
+      .replace(
+        'reflectedLight.directDiffuse += irradiance * BRDF_Lambert( material.diffuseColor );',
+        'reflectedLight.directDiffuse += _wrapIrradiance * BRDF_Lambert( material.diffuseColor );'
+      );
+    shader.fragmentShader = shader.fragmentShader.replace(
+      '#include <lights_physical_pars_fragment>',
+      patchedLights
+    );
+  };
+  return mat;
 }
 
 function normalizePlanarUVs(geo: THREE.BufferGeometry): THREE.BufferGeometry {
@@ -120,79 +190,124 @@ function normalizePlanarUVs(geo: THREE.BufferGeometry): THREE.BufferGeometry {
 }
 
 export function buildAstralGroundGlow(textures: ProceduralTexturePack): AstralGroundGlow {
-  // Borderless Unobtanium-style soft radiant glow beneath/around hero + upward feathered snow-bokeh motes (zero sharp rings!)
+  // Subtle hero underglow + crisp tiny rising pinpoint star motes (no large blurry bokeh quads!)
   const root = new THREE.Group();
-  const accentColor = new THREE.Color(0x63a6ff);
+  const accentColor = new THREE.Color(0xe03848);
 
-  const underLight = new THREE.PointLight(accentColor.getHex(), 1.35, 5.2, 1.7);
-  underLight.position.set(0, 0.28, 0.35);
+  const underLight = new THREE.PointLight(accentColor.getHex(), 0.72, 9.5, 1.0);
+  underLight.position.set(0, 0.35, 0.88);
   root.add(underLight);
 
-  // Layered borderless radial glow sprites (smooth feathered falloff, zero ring/line border)
   const auraSprites: THREE.Sprite[] = [];
-  const baseAuraMat = new THREE.SpriteMaterial({
+  const baseAuraMat = new THREE.MeshBasicMaterial({
     map: textures.radialGlow,
     color: accentColor,
     transparent: true,
-    opacity: 0.34,
+    opacity: 0.42,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
   });
-  const baseAura = new THREE.Sprite(baseAuraMat);
-  baseAura.position.set(0, 0.14, 0.05);
-  baseAura.scale.set(3.15, 1.35, 1);
+  const baseAura = new THREE.Mesh(new THREE.PlaneGeometry(16, 16), baseAuraMat);
+  baseAura.rotation.x = -Math.PI / 2;
+  baseAura.position.set(0, 0.018, 0.05);
 
   const bodyAuraMat = new THREE.SpriteMaterial({
     map: textures.radialGlow,
     color: accentColor,
     transparent: true,
-    opacity: 0.19,
+    opacity: 0.24,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
   });
   const bodyAura = new THREE.Sprite(bodyAuraMat);
-  bodyAura.position.set(0, 0.85, -0.1);
-  bodyAura.scale.set(2.55, 2.35, 1);
+  bodyAura.position.set(0, 1.1, -1.8);
+  bodyAura.scale.set(10.5, 8.5, 1);
 
-  root.add(baseAura, bodyAura);
-  auraSprites.push(baseAura, bodyAura);
+  const coreWhiteAuraMat = new THREE.SpriteMaterial({
+    map: textures.radialGlow,
+    color: 0xffffff,
+    transparent: true,
+    opacity: 0.10,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  const coreWhiteAura = new THREE.Sprite(coreWhiteAuraMat);
+  coreWhiteAura.position.set(0, 1.0, -0.65);
+  coreWhiteAura.scale.set(4.5, 4.0, 1);
 
-  // Soft round feathered snow-like bokeh particles drifting gently UPWARD (densest out of hero selection glow)
-  const moteCount = 34;
-  const bokehSprites: THREE.Sprite[] = [];
+  root.add(baseAura, bodyAura, coreWhiteAura);
+  auraSprites.push(bodyAura, coreWhiteAura);
+
+  // Crisp tiny star pinpoint particles rising through near, mid & far depths
+  const moteCount = 140;
   const moteSeeds = Array.from({ length: moteCount }, (_, i) => {
-    const core = i < 22;
+    const core = i < 50;
+    const mid = i >= 50 && i < 100;
     return {
-      angle: (i * Math.PI * 2) / moteCount + Math.random() * 0.6,
-      radius: core ? 0.14 + Math.random() * 0.78 : 0.88 + Math.random() * 1.18,
-      speed: core ? 0.24 + Math.random() * 0.26 : 0.16 + Math.random() * 0.22,
+      angle: i * 2.39996 + Math.random() * 0.45,
+      radius: core ? 0.45 + Math.random() * 1.45 : mid ? 1.55 + Math.random() * 3.1 : 4.2 + Math.random() * 6.5,
+      depthZ: core ? (Math.random() - 0.5) * 1.6 : mid ? -2.8 + Math.random() * 4.5 : -9.0 + Math.random() * 10.5,
+      speed: core ? 0.18 + Math.random() * 0.20 : 0.11 + Math.random() * 0.16,
       phase: Math.random(),
-      scale: core ? 0.075 + Math.random() * 0.095 : 0.055 + Math.random() * 0.08,
+      scale: core ? 3.2 + Math.random() * 2.4 : mid ? 2.4 + Math.random() * 2.0 : 1.8 + Math.random() * 1.8,
       core,
-      swayFreq: 0.7 + Math.random() * 0.9,
+      swayFreq: 0.55 + Math.random() * 0.85,
     };
   });
 
-  for (let i = 0; i < moteCount; i++) {
-    const mat = new THREE.SpriteMaterial({
-      map: textures.featheredBokeh,
-      color: accentColor,
-      transparent: true,
-      opacity: 0.55,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    });
-    const sp = new THREE.Sprite(mat);
-    sp.scale.setScalar(moteSeeds[i].scale);
-    root.add(sp);
-    bokehSprites.push(sp);
-  }
+  const positions = new Float32Array(moteCount * 3);
+  const sizes = new Float32Array(moteCount);
+  const alphas = new Float32Array(moteCount);
+  const starGeo = new THREE.BufferGeometry();
+  starGeo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  starGeo.setAttribute('aSize', new THREE.BufferAttribute(sizes, 1));
+  starGeo.setAttribute('aAlpha', new THREE.BufferAttribute(alphas, 1));
+
+  const starMat = new THREE.ShaderMaterial({
+    uniforms: {
+      uColor: { value: accentColor.clone() },
+      uPixelRatio: { value: Math.min(typeof window !== 'undefined' ? window.devicePixelRatio : 1, 2) },
+    },
+    vertexShader: /* glsl */ `
+      attribute float aSize;
+      attribute float aAlpha;
+      varying float vAlpha;
+      uniform float uPixelRatio;
+      void main() {
+        vAlpha = aAlpha;
+        vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+        gl_PointSize = clamp(aSize * uPixelRatio * (5.0 / max(1.0, -mvPos.z)), 1.5, 6.0);
+        gl_Position = projectionMatrix * mvPos;
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform vec3 uColor;
+      varying float vAlpha;
+      void main() {
+        vec2 c = gl_PointCoord - vec2(0.5);
+        float d2 = dot(c, c);
+        if (d2 > 0.25) discard;
+        float core = exp(-d2 * 22.0);
+        vec3 col = mix(uColor, vec3(1.0), 0.45 * core);
+        gl_FragColor = vec4(col, core * vAlpha);
+      }
+    `,
+    transparent: true,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+
+  const starPoints = new THREE.Points(starGeo, starMat);
+  starPoints.frustumCulled = false;
+  root.add(starPoints);
 
   return {
     root,
     underLight,
+    floorGlowMesh: baseAura,
     auraSprites,
-    bokehSprites,
+    starPoints,
+    starMat,
     moteSeeds,
     flareTimer: 0,
     accentColor,
@@ -202,29 +317,22 @@ export function buildAstralGroundGlow(textures: ProceduralTexturePack): AstralGr
 export function setAstralGlowTheme(
   glow: AstralGroundGlow,
   heroId: HeroId,
-  isHw: boolean,
+  _isHw: boolean,
   triggerFlare = true
 ): void {
   const hex =
     heroId === 'paladin'
-      ? isHw
-        ? 0xe87338
-        : 0x5da9ff
+      ? 0xe83b4c
       : heroId === 'saint'
-      ? isHw
-        ? 0xf06543
-        : 0xf0c96e
-      : isHw
-      ? 0xb566e8
-      : 0x6eaef7;
+      ? 0xf4c44e
+      : 0x4ba3ff;
   glow.accentColor.setHex(hex);
   glow.underLight.color.setHex(hex);
-  for (const sp of glow.auraSprites) {
-    (sp.material as THREE.SpriteMaterial).color.setHex(hex);
+  (glow.floorGlowMesh.material as THREE.MeshBasicMaterial).color.setHex(hex);
+  if (glow.auraSprites[0]) {
+    (glow.auraSprites[0].material as THREE.SpriteMaterial).color.setHex(hex);
   }
-  for (const sp of glow.bokehSprites) {
-    (sp.material as THREE.SpriteMaterial).color.setHex(hex);
-  }
+  glow.starMat.uniforms.uColor.value.setHex(hex);
   if (triggerFlare) {
     glow.flareTimer = 0.65;
   }
@@ -241,34 +349,43 @@ export function animateAstralGroundGlow(
   const flare = glow.flareTimer > 0 ? Math.sin((glow.flareTimer / 0.65) * Math.PI) : 0;
 
   const pulse = 0.92 + Math.sin(time * 1.4) * 0.08 + flare * 0.25;
-  glow.underLight.intensity = 1.32 * pulse + flare * 0.65;
+  glow.underLight.intensity = 0.72 * pulse + flare * 0.35;
 
+  if (glow.floorGlowMesh) {
+    const fg = glow.floorGlowMesh;
+    const s = 1 + Math.sin(time * 1.2) * 0.04 + flare * 0.1;
+    fg.scale.set(s, s, 1);
+    (fg.material as THREE.MeshBasicMaterial).opacity = 0.40 * pulse;
+  }
   if (glow.auraSprites[0]) {
-    const s0 = glow.auraSprites[0];
-    s0.scale.set(3.15 + Math.sin(time * 1.2) * 0.14 + flare * 0.35, 1.35 + flare * 0.16, 1);
-    (s0.material as THREE.SpriteMaterial).opacity = 0.32 * pulse;
+    const s1 = glow.auraSprites[0];
+    s1.scale.set(10.5 + Math.cos(time * 0.9) * 0.35, 8.5 + Math.sin(time * 1.0) * 0.3, 1);
+    (s1.material as THREE.SpriteMaterial).opacity = 0.24 * pulse;
   }
   if (glow.auraSprites[1]) {
-    const s1 = glow.auraSprites[1];
-    s1.scale.set(2.55 + Math.cos(time * 1.0) * 0.12, 2.35 + Math.sin(time * 1.1) * 0.1, 1);
-    (s1.material as THREE.SpriteMaterial).opacity = 0.18 * pulse;
+    const s2 = glow.auraSprites[1];
+    (s2.material as THREE.SpriteMaterial).opacity = 0.10 * pulse;
   }
+
+  const posAttr = glow.starPoints.geometry.getAttribute('position') as THREE.BufferAttribute;
+  const sizeAttr = glow.starPoints.geometry.getAttribute('aSize') as THREE.BufferAttribute;
+  const alphaAttr = glow.starPoints.geometry.getAttribute('aAlpha') as THREE.BufferAttribute;
 
   for (let i = 0; i < glow.moteSeeds.length; i++) {
     const s = glow.moteSeeds[i];
-    const sp = glow.bokehSprites[i];
-    if (!sp) continue;
-    const progress = (s.phase + time * s.speed * 0.22) % 1;
-    const sway = Math.sin(time * s.swayFreq + i * 1.7) * (s.core ? 0.11 : 0.18);
-    const ang = s.angle + time * 0.08;
-    const rad = s.radius * (s.core ? 0.92 + progress * 0.18 : 1 - progress * 0.06);
-    const y = (s.core ? 0.06 : 0.18) + progress * (s.core ? 2.55 : 2.95);
+    const progress = (s.phase + time * s.speed * 0.18) % 1;
+    const sway = Math.sin(time * s.swayFreq + i * 1.7) * (s.core ? 0.14 : 0.28);
+    const ang = s.angle + time * 0.045;
+    const rad = s.radius * (s.core ? 0.94 + progress * 0.16 : 1 - progress * 0.05);
+    const y = 0.28 + progress * (s.core ? 3.2 : 4.8);
     const alphaEnv = Math.sin(progress * Math.PI);
-    const sz = s.scale * (0.72 + alphaEnv * 0.55) * (1 + flare * 0.22);
-    sp.position.set(Math.cos(ang) * rad + sway, y, Math.sin(ang) * rad + sway * 0.5);
-    sp.scale.setScalar(Math.max(0.01, sz));
-    (sp.material as THREE.SpriteMaterial).opacity = alphaEnv * (s.core ? 0.72 : 0.44);
+    posAttr.setXYZ(i, Math.cos(ang) * rad + sway, y, Math.sin(ang) * rad * 0.72 + s.depthZ);
+    sizeAttr.setX(i, s.scale * (0.8 + alphaEnv * 0.45) * (1 + flare * 0.2));
+    alphaAttr.setX(i, alphaEnv * (s.core ? 0.9 : 0.65));
   }
+  posAttr.needsUpdate = true;
+  sizeAttr.needsUpdate = true;
+  alphaAttr.needsUpdate = true;
 }
 
 function createPointedBannerGeo(topW: number, botW: number, height: number, tipDrop: number): THREE.BufferGeometry {
@@ -347,75 +464,75 @@ export function buildHeroRig(
   torsoPivot.position.y = 0.07;
   body.add(torsoPivot);
 
-  // Palette & calibrated low-gloss forged dark-fantasy PBR materials
-  const paladinSteelMat = new THREE.MeshStandardMaterial({
+  // Palette & calibrated low-gloss forged dark-fantasy PBR materials (with smooth wrap lighting)
+  const paladinSteelMat = applySmoothWrapMaterial(new THREE.MeshStandardMaterial({
     color: isHw ? 0x7c463b : 0xffffff,
     map: textures.paladinArmor,
     roughness: 0.44,
-    metalness: 0.72,
-  });
-  const paladinDarkPlateMat = new THREE.MeshStandardMaterial({
+    metalness: 0.68,
+  }), 0.56);
+  const paladinDarkPlateMat = applySmoothWrapMaterial(new THREE.MeshStandardMaterial({
     color: isHw ? 0x3b1b18 : 0x2a2d35,
     roughness: 0.52,
-    metalness: 0.66,
-  });
+    metalness: 0.62,
+  }), 0.56);
   // Contrasting steel-chainmail sleeve material so upper arms NEVER merge visually into chest darkness
-  const paladinChainMat = new THREE.MeshStandardMaterial({
+  const paladinChainMat = applySmoothWrapMaterial(new THREE.MeshStandardMaterial({
     color: 0x525968,
     map: textures.paladinArmor,
     roughness: 0.56,
-    metalness: 0.64,
-  });
-  const paladinCloakMat = new THREE.MeshStandardMaterial({
+    metalness: 0.60,
+  }), 0.56);
+  const paladinCloakMat = applySmoothWrapMaterial(new THREE.MeshStandardMaterial({
     color: isHw ? 0x261214 : 0x1e191c,
     roughness: 0.88,
     metalness: 0.04,
     side: THREE.DoubleSide,
-  });
-  const paladinStoleMat = new THREE.MeshStandardMaterial({
+  }), 0.62);
+  const paladinStoleMat = applySmoothWrapMaterial(new THREE.MeshStandardMaterial({
     color: 0x561b23,
     roughness: 0.84,
     metalness: 0.05,
     side: THREE.DoubleSide,
-  });
-  const paladinLeatherMat = new THREE.MeshStandardMaterial({
+  }), 0.62);
+  const paladinLeatherMat = applySmoothWrapMaterial(new THREE.MeshStandardMaterial({
     color: 0x452b1f,
     map: textures.leatherGrain,
     roughness: 0.8,
     metalness: 0.06,
-  });
-  const paladinBronzeMat = new THREE.MeshStandardMaterial({
+  }), 0.58);
+  const paladinBronzeMat = applySmoothWrapMaterial(new THREE.MeshStandardMaterial({
     color: 0x826f55,
-    roughness: 0.46,
-    metalness: 0.72,
-  });
+    roughness: 0.44,
+    metalness: 0.68,
+  }), 0.56);
   const paladinCrimsonGlowMat = new THREE.MeshStandardMaterial({
     color: 0x8a1622,
     emissive: new THREE.Color(0xc92232),
     emissiveIntensity: 1.05,
     roughness: 0.28,
   });
-  const paladinTabardMat = new THREE.MeshStandardMaterial({
+  const paladinTabardMat = applySmoothWrapMaterial(new THREE.MeshStandardMaterial({
     color: isHw ? 0x995544 : 0xffffff,
     map: textures.paladinTabard,
     roughness: 0.86,
     metalness: 0.04,
     side: THREE.DoubleSide,
-  });
+  }), 0.62);
 
-  const saintIvoryMat = new THREE.MeshStandardMaterial({
+  const saintIvoryMat = applySmoothWrapMaterial(new THREE.MeshStandardMaterial({
     color: isHw ? 0x45224c : 0xe3dac9,
     map: textures.saintCloth,
-    roughness: 0.76,
-    metalness: 0.04,
+    roughness: 0.78,
+    metalness: 0.03,
     side: THREE.DoubleSide,
-  });
-  const saintGoldMat = new THREE.MeshStandardMaterial({
+  }), 0.66);
+  const saintGoldMat = applySmoothWrapMaterial(new THREE.MeshStandardMaterial({
     color: isHw ? 0xff8f44 : 0xd4aa5a,
     roughness: 0.28,
-    metalness: 0.84,
+    metalness: 0.80,
     side: THREE.DoubleSide,
-  });
+  }), 0.58);
   const saintGoldGlowMat = new THREE.MeshStandardMaterial({
     color: 0xffebb8,
     emissive: new THREE.Color(isHw ? 0xff8c3a : 0xffbe3b),
@@ -423,54 +540,53 @@ export function buildHeroRig(
     roughness: 0.2,
     metalness: 0.35,
   });
-  const saintTightsMat = new THREE.MeshStandardMaterial({
+  const saintTightsMat = applySmoothWrapMaterial(new THREE.MeshStandardMaterial({
     color: 0x242329,
-    roughness: 0.62,
-    metalness: 0.06,
-  });
-  const saintBootMat = new THREE.MeshStandardMaterial({
-    color: 0x201a18,
-    map: textures.leatherGrain,
-    roughness: 0.62,
-    metalness: 0.08,
-  });
-  const saintHairMat = new THREE.MeshStandardMaterial({
-    color: 0xe3cc93,
-    roughness: 0.48,
-    metalness: 0.06,
+    roughness: 0.68,
+    metalness: 0.04,
+  }), 0.6);
+  const saintBootMat = applySmoothWrapMaterial(new THREE.MeshStandardMaterial({
+    color: isHw ? 0x241426 : 0x16161b,
+    roughness: 0.68,
+    metalness: 0.04,
+  }), 0.56);
+  const saintHairMat = applySmoothWrapMaterial(new THREE.MeshStandardMaterial({
+    color: 0xe6d29f,
+    roughness: 0.54,
+    metalness: 0.04,
     side: THREE.DoubleSide,
-  });
-  const saintSkinMat = new THREE.MeshStandardMaterial({
+  }), 0.64);
+  const saintSkinMat = applySmoothWrapMaterial(new THREE.MeshStandardMaterial({
     color: 0xe2bfa8,
-    roughness: 0.64,
-    metalness: 0.0,
-  });
-  const saintFaceMat = new THREE.MeshStandardMaterial({
-    color: 0xe4cfc2,
-    map: textures.saintFace,
-    roughness: 0.72,
-    metalness: 0.0,
-  });
-
-  const astroClothMat = new THREE.MeshStandardMaterial({
-    color: isHw ? 0x2e1744 : 0x1c2a54,
-    roughness: 0.72,
-    metalness: 0.1,
-    side: THREE.DoubleSide,
-  });
-  const astroFaceMat = new THREE.MeshStandardMaterial({
-    color: 0xe6d3c8,
-    map: textures.astroFace,
     roughness: 0.7,
     metalness: 0.0,
-  });
-  const astroTrimMat = new THREE.MeshStandardMaterial({
+  }), 0.68);
+  const saintFaceMat = applySmoothWrapMaterial(new THREE.MeshStandardMaterial({
+    color: 0xe4cfc2,
+    map: textures.saintFace,
+    roughness: 0.76,
+    metalness: 0.0,
+  }), 0.72);
+
+  const astroClothMat = applySmoothWrapMaterial(new THREE.MeshStandardMaterial({
+    color: isHw ? 0x2e1744 : 0x1c2a54,
+    roughness: 0.74,
+    metalness: 0.08,
+    side: THREE.DoubleSide,
+  }), 0.6);
+  const astroFaceMat = applySmoothWrapMaterial(new THREE.MeshStandardMaterial({
+    color: 0xe6d3c8,
+    map: textures.astroFace,
+    roughness: 0.76,
+    metalness: 0.0,
+  }), 0.72);
+  const astroTrimMat = applySmoothWrapMaterial(new THREE.MeshStandardMaterial({
     color: isHw ? 0xe06aff : 0x7cb6ff,
-    roughness: 0.26,
-    metalness: 0.82,
+    roughness: 0.28,
+    metalness: 0.78,
     emissive: new THREE.Color(accentColor),
     emissiveIntensity: 0.28,
-  });
+  }), 0.58);
   const glowRuneMat = new THREE.MeshStandardMaterial({
     color: 0xffffff,
     emissive: new THREE.Color(accentColor),
@@ -494,7 +610,7 @@ export function buildHeroRig(
       anklePivot.position.set(0, -0.39, 0);
 
       // Sculpted armored thigh cuisse (strictly bottom-to-top Y for outward FrontSide normals)
-      const thighGeo = new THREE.LatheGeometry(
+      const thighGeo = weldSeamNormals(new THREE.LatheGeometry(
         [
           new THREE.Vector2(0.0, -0.40),
           new THREE.Vector2(0.095, -0.38),
@@ -503,7 +619,7 @@ export function buildHeroRig(
           new THREE.Vector2(0.0, 0.02),
         ],
         14
-      );
+      ));
       const thigh = new THREE.Mesh(thighGeo, paladinSteelMat);
       thigh.scale.set(0.95, 1, 1.05);
       thigh.castShadow = true;
@@ -518,7 +634,7 @@ export function buildHeroRig(
       kneePivot.add(poleyn, wing);
 
       // Sculpted gothic shin greave (strictly bottom-to-top Y for outward FrontSide normals)
-      const shinGeo = new THREE.LatheGeometry(
+      const shinGeo = weldSeamNormals(new THREE.LatheGeometry(
         [
           new THREE.Vector2(0.0, -0.39),
           new THREE.Vector2(0.072, -0.36),
@@ -527,7 +643,7 @@ export function buildHeroRig(
           new THREE.Vector2(0.0, 0.0),
         ],
         12
-      );
+      ));
       const shin = new THREE.Mesh(shinGeo, paladinSteelMat);
       shin.castShadow = true;
       // Tactile leather greave straps & brass rivets
@@ -573,97 +689,125 @@ export function buildHeroRig(
       kneePivot.position.set(0, -0.39, 0);
       anklePivot.position.set(0, -0.38, 0);
 
-      // Sleek sculpted dark thigh tights (strictly ascending Y so normals face outward!)
-      const thighGeo = new THREE.LatheGeometry(
+      // Sleek sculpted dark thigh tights (high radial res + welded seam normals for silky rotation)
+      const thighGeo = weldSeamNormals(new THREE.LatheGeometry(
         [
           new THREE.Vector2(0.0, -0.39),
           new THREE.Vector2(0.064, -0.37),
           new THREE.Vector2(0.082, -0.22),
           new THREE.Vector2(0.095, -0.07),
-          new THREE.Vector2(0.098, 0.0),
+          new THREE.Vector2(0.096, 0.0),
           new THREE.Vector2(0.0, 0.03),
         ],
-        18
-      );
+        32
+      ));
       const thigh = new THREE.Mesh(thighGeo, saintTightsMat);
       thigh.scale.set(0.96, 1, 1.04);
       thigh.castShadow = true;
 
       // Smooth rounded knee joint
-      const kneeCap = new THREE.Mesh(new THREE.SphereGeometry(0.063, 12, 10), saintTightsMat);
+      const kneeCap = new THREE.Mesh(new THREE.SphereGeometry(0.063, 18, 14), saintTightsMat);
       kneeCap.scale.set(0.95, 1.02, 1.0);
       kneePivot.add(kneeCap);
 
-      // Upper shin (tight) + sculpted knee-high dark leather boot shaft (ascending Y!)
+      // Upper shin (tight) + sleek matte black knee-high heeled boot shaft (32 radial segments)
       const upperShin = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.062, 0.063, 0.11, 14),
+        new THREE.CylinderGeometry(0.062, 0.063, 0.10, 24),
         saintTightsMat
       );
-      upperShin.position.y = -0.045;
-      const bootShaftGeo = new THREE.LatheGeometry(
+      upperShin.position.y = -0.042;
+      const bootShaftGeo = weldSeamNormals(new THREE.LatheGeometry(
         [
           new THREE.Vector2(0.0, -0.385),
-          new THREE.Vector2(0.052, -0.38),
-          new THREE.Vector2(0.048, -0.33),
-          new THREE.Vector2(0.064, -0.20),
-          new THREE.Vector2(0.068, -0.10),
-          new THREE.Vector2(0.067, -0.075),
-          new THREE.Vector2(0.0, -0.075),
+          new THREE.Vector2(0.046, -0.378),
+          new THREE.Vector2(0.045, -0.33),
+          new THREE.Vector2(0.060, -0.20),
+          new THREE.Vector2(0.065, -0.105),
+          new THREE.Vector2(0.064, -0.072),
+          new THREE.Vector2(0.0, -0.072),
         ],
-        18
-      );
+        32
+      ));
       const bootShaft = new THREE.Mesh(bootShaftGeo, saintBootMat);
       bootShaft.castShadow = true;
-      // Folded ivory & gold boot cuff + ankle strap buckle
-      const bootCuff = new THREE.Mesh(new THREE.TorusGeometry(0.068, 0.012, 8, 18), saintIvoryMat);
-      bootCuff.rotation.x = Math.PI / 2;
-      bootCuff.position.y = -0.082;
-      const bootCuffRim = new THREE.Mesh(new THREE.TorusGeometry(0.071, 0.005, 6, 18), saintGoldMat);
-      bootCuffRim.rotation.x = Math.PI / 2;
-      bootCuffRim.position.y = -0.092;
-      const bootStrap = new THREE.Mesh(new THREE.TorusGeometry(0.052, 0.007, 6, 14), saintGoldMat);
-      bootStrap.rotation.x = Math.PI / 2;
-      bootStrap.position.y = -0.315;
-      kneePivot.add(upperShin, bootShaft, bootCuff, bootCuffRim, bootStrap);
+      kneePivot.add(upperShin, bootShaft);
 
-      // Sculpted heeled dark leather boot foot matching reference (sole bottom at y = -0.08)
-      const footVamp = new THREE.Mesh(new THREE.CylinderGeometry(0.041, 0.045, 0.145, 12), saintBootMat);
+      // Sleek matte charcoal-black heeled boot foot
+      const footVamp = new THREE.Mesh(new THREE.CylinderGeometry(0.039, 0.044, 0.145, 20), saintBootMat);
       footVamp.rotation.x = Math.PI / 2;
-      footVamp.scale.set(1.0, 1.0, 0.68);
+      footVamp.scale.set(0.98, 1.0, 0.66);
       footVamp.position.set(0, -0.054, 0.052);
-      const bootToe = new THREE.Mesh(new THREE.SphereGeometry(0.041, 10, 8), saintBootMat);
-      bootToe.scale.set(0.96, 0.65, 1.45);
+      const bootToe = new THREE.Mesh(new THREE.SphereGeometry(0.040, 16, 12), saintBootMat);
+      bootToe.scale.set(0.92, 0.62, 1.48);
       bootToe.position.set(0, -0.060, 0.128);
-      const blockHeel = new THREE.Mesh(new THREE.BoxGeometry(0.054, 0.052, 0.048), saintBootMat);
-      blockHeel.position.set(0, -0.054, -0.032);
-      const heelTrim = new THREE.Mesh(new THREE.BoxGeometry(0.058, 0.011, 0.052), saintGoldMat);
-      heelTrim.position.set(0, -0.075, -0.032);
-      anklePivot.add(footVamp, bootToe, blockHeel, heelTrim);
+      const blockHeel = new THREE.Mesh(new THREE.BoxGeometry(0.048, 0.056, 0.046), saintBootMat);
+      blockHeel.position.set(0, -0.052, -0.030);
+      anklePivot.add(footVamp, bootToe, blockHeel);
 
       legPivot.add(thigh, kneePivot);
       kneePivot.add(anklePivot);
     } else {
-      // Astrologer articulated legs
-      kneePivot.position.set(0, -0.36, 0);
-      anklePivot.position.set(0, -0.36, 0);
-      const thigh = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.088, 0.068, 0.37, 14),
-        new THREE.MeshStandardMaterial({ color: 0x191d2e, roughness: 0.68 })
-      );
-      thigh.position.y = -0.18;
+      // Astrologer articulated legs — smooth 32-segment lathe geometry to eliminate rotation bands
+      kneePivot.position.set(0, -0.37, 0);
+      anklePivot.position.set(0, -0.37, 0);
+      const sheerTightMat = applySmoothWrapMaterial(new THREE.MeshStandardMaterial({
+        color: isHw ? 0x261638 : 0x16172a,
+        roughness: 0.62,
+        metalness: 0.06,
+      }), 0.65);
+      const astroBootMat = applySmoothWrapMaterial(new THREE.MeshStandardMaterial({
+        color: isHw ? 0x1e102b : 0x121221,
+        roughness: 0.64,
+        metalness: 0.06,
+      }), 0.62);
+      const thighGeo = weldSeamNormals(new THREE.LatheGeometry(
+        [
+          new THREE.Vector2(0.0, -0.37),
+          new THREE.Vector2(0.061, -0.35),
+          new THREE.Vector2(0.079, -0.20),
+          new THREE.Vector2(0.091, -0.05),
+          new THREE.Vector2(0.092, 0.0),
+          new THREE.Vector2(0.0, 0.025),
+        ],
+        32
+      ));
+      const thigh = new THREE.Mesh(thighGeo, sheerTightMat);
+      thigh.scale.set(0.96, 1, 1.03);
       thigh.castShadow = true;
-      const kneeTrim = new THREE.Mesh(new THREE.SphereGeometry(0.068, 10, 8), astroTrimMat);
-      const shin = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.066, 0.05, 0.35, 14),
-        new THREE.MeshStandardMaterial({ color: 0x191d2e, roughness: 0.68 })
-      );
-      shin.position.y = -0.18;
+
+      // Thigh-high boot cuff & gold diamond clasp near top of thigh
+      const bootCuff = new THREE.Mesh(new THREE.TorusGeometry(0.080, 0.0085, 10, 28), astroTrimMat);
+      bootCuff.rotation.x = Math.PI / 2;
+      bootCuff.position.y = -0.26;
+      const bootCuffGem = new THREE.Mesh(new THREE.OctahedronGeometry(0.015, 0), glowRuneMat);
+      bootCuffGem.position.set(0, -0.26, 0.084);
+
+      const kneeCap = new THREE.Mesh(new THREE.SphereGeometry(0.061, 18, 14), astroBootMat);
+      const shinGeo = weldSeamNormals(new THREE.LatheGeometry(
+        [
+          new THREE.Vector2(0.0, -0.375),
+          new THREE.Vector2(0.044, -0.36),
+          new THREE.Vector2(0.058, -0.18),
+          new THREE.Vector2(0.062, -0.02),
+          new THREE.Vector2(0.0, 0.0),
+        ],
+        32
+      ));
+      const shin = new THREE.Mesh(shinGeo, astroBootMat);
       shin.castShadow = true;
-      const boot = new THREE.Mesh(new THREE.BoxGeometry(0.095, 0.075, 0.21), saintBootMat);
-      boot.position.set(0, -0.042, 0.045);
-      kneePivot.add(kneeTrim, shin, anklePivot);
-      anklePivot.add(boot);
-      legPivot.add(thigh, kneePivot);
+
+      const footVamp = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.041, 0.14, 20), astroBootMat);
+      footVamp.rotation.x = Math.PI / 2;
+      footVamp.scale.set(0.96, 1.0, 0.65);
+      footVamp.position.set(0, -0.052, 0.05);
+      const toe = new THREE.Mesh(new THREE.SphereGeometry(0.037, 14, 12), astroBootMat);
+      toe.scale.set(0.9, 0.6, 1.42);
+      toe.position.set(0, -0.058, 0.122);
+      const heel = new THREE.Mesh(new THREE.BoxGeometry(0.038, 0.058, 0.042), astroBootMat);
+      heel.position.set(0, -0.05, -0.032);
+      kneePivot.add(kneeCap, shin, anklePivot);
+      anklePivot.add(footVamp, toe, heel);
+      legPivot.add(thigh, bootCuff, bootCuffGem, kneePivot);
     }
 
     return { legPivot, kneePivot, anklePivot };
@@ -687,6 +831,7 @@ export function buildHeroRig(
   let capeLower: THREE.Mesh;
   let astrolabeRings: THREE.Mesh[] | undefined;
   let saintHaloPivot: THREE.Group | undefined;
+  let saintPrayerCircle: THREE.Mesh | undefined;
   let saintAuraLight: THREE.PointLight | undefined;
   let paladinSwordLight: THREE.PointLight | undefined;
   let paladinSwordRuneMat: THREE.MeshStandardMaterial | undefined;
@@ -697,7 +842,7 @@ export function buildHeroRig(
   let grimoireLeftPivot: THREE.Group | undefined;
   let grimoireRightPivot: THREE.Group | undefined;
   let grimoireGlowPlane: THREE.Mesh | undefined;
-  let grimoireRunes: THREE.Mesh[] | undefined;
+  let grimoireRunes: THREE.Sprite[] | undefined;
 
   const head = new THREE.Group();
   const leftArm = new THREE.Group();
@@ -705,6 +850,8 @@ export function buildHeroRig(
   const leftElbow = new THREE.Group();
   const rightElbow = new THREE.Group();
   const weaponPivot = new THREE.Group();
+  const signatureWeaponGroup = new THREE.Group();
+  weaponPivot.add(signatureWeaponGroup);
   const shieldPivot = new THREE.Group();
 
   if (heroId === 'paladin') {
@@ -774,7 +921,7 @@ export function buildHeroRig(
     tabardBack.add(backBanner);
 
     // Sculpted Gothic Laminated Cuirass (Broad faceted chest, tapered waist, fauld lames)
-    const cuirassGeo = new THREE.LatheGeometry(
+    const cuirassGeo = weldSeamNormals(new THREE.LatheGeometry(
       [
         new THREE.Vector2(0.0, 0.0),
         new THREE.Vector2(0.19, 0.01),
@@ -785,7 +932,7 @@ export function buildHeroRig(
         new THREE.Vector2(0.0, 0.64),
       ],
       16
-    );
+    ));
     const cuirass = new THREE.Mesh(cuirassGeo, paladinSteelMat);
     cuirass.scale.set(1.18, 1.0, 0.85);
     cuirass.castShadow = true;
@@ -910,7 +1057,7 @@ export function buildHeroRig(
     head.position.set(0, 0.67, 0);
     torsoPivot.add(head);
 
-    const helmGeo = new THREE.LatheGeometry(
+    const helmGeo = weldSeamNormals(new THREE.LatheGeometry(
       [
         new THREE.Vector2(0.0, 0.0),
         new THREE.Vector2(0.125, 0.02),
@@ -921,7 +1068,7 @@ export function buildHeroRig(
         new THREE.Vector2(0.0, 0.35),
       ],
       16
-    );
+    ));
     const helmDome = new THREE.Mesh(helmGeo, paladinSteelMat);
     helmDome.scale.set(0.95, 1.0, 1.08);
     helmDome.castShadow = true;
@@ -1101,36 +1248,36 @@ export function buildHeroRig(
     pommelShard.position.z = -0.19;
     const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.022, 0.26, 10), paladinLeatherMat);
     grip.rotation.x = Math.PI / 2;
-    weaponPivot.add(pommel, pommelShard, grip);
+    signatureWeaponGroup.add(pommel, pommelShard, grip);
     for (let gr = 0; gr < 4; gr++) {
       const gripRing = new THREE.Mesh(new THREE.TorusGeometry(0.026, 0.006, 6, 10), paladinBronzeMat);
       gripRing.position.z = -0.09 + gr * 0.06;
-      weaponPivot.add(gripRing);
+      signatureWeaponGroup.add(gripRing);
     }
 
     const guardCore = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.048, 0.058), paladinDarkPlateMat);
     guardCore.position.z = 0.135;
     const runeCore = new THREE.Mesh(new THREE.OctahedronGeometry(0.038, 0), paladinCrimsonGlowMat);
     runeCore.position.set(0, 0.01, 0.135);
-    weaponPivot.add(guardCore, runeCore);
+    signatureWeaponGroup.add(guardCore, runeCore);
     [-1, 1].forEach((s) => {
       const quillon = new THREE.Mesh(new THREE.ConeGeometry(0.032, 0.16, 6), paladinBronzeMat);
       quillon.position.set(s * 0.23, 0, 0.175);
       quillon.rotation.z = s * -1.22;
       quillon.rotation.x = 0.3;
-      weaponPivot.add(quillon);
+      signatureWeaponGroup.add(quillon);
     });
 
     // Pierced Gothic Ricasso Arch above guard
     [-1, 1].forEach((s) => {
       const ricassoRib = new THREE.Mesh(new THREE.BoxGeometry(0.016, 0.026, 0.18), paladinBronzeMat);
       ricassoRib.position.set(s * 0.052, 0, 0.24);
-      weaponPivot.add(ricassoRib);
+      signatureWeaponGroup.add(ricassoRib);
     });
     const ricassoArch = new THREE.Mesh(new THREE.TorusGeometry(0.046, 0.009, 6, 12, Math.PI), paladinBronzeMat);
     ricassoArch.rotation.x = Math.PI / 2;
     ricassoArch.position.set(0, 0.014, 0.24);
-    weaponPivot.add(ricassoArch);
+    signatureWeaponGroup.add(ricassoArch);
 
     const bladeShape = new THREE.Shape();
     bladeShape.moveTo(-0.048, 0);
@@ -1160,7 +1307,7 @@ export function buildHeroRig(
     crimsonRuneVein.position.set(0, 0, 0.68);
     paladinSwordLight = new THREE.PointLight(0xd92638, 0.72, 2.1, 2.0);
     paladinSwordLight.position.set(0, 0.06, 0.65);
-    weaponPivot.add(blade, fullerSpine, crimsonRuneVein, paladinSwordLight);
+    signatureWeaponGroup.add(blade, fullerSpine, crimsonRuneVein, paladinSwordLight);
 
     // 2B-Style Floating Back Mount Ring behind Paladin's cloak + docked Greatsword when weapon is hidden/dissolved
     backMountGroup = new THREE.Group();
@@ -1271,76 +1418,55 @@ export function buildHeroRig(
     shieldAssembly.add(centralCross, shieldBoss, backStrap, backGrip);
   } else if (heroId === 'saint') {
     // --------------------------------------------------------------------------
-    // SAINT — Stylized Mid-Poly Faithful to Reference Sheet (Clean Silhouette)
+    // SAINT — Stylized Smooth-Mesh Faithful Silhouette (Zero Clipping / Smooth Shading)
     // --------------------------------------------------------------------------
-    const pelvisGeo = new THREE.LatheGeometry(
+    const pelvisGeo = weldSeamNormals(new THREE.LatheGeometry(
       [
         new THREE.Vector2(0.0, -0.05),
-        new THREE.Vector2(0.154, -0.02),
-        new THREE.Vector2(0.166, 0.035),
-        new THREE.Vector2(0.122, 0.115),
-        new THREE.Vector2(0.0, 0.125),
+        new THREE.Vector2(0.158, -0.018),
+        new THREE.Vector2(0.168, 0.035),
+        new THREE.Vector2(0.128, 0.105),
+        new THREE.Vector2(0.0, 0.12),
       ],
-      20
-    );
+      32
+    ));
     const pelvis = new THREE.Mesh(pelvisGeo, saintTightsMat);
-    pelvis.scale.set(1.08, 1, 0.88);
+    pelvis.scale.set(1.12, 1, 0.88);
     body.add(pelvis);
 
-    // Waist Sash & Golden Sun Buckle
-    const saintBelt = new THREE.Mesh(new THREE.CylinderGeometry(0.132, 0.145, 0.052, 18), saintBootMat);
-    saintBelt.scale.set(1.12, 1, 0.86);
-    saintBelt.position.y = 0.09;
-    const beltGoldTrim = new THREE.Mesh(new THREE.TorusGeometry(0.136, 0.008, 6, 20), saintGoldMat);
+    // Tailored Gold Waist Piping
+    const beltGoldTrim = new THREE.Mesh(new THREE.TorusGeometry(0.128, 0.007, 10, 32), saintGoldMat);
     beltGoldTrim.rotation.x = Math.PI / 2;
     beltGoldTrim.scale.set(1.12, 0.86, 1);
-    beltGoldTrim.position.y = 0.09;
-    const saintBuckle = new THREE.Mesh(new THREE.OctahedronGeometry(0.035, 0), saintGoldGlowMat);
-    saintBuckle.scale.set(1, 1.1, 0.48);
-    saintBuckle.position.set(0, 0.09, 0.132);
-    body.add(saintBelt, beltGoldTrim, saintBuckle);
+    beltGoldTrim.position.y = 0.095;
+    const saintBuckle = new THREE.Mesh(new THREE.OctahedronGeometry(0.018, 0), saintGoldMat);
+    saintBuckle.scale.set(1, 1.15, 0.45);
+    saintBuckle.position.set(0, 0.095, 0.118);
+    body.add(beltGoldTrim, saintBuckle);
 
-    // Front & Back Pointed Ivory Split-Skirt Panels + Side Hip-Pleat Wings
+    // Front & Back Pointed Ivory Split-Coat Panels (clear of pelvis/thighs with clean depth separation)
     const buildSaintPanel = (zOffset: number, isBack: boolean) => {
       const g = new THREE.Group();
-      const panel = new THREE.Mesh(createPointedBannerGeo(0.205, 0.24, 0.56, 0.14), saintIvoryMat);
+      const panel = new THREE.Mesh(createPointedBannerGeo(0.18, 0.215, 0.57, 0.14), saintIvoryMat);
       panel.castShadow = true;
       const borderRim = new THREE.Mesh(
-        createPointedBannerGeo(0.222, 0.258, 0.572, 0.146),
+        createPointedBannerGeo(0.194, 0.23, 0.582, 0.146),
         saintGoldMat
       );
       borderRim.position.z = -0.005;
       borderRim.scale.z = 0.65;
-      const lowerSigil = new THREE.Mesh(new THREE.OctahedronGeometry(0.025, 0), saintGoldGlowMat);
-      lowerSigil.scale.set(1, 1.4, 0.4);
-      lowerSigil.position.set(0, -0.40, 0.022);
-      g.add(borderRim, panel, lowerSigil);
+      g.add(borderRim, panel);
       if (isBack) g.rotation.y = Math.PI;
-      g.position.set(0, 0.06, zOffset);
+      g.position.set(0, 0.088, zOffset);
       return g;
     };
-    tabardFront.add(buildSaintPanel(0.156, false));
-    tabardBack.add(buildSaintPanel(-0.166, true));
-    tabardFront.rotation.x = -0.05;
+    tabardFront.add(buildSaintPanel(0.142, false));
+    tabardBack.add(buildSaintPanel(-0.145, true));
+    tabardFront.rotation.x = -0.06;
     tabardBack.rotation.x = 0.06;
 
-    // Reference-accurate side hip-pleat coat tails flanking dark tights
-    [-1, 1].forEach((side) => {
-      const wingPanel = new THREE.Mesh(createPointedBannerGeo(0.13, 0.16, 0.44, 0.10), saintIvoryMat);
-      wingPanel.castShadow = true;
-      const wingTrim = new THREE.Mesh(createPointedBannerGeo(0.142, 0.174, 0.448, 0.105), saintGoldMat);
-      wingTrim.position.z = -0.004;
-      wingTrim.scale.z = 0.65;
-      const wingGroup = new THREE.Group();
-      wingGroup.add(wingTrim, wingPanel);
-      wingGroup.position.set(side * 0.178, 0.065, -0.015);
-      wingGroup.rotation.y = side * (Math.PI / 2 - 0.18);
-      wingGroup.rotation.x = -0.07;
-      body.add(wingGroup);
-    });
-
-    // Hourglass Tailored Ivory Bodice (strictly ascending Y!) + Warm Golden Aura Light
-    const bodiceGeo = new THREE.LatheGeometry(
+    // Hourglass Tailored Ivory Bodice (32 segments + welded normals for smooth rotation lighting)
+    const bodiceGeo = weldSeamNormals(new THREE.LatheGeometry(
       [
         new THREE.Vector2(0.0, 0.0),
         new THREE.Vector2(0.126, 0.0),
@@ -1350,8 +1476,8 @@ export function buildHeroRig(
         new THREE.Vector2(0.098, 0.54),
         new THREE.Vector2(0.0, 0.55),
       ],
-      20
-    );
+      32
+    ));
     const bodice = new THREE.Mesh(bodiceGeo, saintIvoryMat);
     bodice.scale.set(1.12, 1.0, 0.84);
     bodice.castShadow = true;
@@ -1359,165 +1485,187 @@ export function buildHeroRig(
 
     // Subtle bust contour sculpted organically into bodice
     [-1, 1].forEach((s) => {
-      const bustDome = new THREE.Mesh(new THREE.SphereGeometry(0.078, 14, 12), saintIvoryMat);
-      bustDome.scale.set(1.02, 0.92, 0.86);
-      bustDome.position.set(s * 0.068, 0.365, 0.094);
+      const bustDome = new THREE.Mesh(new THREE.SphereGeometry(0.078, 18, 14), saintIvoryMat);
+      bustDome.scale.set(1.02, 0.92, 0.84);
+      bustDome.position.set(s * 0.068, 0.365, 0.090);
       torsoPivot.add(bustDome);
     });
 
-    saintAuraLight = new THREE.PointLight(isHw ? 0xff7b29 : 0xffba40, 0.95, 3.4, 1.8);
-    saintAuraLight.position.set(0, 0.36, -0.22);
+    saintAuraLight = new THREE.PointLight(isHw ? 0xff7b29 : 0xffba40, 0.42, 3.8, 1.2);
+    saintAuraLight.position.set(0, 0.55, -0.45);
     torsoPivot.add(saintAuraLight);
 
-    // Gold corset seam piping (front & back) + radiant chest brooch
-    [-0.048, 0.048].forEach((px) => {
-      const seamF = new THREE.Mesh(new THREE.BoxGeometry(0.011, 0.44, 0.014), saintGoldMat);
-      seamF.position.set(px, 0.25, 0.132);
-      seamF.rotation.z = px > 0 ? -0.06 : 0.06;
-      const seamB = seamF.clone();
-      seamB.position.z = -0.126;
+    // Flush curved gold corset princess seams nestled against bodice surface (zero mid-air floating strips!)
+    [-1, 1].forEach((s) => {
+      const dartCurveF = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(s * 0.044, 0.02, 0.104),
+        new THREE.Vector3(s * 0.046, 0.15, 0.098),
+        new THREE.Vector3(s * 0.056, 0.34, 0.136),
+        new THREE.Vector3(s * 0.048, 0.47, 0.122),
+      ]);
+      const seamF = new THREE.Mesh(new THREE.TubeGeometry(dartCurveF, 12, 0.006, 6, false), saintGoldMat);
+      const dartCurveB = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(s * 0.044, 0.02, -0.102),
+        new THREE.Vector3(s * 0.046, 0.15, -0.096),
+        new THREE.Vector3(s * 0.056, 0.34, -0.132),
+        new THREE.Vector3(s * 0.048, 0.47, -0.118),
+      ]);
+      const seamB = new THREE.Mesh(new THREE.TubeGeometry(dartCurveB, 12, 0.006, 6, false), saintGoldMat);
       torsoPivot.add(seamF, seamB);
     });
-    const chestBrooch = new THREE.Mesh(new THREE.OctahedronGeometry(0.030, 0), saintGoldGlowMat);
+    const chestBrooch = new THREE.Mesh(new THREE.OctahedronGeometry(0.028, 0), saintGoldGlowMat);
     chestBrooch.scale.set(1, 1.25, 0.55);
-    chestBrooch.position.set(0, 0.425, 0.144);
+    chestBrooch.position.set(0, 0.425, 0.136);
     torsoPivot.add(chestBrooch);
 
     // High Mandarin Collar + Gold Rim & Clasp
-    const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.063, 0.074, 0.082, 16), saintIvoryMat);
+    const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.063, 0.074, 0.082, 24), saintIvoryMat);
     collar.position.y = 0.555;
-    const collarRim = new THREE.Mesh(new THREE.TorusGeometry(0.065, 0.009, 8, 18), saintGoldMat);
+    const collarRim = new THREE.Mesh(new THREE.TorusGeometry(0.065, 0.009, 10, 26), saintGoldMat);
     collarRim.rotation.x = Math.PI / 2;
     collarRim.position.y = 0.592;
-    const clasp = new THREE.Mesh(new THREE.SphereGeometry(0.021, 10, 10), saintGoldGlowMat);
-    clasp.position.set(0, 0.525, 0.108);
+    const clasp = new THREE.Mesh(new THREE.SphereGeometry(0.020, 12, 10), saintGoldGlowMat);
+    clasp.position.set(0, 0.525, 0.106);
     torsoPivot.add(collar, collarRim, clasp);
 
-    // Flared Bell Shoulder Capelet (strictly ascending Y!) + Crisp Gold Rim & Shoulder Pins
-    const capeletGeo = new THREE.LatheGeometry(
+    // Soft Draped Shoulder Capelet (32 segments + welded normals!) + Crisp Gold Rim & Shoulder Pins
+    const capeletGeo = weldSeamNormals(new THREE.LatheGeometry(
       [
-        new THREE.Vector2(0.285, 0.32),
-        new THREE.Vector2(0.252, 0.395),
-        new THREE.Vector2(0.184, 0.482),
-        new THREE.Vector2(0.092, 0.538),
+        new THREE.Vector2(0.226, 0.335),
+        new THREE.Vector2(0.206, 0.405),
+        new THREE.Vector2(0.158, 0.478),
+        new THREE.Vector2(0.088, 0.535),
       ],
-      22
-    );
+      32
+    ));
     const capelet = new THREE.Mesh(capeletGeo, saintIvoryMat);
-    capelet.scale.set(1.16, 1.0, 0.88);
+    capelet.scale.set(1.12, 1.0, 0.84);
     capelet.castShadow = true;
-    const capeletRim = new THREE.Mesh(new THREE.TorusGeometry(0.285, 0.012, 8, 26), saintGoldMat);
+    const capeletRim = new THREE.Mesh(new THREE.TorusGeometry(0.226, 0.010, 10, 32), saintGoldMat);
     capeletRim.rotation.x = Math.PI / 2;
-    capeletRim.scale.set(1.16, 0.88, 1);
-    capeletRim.position.y = 0.32;
+    capeletRim.scale.set(1.12, 0.84, 1);
+    capeletRim.position.y = 0.335;
     torsoPivot.add(capelet, capeletRim);
     [-1, 1].forEach((s) => {
-      const shoulderPin = new THREE.Mesh(new THREE.SphereGeometry(0.019, 8, 8), saintGoldGlowMat);
-      shoulderPin.position.set(s * 0.16, 0.465, 0.135);
+      const shoulderPin = new THREE.Mesh(new THREE.SphereGeometry(0.015, 10, 10), saintGoldGlowMat);
+      shoulderPin.position.set(s * 0.145, 0.465, 0.145);
       torsoPivot.add(shoulderPin);
     });
 
-    const dummyGeo = new THREE.BoxGeometry(0.01, 0.01, 0.01);
-    cape = new THREE.Mesh(dummyGeo, saintIvoryMat);
+    const emptyCapeGeo = new THREE.BufferGeometry();
+    cape = new THREE.Mesh(emptyCapeGeo, saintIvoryMat);
     cape.visible = false;
-    capeLower = new THREE.Mesh(dummyGeo, saintIvoryMat);
+    capeLower = new THREE.Mesh(emptyCapeGeo, saintIvoryMat);
     capeLower.visible = false;
     torsoPivot.add(cape);
     cape.add(capeLower);
 
-    // Stylized Head + Dual-Ring Sacred Halo + Sculpted Blonde Hair Crown, Bangs, Side Locks & Articulated Braid
+    // Stylized Head + Sleek Dual-Ring Sacred Halo
     head.position.set(0, 0.59, 0);
     torsoPivot.add(head);
 
     saintHaloPivot = new THREE.Group();
     saintHaloPivot.position.set(0, 0.245, -0.14);
-    const haloRing = new THREE.Mesh(new THREE.TorusGeometry(0.195, 0.012, 8, 28), saintGoldGlowMat);
-    const haloInner = new THREE.Mesh(new THREE.TorusGeometry(0.135, 0.007, 6, 22), saintGoldMat);
+    const haloRing = new THREE.Mesh(new THREE.TorusGeometry(0.19, 0.010, 10, 36), saintGoldGlowMat);
+    const haloInner = new THREE.Mesh(new THREE.TorusGeometry(0.135, 0.006, 8, 32), saintGoldMat);
     saintHaloPivot.add(haloRing, haloInner);
-    for (let h = 0; h < 4; h++) {
-      const ha = (h * Math.PI) / 2;
-      const spike = new THREE.Mesh(new THREE.OctahedronGeometry(0.023, 0), saintGoldGlowMat);
-      spike.position.set(Math.cos(ha) * 0.215, Math.sin(ha) * 0.215, 0);
-      saintHaloPivot.add(spike);
-    }
+    saintHaloPivot.visible = false;
     head.add(saintHaloPivot);
 
-    const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.044, 0.052, 0.095, 12), saintSkinMat);
+    const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.044, 0.052, 0.095, 18), saintSkinMat);
     neck.position.y = 0.025;
     head.add(neck);
 
-    const skullGeo = new THREE.SphereGeometry(0.134, 24, 20, -Math.PI / 2);
+    const skullGeo = weldSeamNormals(new THREE.SphereGeometry(0.134, 32, 26, -Math.PI / 2));
     const skull = new THREE.Mesh(skullGeo, saintFaceMat);
     skull.scale.set(0.90, 1.04, 0.92);
     skull.position.y = 0.155;
     skull.castShadow = true;
     head.add(skull);
 
-    // Full sculpted blonde hair mass (closed crown sphere + parted curtain bangs + long cheek locks)
-    const hairCrown = new THREE.Mesh(new THREE.SphereGeometry(0.143, 20, 16), saintHairMat);
-    hairCrown.scale.set(0.94, 0.96, 0.96);
-    hairCrown.position.set(0, 0.178, -0.022);
+    // Delicate 3D sculpted nose bridge & tip
+    const saintNose = new THREE.Mesh(new THREE.ConeGeometry(0.011, 0.026, 8), saintSkinMat);
+    saintNose.rotation.x = Math.PI * 0.42;
+    saintNose.position.set(0, 0.136, 0.120);
+    head.add(saintNose);
+
+    // Smooth blonde hair crown (shifted cleanly upward/back so it never intersects cheeks!)
+    const hairCrown = new THREE.Mesh(new THREE.SphereGeometry(0.138, 28, 22), saintHairMat);
+    hairCrown.scale.set(0.94, 0.94, 0.94);
+    hairCrown.position.set(0, 0.184, -0.024);
     hairCrown.castShadow = true;
     head.add(hairCrown);
 
-    const hairBack = new THREE.Mesh(new THREE.SphereGeometry(0.138, 18, 14), saintHairMat);
-    hairBack.scale.set(0.94, 1.08, 0.88);
-    hairBack.position.set(0, 0.13, -0.048);
+    const hairBack = new THREE.Mesh(new THREE.SphereGeometry(0.134, 24, 18), saintHairMat);
+    hairBack.scale.set(0.93, 1.04, 0.86);
+    hairBack.position.set(0, 0.136, -0.050);
     head.add(hairBack);
 
     [-1, 1].forEach((s) => {
-      // Sculpted parted bangs curving gracefully beside the eyes
       const bangCurve = new THREE.CatmullRomCurve3([
-        new THREE.Vector3(s * 0.012, 0.285, 0.085),
-        new THREE.Vector3(s * 0.072, 0.235, 0.122),
-        new THREE.Vector3(s * 0.114, 0.155, 0.092),
+        new THREE.Vector3(s * 0.012, 0.285, 0.088),
+        new THREE.Vector3(s * 0.072, 0.235, 0.124),
+        new THREE.Vector3(s * 0.114, 0.155, 0.095),
       ]);
-      const bang = new THREE.Mesh(new THREE.TubeGeometry(bangCurve, 10, 0.026, 8, false), saintHairMat);
+      const bang = new THREE.Mesh(new THREE.TubeGeometry(bangCurve, 12, 0.025, 10, false), saintHairMat);
       head.add(bang);
 
-      // Cheek-framing hair locks tapering cleanly below the chin
       const lockCurve = new THREE.CatmullRomCurve3([
-        new THREE.Vector3(s * 0.106, 0.185, 0.055),
-        new THREE.Vector3(s * 0.122, 0.075, 0.072),
-        new THREE.Vector3(s * 0.094, -0.035, 0.065),
+        new THREE.Vector3(s * 0.108, 0.185, 0.058),
+        new THREE.Vector3(s * 0.124, 0.075, 0.074),
+        new THREE.Vector3(s * 0.096, -0.035, 0.066),
       ]);
-      const sideLock = new THREE.Mesh(new THREE.TubeGeometry(lockCurve, 10, 0.022, 8, false), saintHairMat);
-      const lockTip = new THREE.Mesh(new THREE.ConeGeometry(0.021, 0.065, 7), saintHairMat);
+      const sideLock = new THREE.Mesh(new THREE.TubeGeometry(lockCurve, 12, 0.021, 10, false), saintHairMat);
+      const lockTip = new THREE.Mesh(new THREE.ConeGeometry(0.020, 0.065, 10), saintHairMat);
       lockTip.rotation.x = Math.PI;
-      lockTip.position.set(s * 0.094, -0.062, 0.065);
+      lockTip.position.set(s * 0.096, -0.062, 0.066);
       head.add(sideLock, lockTip);
     });
 
-    // Articulated Multi-Link Blonde Braid down the back
+    // Articulated Cohesive V-Chevron Plaited Blonde Braid down her back (clears capelet cleanly)
     braidPivot = new THREE.Group();
-    braidPivot.position.set(0, 0.085, -0.118);
+    braidPivot.position.set(0, 0.095, -0.134);
     head.add(braidPivot);
 
-    const makeBraidLink = (yOffset: number, radius: number, xOffset: number) => {
-      const link = new THREE.Mesh(new THREE.SphereGeometry(radius, 10, 8), saintHairMat);
-      link.scale.set(1.18, 1.38, 0.88);
-      link.position.set(xOffset, yOffset, 0);
-      return link;
+    const addChevronPlait = (parent: THREE.Group, yOffset: number, radius: number, spreadX: number) => {
+      [-1, 1].forEach((side) => {
+        const strand = new THREE.Mesh(new THREE.SphereGeometry(radius, 10, 8), saintHairMat);
+        strand.scale.set(0.86, 1.52, 0.78);
+        strand.position.set(side * spreadX, yOffset, 0);
+        strand.rotation.z = side * -0.44;
+        parent.add(strand);
+      });
     };
-    for (let i = 0; i < 5; i++) {
-      braidPivot.add(makeBraidLink(-0.032 - i * 0.040, 0.040 - i * 0.002, (i % 2 === 0 ? -1 : 1) * 0.012));
+    for (let i = 0; i < 6; i++) {
+      const r = 0.036 - i * 0.0018;
+      addChevronPlait(braidPivot, -0.022 - i * 0.032, r, 0.016 - i * 0.0008);
     }
 
     braidMid = new THREE.Group();
-    braidMid.position.set(0, -0.215, 0);
+    braidMid.position.set(0, -0.205, 0);
     braidPivot.add(braidMid);
-    for (let i = 0; i < 4; i++) {
-      braidMid.add(makeBraidLink(-0.028 - i * 0.038, 0.031 - i * 0.002, (i % 2 === 0 ? 1 : -1) * 0.01));
+    for (let i = 0; i < 5; i++) {
+      const r = 0.026 - i * 0.0018;
+      addChevronPlait(braidMid, -0.020 - i * 0.028, r, 0.012 - i * 0.0008);
     }
 
     braidTip = new THREE.Group();
-    braidTip.position.set(0, -0.165, 0);
+    braidTip.position.set(0, -0.15, 0);
     braidMid.add(braidTip);
-    const hairTie = new THREE.Mesh(new THREE.TorusGeometry(0.024, 0.008, 6, 12), saintGoldMat);
+    const hairTie = new THREE.Mesh(new THREE.TorusGeometry(0.019, 0.006, 6, 14), saintGoldMat);
     hairTie.rotation.x = Math.PI / 2;
-    const tailTip = new THREE.Mesh(new THREE.ConeGeometry(0.030, 0.12, 8), saintHairMat);
-    tailTip.rotation.x = Math.PI;
-    tailTip.position.y = -0.06;
+    const tipGeo = new THREE.LatheGeometry(
+      [
+        new THREE.Vector2(0.0, -0.13),
+        new THREE.Vector2(0.014, -0.095),
+        new THREE.Vector2(0.027, -0.045),
+        new THREE.Vector2(0.018, -0.005),
+        new THREE.Vector2(0.0, 0.0),
+      ],
+      12
+    );
+    const tailTip = new THREE.Mesh(tipGeo, saintHairMat);
+    tailTip.scale.set(1.05, 1.0, 0.75);
     braidTip.add(hairTie, tailTip);
 
     // Slender Articulated Arms in Fitted White Long Sleeves with Gold Filigree Cuffs + Sculpted Hands
@@ -1565,195 +1713,310 @@ export function buildHeroRig(
     shieldPivot.position.set(0, -0.22, 0.05);
     leftElbow.add(shieldPivot);
 
-    // Ornate Sculpted Sanctified Crosier Staff
-    const staffShaft = new THREE.Mesh(new THREE.CylinderGeometry(0.019, 0.015, 1.58, 10), saintGoldMat);
+    // Ornate Sanctified Crosier Magic Staff — gripped around middle / slightly above center (NOT sword-bottom grip!)
+    // Total length ~1.88m: bottom ferrule at z = -0.90, hand grip at z = 0.0 (~52% up), finial at z = +0.98
+    const staffShaft = new THREE.Mesh(new THREE.CylinderGeometry(0.019, 0.015, 1.72, 10), saintGoldMat);
     staffShaft.rotation.x = Math.PI / 2;
-    staffShaft.position.z = 0.36;
+    staffShaft.position.z = -0.04;
     staffShaft.castShadow = true;
-    const staffGrip = new THREE.Mesh(new THREE.CylinderGeometry(0.023, 0.023, 0.3, 10), saintBootMat);
+    const staffGrip = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.024, 0.28, 10), saintBootMat);
     staffGrip.rotation.x = Math.PI / 2;
-    staffGrip.position.z = 0.02;
+    staffGrip.position.z = 0.0;
+    const gripCollarTop = new THREE.Mesh(new THREE.TorusGeometry(0.025, 0.006, 6, 12), saintGoldMat);
+    gripCollarTop.position.z = 0.15;
+    const gripCollarBot = new THREE.Mesh(new THREE.TorusGeometry(0.025, 0.006, 6, 12), saintGoldMat);
+    gripCollarBot.position.z = -0.15;
+    const bottomFerrule = new THREE.Mesh(new THREE.ConeGeometry(0.022, 0.12, 8), saintGoldMat);
+    bottomFerrule.rotation.x = -Math.PI / 2;
+    bottomFerrule.position.z = -0.94;
     const crossBar = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.032, 0.032), saintGoldMat);
-    crossBar.position.z = 1.16;
+    crossBar.position.z = 0.84;
     const headRing = new THREE.Mesh(new THREE.TorusGeometry(0.125, 0.017, 8, 24), saintGoldMat);
-    headRing.position.z = 1.16;
+    headRing.position.z = 0.84;
     const headGem = new THREE.Mesh(new THREE.OctahedronGeometry(0.052, 0), saintGoldGlowMat);
-    headGem.position.z = 1.16;
+    headGem.position.z = 0.84;
     const staffTip = new THREE.Mesh(new THREE.ConeGeometry(0.03, 0.14, 6), saintGoldMat);
     staffTip.rotation.x = Math.PI / 2;
-    staffTip.position.z = 1.32;
-    weaponPivot.add(staffShaft, staffGrip, crossBar, headRing, headGem, staffTip);
+    staffTip.position.z = 1.00;
+    signatureWeaponGroup.add(
+      staffShaft,
+      staffGrip,
+      gripCollarTop,
+      gripCollarBot,
+      bottomFerrule,
+      crossBar,
+      headRing,
+      headGem,
+      staffTip
+    );
 
-    // Interactive Floating Hinged Sacred Grimoire beside Saint + Flying Carved Golden Runes!
-    grimoireGroup = new THREE.Group();
-    const sCoverMat = new THREE.MeshStandardMaterial({
-      color: 0x4c1d27,
-      map: textures.leatherGrain,
-      roughness: 0.56,
-      metalness: 0.25,
-    });
-    const sPageMat = new THREE.MeshStandardMaterial({
-      color: 0xf9f1dc,
-      emissive: new THREE.Color(0x705018),
-      emissiveIntensity: 0.32,
-      roughness: 0.8,
-    });
-    const spine = new THREE.Mesh(new THREE.BoxGeometry(0.046, 0.04, 0.32), saintGoldMat);
-    grimoireGroup.add(spine);
-
-    grimoireLeftPivot = new THREE.Group();
-    grimoireLeftPivot.position.set(-0.02, 0, 0);
-    const lCov = new THREE.Mesh(new THREE.BoxGeometry(0.20, 0.018, 0.32), sCoverMat);
-    lCov.position.set(-0.10, -0.008, 0);
-    const lTrim = new THREE.Mesh(new THREE.BoxGeometry(0.025, 0.022, 0.325), saintGoldMat);
-    lTrim.position.set(-0.19, -0.008, 0);
-    const lPag = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.024, 0.295), sPageMat);
-    lPag.position.set(-0.092, 0.006, 0);
-    grimoireLeftPivot.add(lCov, lTrim, lPag);
-
-    grimoireRightPivot = new THREE.Group();
-    grimoireRightPivot.position.set(0.02, 0, 0);
-    const rCov = new THREE.Mesh(new THREE.BoxGeometry(0.20, 0.018, 0.32), sCoverMat);
-    rCov.position.set(0.10, -0.008, 0);
-    const rTrim = new THREE.Mesh(new THREE.BoxGeometry(0.025, 0.022, 0.325), saintGoldMat);
-    rTrim.position.set(0.19, -0.008, 0);
-    const rPag = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.024, 0.295), sPageMat);
-    rPag.position.set(0.092, 0.006, 0);
-    grimoireRightPivot.add(rCov, rTrim, rPag);
-
-    grimoireGlowPlane = new THREE.Mesh(
-      new THREE.PlaneGeometry(0.32, 0.28),
+    // Golden Sacred Floor Circle revealed beneath Saint ONLY during Prayer Clasp (NO grimoire, NO floating runes!)
+    saintPrayerCircle = new THREE.Mesh(
+      new THREE.PlaneGeometry(3.5, 3.5),
       new THREE.MeshBasicMaterial({
-        color: 0xffd76a,
-        map: textures.radialGlow,
+        map: textures.saintUltCircle,
+        color: 0xfff4c2,
         transparent: true,
         opacity: 0,
-        blending: THREE.AdditiveBlending,
+        blending: THREE.NormalBlending,
         depthWrite: false,
         side: THREE.DoubleSide,
       })
     );
-    grimoireGlowPlane.rotation.x = -Math.PI / 2;
-    grimoireGlowPlane.position.y = 0.035;
-
-    grimoireRunes = [];
-    for (let r = 0; r < 8; r++) {
-      const runeCard = new THREE.Mesh(
-        new THREE.PlaneGeometry(0.095, 0.095),
-        new THREE.MeshBasicMaterial({
-          color: 0xffe48c,
-          map: textures.runeGlyphs[r % textures.runeGlyphs.length],
-          transparent: true,
-          opacity: 0,
-          blending: THREE.AdditiveBlending,
-          depthWrite: false,
-          side: THREE.DoubleSide,
-        })
-      );
-      grimoireRunes.push(runeCard);
-      grimoireGroup.add(runeCard);
-    }
-    grimoireGroup.add(grimoireLeftPivot, grimoireRightPivot, grimoireGlowPlane);
-    grimoireGroup.position.set(-0.34, 0.26, 0.28);
-    grimoireGroup.rotation.set(0.42, 0.35, 0);
-    torsoPivot.add(grimoireGroup);
+    const outerContrastRing = new THREE.Mesh(
+      new THREE.RingGeometry(1.48, 1.60, 48),
+      new THREE.MeshBasicMaterial({
+        color: 0x704a0e,
+        transparent: true,
+        opacity: 0.45,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      })
+    );
+    saintPrayerCircle.add(outerContrastRing);
+    saintPrayerCircle.rotation.x = -Math.PI / 2;
+    saintPrayerCircle.position.set(0, 0.04, 0.08);
+    saintPrayerCircle.visible = false;
+    root.add(saintPrayerCircle);
   } else {
     // --------------------------------------------------------------------------
-    // ASTROLOGER — Stylized Mid-Poly Astral Witch Matching Cast Cohesion
+    // ASTROLOGER — Smooth Mona-Inspired Star-Witch (Zero Hip/Thigh Clipping)
     // --------------------------------------------------------------------------
-    const pelvis = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.17, 0.12, 14), astroClothMat);
-    pelvis.scale.set(1.1, 1, 0.86);
-    body.add(pelvis);
+    const astroGoldMat = applySmoothWrapMaterial(new THREE.MeshStandardMaterial({
+      color: 0xd9ad56,
+      roughness: 0.28,
+      metalness: 0.78,
+    }), 0.58);
+    const astroPlumMat = applySmoothWrapMaterial(new THREE.MeshStandardMaterial({
+      color: isHw ? 0x5c1842 : 0x3b1b47,
+      roughness: 0.76,
+      metalness: 0.08,
+      side: THREE.DoubleSide,
+    }), 0.64);
+    const astroHairMat = applySmoothWrapMaterial(new THREE.MeshStandardMaterial({
+      color: 0x20193a,
+      roughness: 0.56,
+      metalness: 0.05,
+      side: THREE.DoubleSide,
+    }), 0.66);
 
-    const belt = new THREE.Mesh(new THREE.CylinderGeometry(0.175, 0.178, 0.055, 16), astroTrimMat);
-    belt.scale.set(1.1, 1, 0.86);
-    belt.position.y = 0.05;
-    body.add(belt);
-
-    tabardFront.position.set(0, 0.04, 0.155);
-    tabardFront.add(new THREE.Mesh(createPointedBannerGeo(0.17, 0.21, 0.44, 0.11), astroClothMat));
-    tabardBack.position.set(0, 0.04, -0.16);
-    tabardBack.add(new THREE.Mesh(createPointedBannerGeo(0.20, 0.26, 0.46, 0.11), astroClothMat));
-
-    const bodice = new THREE.Mesh(
-      new THREE.LatheGeometry(
+    const pelvis = new THREE.Mesh(
+      weldSeamNormals(new THREE.LatheGeometry(
         [
-          new THREE.Vector2(0.0, 0.0),
-          new THREE.Vector2(0.125, 0.0),
-          new THREE.Vector2(0.122, 0.12),
-          new THREE.Vector2(0.165, 0.34),
-          new THREE.Vector2(0.155, 0.48),
-          new THREE.Vector2(0.105, 0.54),
-          new THREE.Vector2(0.0, 0.55),
+          new THREE.Vector2(0.0, -0.055),
+          new THREE.Vector2(0.168, -0.02),
+          new THREE.Vector2(0.172, 0.028),
+          new THREE.Vector2(0.122, 0.085),
+          new THREE.Vector2(0.0, 0.10),
         ],
-        16
-      ),
+        32
+      )),
       astroClothMat
     );
-    bodice.scale.set(1.1, 1, 0.84);
-    bodice.castShadow = true;
-    const starGem = new THREE.Mesh(new THREE.OctahedronGeometry(0.048, 0), glowRuneMat);
-    starGem.position.set(0, 0.39, 0.15);
-    torsoPivot.add(bodice, starGem);
+    pelvis.scale.set(1.16, 1, 0.88);
+    body.add(pelvis);
 
-    const capeGeo = new THREE.BoxGeometry(0.46, 0.44, 0.028);
-    capeGeo.translate(0, -0.22, 0);
+    const belt = new THREE.Mesh(new THREE.TorusGeometry(0.136, 0.011, 10, 32), astroGoldMat);
+    belt.rotation.x = Math.PI / 2;
+    belt.scale.set(1.12, 0.86, 1);
+    belt.position.y = 0.060;
+    const beltStar = new THREE.Mesh(new THREE.OctahedronGeometry(0.022, 0), glowRuneMat);
+    beltStar.position.set(0, 0.060, 0.132);
+    body.add(belt, beltStar);
+
+    // Scalloped starry hip sashes / coattails cleanly clearing thigh bounds
+    tabardFront.position.set(0, 0.05, 0.152);
+    const fSash = new THREE.Mesh(createPointedBannerGeo(0.13, 0.16, 0.34, 0.11), astroPlumMat);
+    fSash.castShadow = true;
+    tabardFront.add(fSash);
+    tabardFront.rotation.x = -0.06;
+
+    tabardBack.position.set(0, 0.052, -0.156);
+    [-1, 1].forEach((s) => {
+      const tail = new THREE.Mesh(createPointedBannerGeo(0.11, 0.15, 0.56, 0.14), astroClothMat);
+      tail.position.set(s * 0.095, 0, 0);
+      tail.rotation.y = Math.PI;
+      tail.rotation.z = s * 0.14;
+      tail.castShadow = true;
+      const tailTrim = new THREE.Mesh(createPointedBannerGeo(0.122, 0.162, 0.57, 0.145), astroGoldMat);
+      tailTrim.position.set(s * 0.095, 0, -0.006);
+      tailTrim.rotation.y = Math.PI;
+      tailTrim.rotation.z = s * 0.14;
+      tailTrim.scale.z = 0.55;
+      tabardBack.add(tailTrim, tail);
+    });
+    tabardBack.rotation.x = 0.08;
+
+    // Hourglass starry corset bodice + bust contour + flush curved gold seam trim
+    const bodice = new THREE.Mesh(
+      weldSeamNormals(new THREE.LatheGeometry(
+        [
+          new THREE.Vector2(0.0, 0.0),
+          new THREE.Vector2(0.118, 0.0),
+          new THREE.Vector2(0.106, 0.12),
+          new THREE.Vector2(0.156, 0.34),
+          new THREE.Vector2(0.144, 0.47),
+          new THREE.Vector2(0.095, 0.54),
+          new THREE.Vector2(0.0, 0.55),
+        ],
+        32
+      )),
+      astroClothMat
+    );
+    bodice.scale.set(1.08, 1, 0.84);
+    bodice.castShadow = true;
+    torsoPivot.add(bodice);
+
+    [-1, 1].forEach((s) => {
+      const bustDome = new THREE.Mesh(new THREE.SphereGeometry(0.072, 16, 14), astroPlumMat);
+      bustDome.scale.set(1.0, 0.9, 0.82);
+      bustDome.position.set(s * 0.062, 0.36, 0.086);
+      const seamCurve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(s * 0.044, 0.02, 0.096),
+        new THREE.Vector3(s * 0.046, 0.14, 0.092),
+        new THREE.Vector3(s * 0.054, 0.34, 0.130),
+        new THREE.Vector3(s * 0.046, 0.47, 0.118),
+      ]);
+      const seam = new THREE.Mesh(new THREE.TubeGeometry(seamCurve, 12, 0.0055, 6, false), astroGoldMat);
+      torsoPivot.add(bustDome, seam);
+    });
+
+    const starGem = new THREE.Mesh(new THREE.OctahedronGeometry(0.034, 0), glowRuneMat);
+    starGem.position.set(0, 0.43, 0.136);
+    const starSetting = new THREE.Mesh(new THREE.TorusGeometry(0.040, 0.007, 8, 22), astroGoldMat);
+    starSetting.position.set(0, 0.43, 0.131);
+    torsoPivot.add(starGem, starSetting);
+
+    // Short scalloped astral shoulder capelets + curved pointed swallowtail cape
+    const capGeo = weldSeamNormals(new THREE.LatheGeometry(
+      [
+        new THREE.Vector2(0.208, 0.365),
+        new THREE.Vector2(0.192, 0.425),
+        new THREE.Vector2(0.148, 0.485),
+        new THREE.Vector2(0.085, 0.535),
+      ],
+      32
+    ));
+    const astroCapelet = new THREE.Mesh(capGeo, astroPlumMat);
+    astroCapelet.scale.set(1.1, 1, 0.84);
+    const astroCapeRim = new THREE.Mesh(new THREE.TorusGeometry(0.208, 0.009, 8, 32), astroGoldMat);
+    astroCapeRim.rotation.x = Math.PI / 2;
+    astroCapeRim.scale.set(1.1, 0.84, 1);
+    astroCapeRim.position.y = 0.365;
+    torsoPivot.add(astroCapelet, astroCapeRim);
+
+    const capeGeo = createPointedBannerGeo(0.26, 0.36, 0.44, 0.10);
     cape = new THREE.Mesh(capeGeo, astroClothMat);
-    cape.position.set(0, 0.52, -0.155);
-    cape.rotation.x = 0.14;
-    const capeLowerGeo = new THREE.BoxGeometry(0.52, 0.42, 0.024);
-    capeLowerGeo.translate(0, -0.21, 0);
-    capeLower = new THREE.Mesh(capeLowerGeo, astroClothMat);
-    capeLower.position.set(0, -0.42, 0);
+    cape.position.set(0, 0.50, -0.165);
+    cape.rotation.x = 0.18;
+    const capeLowerGeo = createPointedBannerGeo(0.32, 0.42, 0.38, 0.14);
+    capeLower = new THREE.Mesh(capeLowerGeo, astroPlumMat);
+    capeLower.position.set(0, -0.42, -0.004);
     cape.add(capeLower);
     torsoPivot.add(cape);
 
     head.position.set(0, 0.58, 0);
     torsoPivot.add(head);
-    const skull = new THREE.Mesh(new THREE.SphereGeometry(0.132, 22, 18, -Math.PI / 2), astroFaceMat);
-    skull.scale.set(0.91, 1.03, 0.92);
-    skull.position.y = 0.15;
-    skull.castShadow = true;
-    const brim = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.36, 0.03, 22), astroClothMat);
-    brim.position.y = 0.255;
-    const brimTrim = new THREE.Mesh(new THREE.TorusGeometry(0.35, 0.012, 6, 24), astroTrimMat);
-    brimTrim.rotation.x = Math.PI / 2;
-    brimTrim.position.y = 0.255;
-    const hatCurve = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(0, 0.255, 0),
-      new THREE.Vector3(0, 0.46, -0.05),
-      new THREE.Vector3(0.05, 0.66, -0.16),
-    ]);
-    const hatCone = new THREE.Mesh(new THREE.TubeGeometry(hatCurve, 10, 0.125, 12, false), astroClothMat);
-    const hatTip = new THREE.Mesh(new THREE.ConeGeometry(0.125, 0.28, 12), astroClothMat);
-    hatTip.position.set(0.07, 0.69, -0.19);
-    hatTip.rotation.x = -0.65;
-    hatTip.rotation.z = -0.22;
-    const hatStar = new THREE.Mesh(new THREE.OctahedronGeometry(0.042, 0), glowRuneMat);
-    hatStar.position.set(0, 0.30, 0.17);
-    const astroHairMat = new THREE.MeshStandardMaterial({ color: 0x26223d, roughness: 0.52 });
-    [-1, 1].forEach((s) => {
-      const lockCurve = new THREE.CatmullRomCurve3([
-        new THREE.Vector3(s * 0.095, 0.21, 0.06),
-        new THREE.Vector3(s * 0.112, 0.11, 0.075),
-        new THREE.Vector3(s * 0.09, 0.01, 0.07),
-      ]);
-      head.add(new THREE.Mesh(new THREE.TubeGeometry(lockCurve, 8, 0.02, 6, false), astroHairMat));
-    });
-    head.add(skull, brim, brimTrim, hatCone, hatTip, hatStar);
+    const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.05, 0.09, 18), saintSkinMat);
+    neck.position.y = 0.025;
+    head.add(neck);
 
-    // Arms + Astrolabe + Grimoire
+    const skull = new THREE.Mesh(weldSeamNormals(new THREE.SphereGeometry(0.132, 32, 26, -Math.PI / 2)), astroFaceMat);
+    skull.scale.set(0.90, 1.04, 0.92);
+    skull.position.y = 0.155;
+    skull.castShadow = true;
+    head.add(skull);
+
+    // Delicate 3D sculpted nose bridge & tip
+    const astroNose = new THREE.Mesh(new THREE.ConeGeometry(0.011, 0.026, 8), saintSkinMat);
+    astroNose.rotation.x = Math.PI * 0.42;
+    astroNose.position.set(0, 0.136, 0.118);
+    head.add(astroNose);
+
+    // Rich dark indigo hair crown + twin Mona-style braided side pigtails + bangs
+    const hairCrown = new THREE.Mesh(new THREE.SphereGeometry(0.136, 26, 20), astroHairMat);
+    hairCrown.scale.set(0.94, 0.94, 0.94);
+    hairCrown.position.set(0, 0.180, -0.024);
+    head.add(hairCrown);
+
+    [-1, 1].forEach((s) => {
+      const bangCurve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(s * 0.01, 0.278, 0.088),
+        new THREE.Vector3(s * 0.068, 0.228, 0.122),
+        new THREE.Vector3(s * 0.112, 0.148, 0.09),
+      ]);
+      head.add(new THREE.Mesh(new THREE.TubeGeometry(bangCurve, 10, 0.024, 8, false), astroHairMat));
+
+      const lockCurve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(s * 0.105, 0.19, 0.05),
+        new THREE.Vector3(s * 0.122, 0.075, 0.065),
+        new THREE.Vector3(s * 0.095, -0.04, 0.058),
+      ]);
+      head.add(new THREE.Mesh(new THREE.TubeGeometry(lockCurve, 10, 0.022, 8, false), astroHairMat));
+
+      // Mona's iconic twin long low indigo pigtails with gold rings!
+      const pigtailCurve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(s * 0.12, 0.13, -0.09),
+        new THREE.Vector3(s * 0.19, -0.08, -0.14),
+        new THREE.Vector3(s * 0.21, -0.36, -0.17),
+        new THREE.Vector3(s * 0.17, -0.56, -0.14),
+      ]);
+      const pigtail = new THREE.Mesh(new THREE.TubeGeometry(pigtailCurve, 14, 0.032, 8, false), astroHairMat);
+      pigtail.castShadow = true;
+      const tie = new THREE.Mesh(new THREE.TorusGeometry(0.034, 0.008, 6, 12), astroGoldMat);
+      tie.position.set(s * 0.125, 0.12, -0.095);
+      tie.rotation.y = s * 0.4;
+      const tip = new THREE.Mesh(new THREE.ConeGeometry(0.032, 0.12, 8), astroHairMat);
+      tip.rotation.x = Math.PI;
+      tip.position.set(s * 0.17, -0.61, -0.14);
+      head.add(pigtail, tie, tip);
+    });
+
+    // Ornate Wide-Brimmed Star-Witch Hat with Gold Astrolabe Crest & Hanging Star Tassel
+    const brim = new THREE.Mesh(new THREE.CylinderGeometry(0.38, 0.40, 0.028, 26), astroClothMat);
+    brim.position.y = 0.255;
+    brim.rotation.x = -0.08;
+    const brimTrim = new THREE.Mesh(new THREE.TorusGeometry(0.39, 0.012, 8, 28), astroGoldMat);
+    brimTrim.rotation.x = Math.PI / 2 - 0.08;
+    brimTrim.position.y = 0.255;
+    const hatBand = new THREE.Mesh(new THREE.TorusGeometry(0.148, 0.014, 8, 22), astroGoldMat);
+    hatBand.rotation.x = Math.PI / 2 - 0.08;
+    hatBand.position.y = 0.278;
+
+    const hatCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(0, 0.26, 0),
+      new THREE.Vector3(-0.02, 0.46, -0.06),
+      new THREE.Vector3(0.06, 0.64, -0.19),
+    ]);
+    const hatCone = new THREE.Mesh(new THREE.TubeGeometry(hatCurve, 12, 0.125, 14, false), astroClothMat);
+    const hatTip = new THREE.Mesh(new THREE.ConeGeometry(0.125, 0.28, 14), astroClothMat);
+    hatTip.position.set(0.08, 0.67, -0.22);
+    hatTip.rotation.x = -0.72;
+    hatTip.rotation.z = -0.22;
+    const tipPendant = new THREE.Mesh(new THREE.OctahedronGeometry(0.032, 0), astroGoldMat);
+    tipPendant.position.set(0.12, 0.72, -0.32);
+
+    const hatStar = new THREE.Mesh(new THREE.OctahedronGeometry(0.044, 0), glowRuneMat);
+    hatStar.position.set(0, 0.315, 0.165);
+    const hatCrestRing = new THREE.Mesh(new THREE.TorusGeometry(0.065, 0.008, 6, 18), astroGoldMat);
+    hatCrestRing.position.set(0, 0.315, 0.16);
+    head.add(brim, brimTrim, hatBand, hatCone, hatTip, tipPendant, hatStar, hatCrestRing);
+
+    // Graceful Articulated Sleeves + Astrolabe Star-Staff + Selective Blue-Rune Grimoire
     const buildAstroArm = (side: -1 | 1, armPivot: THREE.Group, elbowPivot: THREE.Group) => {
-      armPivot.position.set(side * 0.19, 0.48, 0);
+      armPivot.position.set(side * 0.18, 0.45, 0);
       torsoPivot.add(armPivot);
-      const upper = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.044, 0.23, 12), astroClothMat);
-      upper.position.y = -0.115;
-      elbowPivot.position.set(0, -0.23, 0);
-      const fore = new THREE.Mesh(new THREE.CylinderGeometry(0.048, 0.058, 0.21, 12), astroClothMat);
-      fore.position.y = -0.105;
-      const hand = new THREE.Mesh(new THREE.SphereGeometry(0.038, 10, 8), saintSkinMat);
-      hand.position.y = -0.23;
-      elbowPivot.add(fore, hand);
+      const upper = new THREE.Mesh(new THREE.CylinderGeometry(0.046, 0.04, 0.22, 12), astroClothMat);
+      upper.position.y = -0.11;
+      elbowPivot.position.set(0, -0.22, 0);
+      const fore = new THREE.Mesh(new THREE.CylinderGeometry(0.044, 0.056, 0.20, 12), astroPlumMat);
+      fore.position.y = -0.10;
+      const cuff = new THREE.Mesh(new THREE.TorusGeometry(0.054, 0.008, 6, 14), astroGoldMat);
+      cuff.rotation.x = Math.PI / 2;
+      cuff.position.y = -0.20;
+      const hand = new THREE.Mesh(new THREE.SphereGeometry(0.034, 10, 8), saintSkinMat);
+      hand.position.y = -0.225;
+      elbowPivot.add(fore, cuff, hand);
       armPivot.add(upper, elbowPivot);
     };
     buildAstroArm(-1, leftArm, leftElbow);
@@ -1764,21 +2027,24 @@ export function buildHeroRig(
     shieldPivot.position.set(-0.02, -0.22, 0.08);
     leftElbow.add(shieldPivot);
 
-    // Astrolabe staff
-    const orb = new THREE.Mesh(new THREE.OctahedronGeometry(0.095, 0), glowRuneMat);
-    orb.position.z = 0.22;
-    const ring1 = new THREE.Mesh(new THREE.TorusGeometry(0.18, 0.015, 8, 22), astroTrimMat);
-    ring1.position.z = 0.22;
-    const ring2 = new THREE.Mesh(new THREE.TorusGeometry(0.24, 0.012, 8, 22), astroTrimMat);
-    ring2.position.z = 0.22;
+    // Mona-style Astral Star-Staff (held at mid-upper shaft, crowned by spinning gold astrolabe rings & star orb!)
+    const aShaft = new THREE.Mesh(new THREE.CylinderGeometry(0.017, 0.014, 1.56, 10), astroGoldMat);
+    aShaft.rotation.x = Math.PI / 2;
+    aShaft.position.z = -0.02;
+    const orb = new THREE.Mesh(new THREE.OctahedronGeometry(0.088, 0), glowRuneMat);
+    orb.position.z = 0.86;
+    const ring1 = new THREE.Mesh(new THREE.TorusGeometry(0.165, 0.014, 8, 22), astroGoldMat);
+    ring1.position.z = 0.86;
+    const ring2 = new THREE.Mesh(new THREE.TorusGeometry(0.215, 0.011, 8, 22), astroTrimMat);
+    ring2.position.z = 0.86;
     astrolabeRings = [ring1, ring2];
-    weaponPivot.add(orb, ring1, ring2);
+    signatureWeaponGroup.add(aShaft, orb, ring1, ring2);
 
-    // Hinged Grimoire
-    const grimoireGroup = new THREE.Group();
-    const coverMat = new THREE.MeshStandardMaterial({ color: 0x222c5e, roughness: 0.48, metalness: 0.35 });
+    // Hinged Grimoire with crisp CELESTIAL BLUE runes (emits ONLY in astro_tome_float & party selection!)
+    grimoireGroup = new THREE.Group();
+    const coverMat = new THREE.MeshStandardMaterial({ color: 0x1a265c, roughness: 0.46, metalness: 0.38 });
     const pageMat = new THREE.MeshStandardMaterial({ color: 0xf4ebd6, roughness: 0.88 });
-    const spine = new THREE.Mesh(new THREE.BoxGeometry(0.042, 0.036, 0.28), astroTrimMat);
+    const spine = new THREE.Mesh(new THREE.BoxGeometry(0.042, 0.036, 0.28), astroGoldMat);
     grimoireGroup.add(spine);
 
     grimoireLeftPivot = new THREE.Group();
@@ -1800,7 +2066,7 @@ export function buildHeroRig(
     grimoireGlowPlane = new THREE.Mesh(
       new THREE.PlaneGeometry(0.28, 0.24),
       new THREE.MeshBasicMaterial({
-        color: accentColor,
+        color: 0x52a8ff,
         map: textures.radialGlow,
         transparent: true,
         opacity: 0,
@@ -1813,25 +2079,114 @@ export function buildHeroRig(
     grimoireGlowPlane.position.y = 0.03;
 
     grimoireRunes = [];
-    for (let r = 0; r < 6; r++) {
-      const rune = new THREE.Mesh(
-        new THREE.PlaneGeometry(0.085, 0.085),
-        new THREE.MeshBasicMaterial({
-          color: accentColor,
+    for (let r = 0; r < 7; r++) {
+      const rune = new THREE.Sprite(
+        new THREE.SpriteMaterial({
+          color: 0xbfeaff,
           map: textures.runeGlyphs[r % textures.runeGlyphs.length],
           transparent: true,
           opacity: 0,
-          blending: THREE.AdditiveBlending,
+          blending: THREE.NormalBlending,
           depthWrite: false,
-          side: THREE.DoubleSide,
         })
       );
+      rune.scale.setScalar(0.19);
       grimoireRunes.push(rune);
       grimoireGroup.add(rune);
     }
     grimoireGroup.add(grimoireLeftPivot, grimoireRightPivot, grimoireGlowPlane);
-    grimoireGroup.rotation.x = 0.42;
-    shieldPivot.add(grimoireGroup);
+    grimoireGroup.rotation.set(0.42, 0.34, -0.08);
+    torsoPivot.add(grimoireGroup);
+  }
+
+  // 5 Craftable Universal Weapons attached to weaponPivot (swap hero signature weapon when equipped!)
+  const universalWeaponMeshes: Partial<Record<UniversalWeaponId, THREE.Group>> = {};
+  const uDarkMat = applySmoothWrapMaterial(new THREE.MeshStandardMaterial({ color: 0x262934, roughness: 0.42, metalness: 0.74 }), 0.56);
+  const uSteelMat = applySmoothWrapMaterial(new THREE.MeshStandardMaterial({ color: 0xc8d2de, roughness: 0.30, metalness: 0.80 }), 0.56);
+  const uGoldMat = applySmoothWrapMaterial(new THREE.MeshStandardMaterial({ color: 0xd9ad56, roughness: 0.28, metalness: 0.82 }), 0.56);
+  const makeUniGlow = (c: number) =>
+    new THREE.MeshStandardMaterial({ color: c, emissive: new THREE.Color(c), emissiveIntensity: 1.5, roughness: 0.22 });
+
+  const buildUniversalWeapon = (id: UniversalWeaponId): THREE.Group => {
+    const g = new THREE.Group();
+    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.015, 1.72, 10), uDarkMat);
+    pole.rotation.x = Math.PI / 2;
+    pole.position.z = 0.16;
+    pole.castShadow = true;
+    g.add(pole);
+
+    if (id === 'oath_halberd') {
+      const spear = new THREE.Mesh(new THREE.ConeGeometry(0.048, 0.36, 4), uSteelMat);
+      spear.rotation.x = Math.PI / 2;
+      spear.position.z = 1.15;
+      const axeArc = new THREE.Mesh(new THREE.TorusGeometry(0.18, 0.032, 6, 14, Math.PI * 0.9), uSteelMat);
+      axeArc.position.set(0.12, 0, 0.84);
+      axeArc.rotation.y = Math.PI / 2;
+      axeArc.rotation.x = -Math.PI * 0.45;
+      const fluke = new THREE.Mesh(new THREE.ConeGeometry(0.032, 0.22, 4), uGoldMat);
+      fluke.rotation.z = Math.PI / 2;
+      fluke.position.set(-0.11, 0, 0.86);
+      const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.036, 0.12, 8), uGoldMat);
+      collar.rotation.x = Math.PI / 2;
+      collar.position.z = 0.84;
+      g.add(spear, axeArc, fluke, collar);
+    } else if (id === 'mire_trident') {
+      const cross = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.04, 0.04), uGoldMat);
+      cross.position.z = 0.88;
+      const mid = new THREE.Mesh(new THREE.ConeGeometry(0.042, 0.42, 6), makeUniGlow(0x52c46a));
+      mid.rotation.x = Math.PI / 2;
+      mid.position.z = 1.10;
+      [-1, 1].forEach((s) => {
+        const side = new THREE.Mesh(new THREE.ConeGeometry(0.032, 0.32, 6), uSteelMat);
+        side.rotation.x = Math.PI / 2;
+        side.rotation.z = s * -0.14;
+        side.position.set(s * 0.14, 0, 1.03);
+        g.add(side);
+      });
+      const orb = new THREE.Mesh(new THREE.OctahedronGeometry(0.06, 0), makeUniGlow(0x76e872));
+      orb.position.z = 0.88;
+      g.add(cross, mid, orb);
+    } else if (id === 'grave_scythe') {
+      const scytheBlade = new THREE.Mesh(new THREE.TorusGeometry(0.42, 0.04, 8, 18, Math.PI * 0.9), uSteelMat);
+      scytheBlade.position.set(0.24, 0, 0.82);
+      scytheBlade.rotation.y = Math.PI / 2;
+      const runeArc = new THREE.Mesh(new THREE.TorusGeometry(0.42, 0.016, 6, 18, Math.PI * 0.88), makeUniGlow(0x72e6d0));
+      runeArc.position.set(0.24, 0.02, 0.82);
+      runeArc.rotation.y = Math.PI / 2;
+      const skull = new THREE.Mesh(new THREE.OctahedronGeometry(0.075, 0), uGoldMat);
+      skull.position.z = 0.98;
+      g.add(scytheBlade, runeArc, skull);
+    } else if (id === 'ancestral_sunlance') {
+      const lance = new THREE.Mesh(new THREE.ConeGeometry(0.06, 0.56, 6), makeUniGlow(0xffe180));
+      lance.rotation.x = Math.PI / 2;
+      lance.position.z = 1.15;
+      const ring1 = new THREE.Mesh(new THREE.TorusGeometry(0.18, 0.015, 8, 20), uGoldMat);
+      ring1.position.z = 0.82;
+      const ring2 = new THREE.Mesh(new THREE.TorusGeometry(0.12, 0.012, 8, 18), makeUniGlow(0xfff2ba));
+      ring2.position.z = 0.82;
+      ring2.rotation.y = 0.7;
+      g.add(lance, ring1, ring2);
+    } else {
+      const crown = new THREE.Mesh(new THREE.TorusGeometry(0.16, 0.018, 8, 18), uGoldMat);
+      crown.position.z = 0.90;
+      const core = new THREE.Mesh(new THREE.OctahedronGeometry(0.10, 0), makeUniGlow(0xe6355e));
+      core.position.z = 0.90;
+      for (let i = 0; i < 4; i++) {
+        const a = (i * Math.PI) / 2;
+        const barb = new THREE.Mesh(new THREE.ConeGeometry(0.032, 0.2, 4), uDarkMat);
+        barb.rotation.x = Math.PI / 2;
+        barb.position.set(Math.cos(a) * 0.14, Math.sin(a) * 0.14, 0.96);
+        g.add(barb);
+      }
+      g.add(crown, core);
+    }
+    g.visible = false;
+    weaponPivot.add(g);
+    return g;
+  };
+
+  for (const uid of ['oath_halberd', 'mire_trident', 'grave_scythe', 'ancestral_sunlance', 'void_scepter'] as const) {
+    universalWeaponMeshes[uid] = buildUniversalWeapon(uid);
   }
 
   // NieR:Automata-style Geometric Dissolve Ring + Feathered Contour Particle Outline (NO toothpick scaling!)
@@ -1938,7 +2293,7 @@ export function buildHeroRig(
     }
   }
 
-  // Combat-only Aura Ring
+  // Combat-only Aura Ring + Ult Ready Orbiting Spheres + Debuff Indicator Ring
   const auraRing = new THREE.Group();
   const auraRadius = heroId === 'saint' ? 2.8 : 1.05;
   const ringMesh = new THREE.Mesh(
@@ -1956,7 +2311,36 @@ export function buildHeroRig(
   auraRing.visible = false;
   root.add(auraRing);
 
-  // Empty hidden group (octahedral crystal motes removed cleanly per user request)
+  const ultOrbitalSpheres = new THREE.Group();
+  ultOrbitalSpheres.position.y = 1.05;
+  const ultMat = new THREE.MeshBasicMaterial({
+    color: heroId === 'paladin' ? 0xff4d5c : heroId === 'saint' ? 0xffe26e : 0x6ac0ff,
+  });
+  for (let i = 0; i < 3; i++) {
+    const sph = new THREE.Mesh(new THREE.OctahedronGeometry(0.085, 0), ultMat);
+    const a = (i * Math.PI * 2) / 3;
+    sph.position.set(Math.cos(a) * 0.68, 0, Math.sin(a) * 0.68);
+    ultOrbitalSpheres.add(sph);
+  }
+  ultOrbitalSpheres.visible = false;
+  root.add(ultOrbitalSpheres);
+
+  const debuffRing = new THREE.Mesh(
+    new THREE.RingGeometry(0.76, 0.92, 28),
+    new THREE.MeshBasicMaterial({
+      color: 0x52d669,
+      transparent: true,
+      opacity: 0,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    })
+  );
+  debuffRing.rotation.x = -Math.PI / 2;
+  debuffRing.position.y = 0.035;
+  debuffRing.visible = false;
+  root.add(debuffRing);
+
+  // Empty hidden group
   const pauseRuneGroup = new THREE.Group();
   const pauseRuneCrystals: THREE.Mesh[] = [];
   pauseRuneGroup.visible = false;
@@ -1987,6 +2371,7 @@ export function buildHeroRig(
     braidMid,
     braidTip,
     saintHaloPivot,
+    saintPrayerCircle,
     saintAuraLight,
     paladinSwordLight,
     paladinSwordRuneMat,
@@ -2001,12 +2386,17 @@ export function buildHeroRig(
     grimoireRunes,
     grimoireOpenness: 0,
     weaponPivot,
+    signatureWeaponGroup,
+    universalWeaponMeshes,
+    equippedUniversalWeapon: null,
     shieldPivot,
     weaponDissolve: 1,
     weaponDissolveRing,
     weaponDissolveMotes,
     weaponContourSprites,
     auraRing,
+    ultOrbitalSpheres,
+    debuffRing,
     pauseRuneGroup,
     pauseRuneCrystals,
     contactShadow,
@@ -2017,6 +2407,41 @@ export function buildHeroRig(
     lastShieldKnockIdx: 0,
     jointStage: {},
   };
+}
+
+export function setHeroUniversalWeapon(rig: HeroRig, weaponId: UniversalWeaponId | null): void {
+  rig.equippedUniversalWeapon = weaponId;
+  rig.signatureWeaponGroup.visible = weaponId === null;
+  for (const [k, grp] of Object.entries(rig.universalWeaponMeshes)) {
+    if (grp) grp.visible = k === weaponId;
+  }
+}
+
+export function setHeroUltReadyVisual(rig: HeroRig, ready: boolean, time: number): void {
+  rig.ultOrbitalSpheres.visible = ready;
+  if (ready) {
+    rig.ultOrbitalSpheres.rotation.y = time * 3.1;
+    rig.ultOrbitalSpheres.position.y = 1.05 + Math.sin(time * 2.8) * 0.08;
+  }
+}
+
+export function setHeroDebuffVisual(rig: HeroRig, debuffType: ZoneDefinition['debuffType'], time: number): void {
+  if (debuffType === 'none') {
+    rig.debuffRing.visible = false;
+    return;
+  }
+  rig.debuffRing.visible = true;
+  const mat = rig.debuffRing.material as THREE.MeshBasicMaterial;
+  const col =
+    debuffType === 'miasma'
+      ? 0x56d869
+      : debuffType === 'curse'
+      ? 0x6ad6d1
+      : debuffType === 'corrosion'
+      ? 0xe89642
+      : 0xe83b58;
+  mat.color.setHex(col);
+  mat.opacity = 0.24 + Math.sin(time * 4.5) * 0.1;
 }
 
 export function attachGlbToHeroRig(rig: HeroRig, glb: LoadedGlbHero): void {
@@ -2070,10 +2495,12 @@ export interface HeroAnimParams {
 function updateGrimoireVisuals(
   rig: HeroRig,
   targetOpen: number,
+  emitBlueRunes: boolean,
   snapFast: boolean,
   time: number,
   dt: number
 ): void {
+  if (!rig.grimoireGroup) return;
   const speed = snapFast ? 26 : 6.8;
   rig.grimoireOpenness = THREE.MathUtils.damp(rig.grimoireOpenness, targetOpen, speed, dt);
   const open = rig.grimoireOpenness;
@@ -2082,27 +2509,31 @@ function updateGrimoireVisuals(
     rig.grimoireLeftPivot.rotation.z = THREE.MathUtils.lerp(-1.52, -0.22, open);
     rig.grimoireRightPivot.rotation.z = THREE.MathUtils.lerp(1.52, 0.22, open);
   }
-  if (rig.grimoireGroup) {
-    rig.grimoireGroup.position.x = THREE.MathUtils.lerp(-0.28, -0.36, open);
-    rig.grimoireGroup.position.y = THREE.MathUtils.lerp(0.18, 0.34, open) + Math.sin(time * 2.1) * 0.025 * open;
-    rig.grimoireGroup.position.z = THREE.MathUtils.lerp(0.18, 0.34, open);
-    rig.grimoireGroup.rotation.y = THREE.MathUtils.lerp(0.05, 0.38, open);
-  }
+  rig.grimoireGroup.visible = open > 0.03 || targetOpen > 0.01;
+  const scale = THREE.MathUtils.clamp(0.32 + open * 0.68, 0.01, 1.0);
+  rig.grimoireGroup.scale.setScalar(scale);
+  rig.grimoireGroup.position.x = THREE.MathUtils.lerp(-0.28, -0.44, open);
+  rig.grimoireGroup.position.y = THREE.MathUtils.lerp(0.24, 0.36, open) + Math.sin(time * 2.1) * 0.025 * open;
+  rig.grimoireGroup.position.z = THREE.MathUtils.lerp(0.24, 0.40, open);
+  rig.grimoireGroup.rotation.x = THREE.MathUtils.lerp(0.18, 0.42, open);
+  rig.grimoireGroup.rotation.y = THREE.MathUtils.lerp(0.12, 0.34, open);
+  rig.grimoireGroup.rotation.z = -0.08 * open;
+
   if (rig.grimoireGlowPlane) {
-    (rig.grimoireGlowPlane.material as THREE.MeshBasicMaterial).opacity = open * 0.78;
+    (rig.grimoireGlowPlane.material as THREE.MeshBasicMaterial).opacity = emitBlueRunes ? open * 0.78 : 0;
   }
   if (rig.grimoireRunes) {
     for (let i = 0; i < rig.grimoireRunes.length; i++) {
       const rm = rig.grimoireRunes[i];
-      const mat = rm.material as THREE.MeshBasicMaterial;
-      mat.opacity = open > 0.14 ? open * 0.92 : 0;
-      const prog = (time * 0.68 + i / rig.grimoireRunes.length) % 1;
-      const ang = time * 1.95 + (i * Math.PI * 2) / rig.grimoireRunes.length;
-      const rad = 0.08 + prog * 0.28;
-      rm.position.set(Math.cos(ang) * rad, 0.08 + prog * 0.72 * open, Math.sin(ang) * rad);
-      rm.rotation.y = time * 2.4 + i * 0.7;
-      rm.rotation.z = Math.sin(time * 1.5 + i) * 0.25;
-      rm.scale.setScalar(Math.max(0.01, Math.sin(prog * Math.PI) * open * 1.15));
+      const mat = rm.material as THREE.SpriteMaterial;
+      mat.opacity = emitBlueRunes && open > 0.08 ? open * 0.96 : 0;
+      rm.visible = emitBlueRunes && open > 0.08;
+      if (!rm.visible) continue;
+      const prog = (time * 0.55 + i / rig.grimoireRunes.length) % 1;
+      const ang = time * 1.7 + (i * Math.PI * 2) / rig.grimoireRunes.length;
+      const rad = 0.07 + prog * 0.22;
+      rm.position.set(Math.cos(ang) * rad, 0.10 + prog * 0.60 * open, Math.sin(ang) * rad);
+      rm.scale.setScalar(Math.max(0.02, (0.14 + Math.sin(prog * Math.PI) * 0.11) * open));
     }
   }
 }
@@ -2123,16 +2554,16 @@ function updateWeaponDissolveVisuals(
   rig.shieldPivot.scale.setScalar(1);
 
   const showHeld = res.value > 0.34;
-  for (const ch of rig.weaponPivot.children) {
-    const isContour = rig.weaponContourSprites.some((cs) => cs.sprite === ch);
-    if (!isContour) ch.visible = showHeld;
+  rig.signatureWeaponGroup.visible = showHeld && rig.equippedUniversalWeapon === null;
+  for (const [uid, uGrp] of Object.entries(rig.universalWeaponMeshes)) {
+    if (uGrp) uGrp.visible = showHeld && rig.equippedUniversalWeapon === uid;
   }
   for (const ch of rig.shieldPivot.children) {
     const isContour = rig.weaponContourSprites.some((cs) => cs.sprite === ch);
-    if (!isContour) ch.visible = showHeld;
+    if (!isContour && ch !== rig.grimoireGroup) ch.visible = showHeld;
   }
   rig.weaponPivot.visible = showHeld || res.ringActive;
-  rig.shieldPivot.visible = showHeld || res.ringActive;
+  rig.shieldPivot.visible = showHeld || res.ringActive || Boolean(rig.grimoireGroup?.visible);
 
   // 2B-style floating back mount ring hovers subtly behind Paladin's cloak in showcase/pause and docks stowed sword when hidden
   if (rig.backMountGroup) {
@@ -2143,7 +2574,7 @@ function updateWeaponDissolveVisuals(
         rig.backMountRing.rotation.z = time * 0.32;
       }
       if (rig.stowedSwordGroup) {
-        const dockAmount = 1 - res.value;
+        const dockAmount = rig.equippedUniversalWeapon ? 0 : 1 - res.value;
         rig.stowedSwordGroup.visible = dockAmount > 0.28;
         if (rig.stowedSwordGroup.visible) {
           const s = THREE.MathUtils.clamp((dockAmount - 0.25) / 0.5, 0.72, 1);
@@ -2226,7 +2657,13 @@ export function animateHeroRig(rig: HeroRig, p: HeroAnimParams): void {
   } else {
     rig.poseElapsed += dt;
   }
-  const poseEnv = computePoseEnvelope(rig.poseElapsed, 0.9);
+  const poseEnv = computePoseEnvelope(rig.poseElapsed, 0.14);
+
+  // Astrologer ONLY: Grimoire & BLUE runes activate ONLY in astro_tome_float pose AND character selection (party)!
+  const astroRuneActive =
+    p.heroId === 'astrologer' &&
+    (party !== undefined ? party === 'in' || party === 'pose' : Boolean(p.inPause) && emote === 'astro_tome_float');
+  updateGrimoireVisuals(rig, astroRuneActive ? 1 : 0, astroRuneActive, party === 'out', p.time, dt);
 
   const inShowcase = Boolean(p.inPause) || party !== undefined;
   let wantsWeapon = p.inPause ? heroUsesWeaponInPose(p.heroId, emote) : true;
@@ -2240,13 +2677,39 @@ export function animateHeroRig(rig: HeroRig, p: HeroAnimParams): void {
   const runeFlare = bladeInspectSample ? bladeInspectSample.runeFlare * poseEnv : 0;
   updateWeaponDissolveVisuals(rig, wantsWeapon, inShowcase, runeFlare, p.time, dt);
 
-  // Saint glowing halo & warm aura pulse
+  // Saint sacred floor circle during Prayer Clasp + subtle halo
+  const saintPrayerSample =
+    p.heroId === 'saint' && p.inPause && emote === 'saint_prayer_clasp'
+      ? computeSaintPrayerCycle(rig.poseElapsed)
+      : null;
+  if (rig.saintPrayerCircle) {
+    const showCircle = saintPrayerSample !== null && saintPrayerSample.claspBlend > 0.02;
+    rig.saintPrayerCircle.visible = showCircle;
+    if (showCircle && saintPrayerSample) {
+      const cScale = 0.72 + saintPrayerSample.claspBlend * 0.30 + Math.sin(p.time * 2.4) * 0.025;
+      rig.saintPrayerCircle.scale.set(cScale, cScale, 1);
+      rig.saintPrayerCircle.rotation.z = p.time * 0.35;
+      (rig.saintPrayerCircle.material as THREE.MeshBasicMaterial).opacity =
+        0.92 * saintPrayerSample.claspBlend * poseEnv;
+    }
+  }
   if (rig.saintHaloPivot) {
-    rig.saintHaloPivot.rotation.z = p.time * 0.45;
-    rig.saintHaloPivot.position.y = 0.24 + Math.sin(p.time * 2.1) * 0.014;
+    const showHalo =
+      Boolean(p.inCombat) ||
+      p.ultTimer > 0 ||
+      emote === 'saint_crosier_blessing' ||
+      emote === 'saint_staff_ward' ||
+      (saintPrayerSample !== null && saintPrayerSample.haloBlend > 0.08);
+    rig.saintHaloPivot.visible = showHalo;
+    if (showHalo) {
+      const hScale = saintPrayerSample ? Math.max(0.45, saintPrayerSample.haloBlend) : 1;
+      rig.saintHaloPivot.scale.setScalar(hScale);
+      rig.saintHaloPivot.rotation.z = p.time * 0.45;
+      rig.saintHaloPivot.position.y = 0.24 + Math.sin(p.time * 2.1) * 0.014;
+    }
   }
   if (rig.saintAuraLight) {
-    rig.saintAuraLight.intensity = 0.82 + Math.sin(p.time * 2.6) * 0.16 + (p.ultTimer > 0 ? 1.4 : 0);
+    rig.saintAuraLight.intensity = 0.40 + Math.sin(p.time * 2.6) * 0.08 + (p.ultTimer > 0 ? 0.9 : 0);
   }
 
   // Crystals & flat disc shadow removed from Astral Space
@@ -2259,18 +2722,6 @@ export function animateHeroRig(rig: HeroRig, p: HeroAnimParams): void {
     rig.astrolabeRings[1].rotation.y = -p.time * 1.9;
     rig.astrolabeRings[1].rotation.z = p.time * 1.0;
   }
-
-  // Grimoire logic: opens smoothly on selection (Saint & Astrologer), snaps shut sharply when deselected!
-  const grimoireShouldBeOpen =
-    party !== undefined
-      ? party === 'in' || party === 'pose'
-      : p.heroId === 'saint'
-      ? Boolean(p.inCombat) ||
-        emote === 'saint_grimoire_study' ||
-        emote === 'saint_crosier_blessing' ||
-        (p.flourishTimer ?? 0) > 0
-      : p.speedRatio > 0.05 || emote === 'astro_tome_float' || emote === 'astro_orb_conjur' || (p.flourishTimer ?? 0) > 0;
-  updateGrimoireVisuals(rig, grimoireShouldBeOpen ? 1 : 0, party === 'out', p.time, dt);
 
   if (rig.glbHero) {
     if (rig.glbHero.mixer && p.dt) {
@@ -2303,10 +2754,12 @@ export function animateHeroRig(rig: HeroRig, p: HeroAnimParams): void {
   let tHeadY = idleSway * 0.045;
 
   let tLArmX = -0.06 + slowWave * 0.022;
+  let tLArmY = 0;
   let tLArmZ = p.heroId === 'paladin' ? -0.15 : -0.1;
   let tLElbowX = -0.22;
 
   let tRArmX = -0.08 - slowWave * 0.022;
+  let tRArmY = 0;
   let tRArmZ = p.heroId === 'paladin' ? 0.15 : 0.1;
   let tRElbowX = p.heroId === 'paladin' ? -0.26 : -0.24;
 
@@ -2320,7 +2773,7 @@ export function animateHeroRig(rig: HeroRig, p: HeroAnimParams): void {
   let tRKneeX = 0.04;
   let tRAnkleX = -0.04;
 
-  let tWpnX = 0.32;
+  let tWpnX = p.heroId === 'saint' ? 0.05 : 0.32;
   let tWpnY = 0;
   let tWpnZ = 0;
   let extraCapeBillow = 0;
@@ -2364,6 +2817,28 @@ export function animateHeroRig(rig: HeroRig, p: HeroAnimParams): void {
       tRKneeX = 0.14;
       extraCapeBillow = 0.42;
     }
+  } else if (p.heroId === 'astrologer' && p.ultTimer > 0) {
+    // Mona Stellaris Phantasm cosmic domain casting pose: ethereal levitation + sweeping constellation gesture
+    dampRate = 11.5;
+    const hover = Math.sin(p.time * 5.2) * 0.06;
+    const sweep = Math.sin(p.time * 4.0) * 0.24;
+    tHipY = rig.baseHipY + 0.22 + hover;
+    tTorsoX = -0.14;
+    tTorsoY = Math.sin(p.time * 2.8) * 0.18;
+    tHeadX = -0.18;
+    tHeadY = -tTorsoY * 0.45;
+    tLArmX = -1.25 + sweep;
+    tLArmZ = -0.58;
+    tLElbowX = -0.32;
+    tRArmX = -1.35 - sweep;
+    tRArmZ = 0.56;
+    tRElbowX = -0.28;
+    tWpnX = -0.12;
+    tLLegX = 0.18;
+    tLKneeX = 0.34;
+    tRLegX = -0.14;
+    tRKneeX = 0.18;
+    extraCapeBillow = 0.58;
   } else if (party !== undefined) {
     dampRate = party === 'out' ? 8.5 : 5.2;
     if (party === 'in' || party === 'pose') {
@@ -2391,9 +2866,11 @@ export function animateHeroRig(rig: HeroRig, p: HeroAnimParams): void {
         tTorsoX = -0.015;
         tHeadY = -tTorsoY * 0.55 + idleSway * 0.04;
         tHeadX = -0.02;
-        tRArmX = -0.22;
-        tRArmZ = 0.18;
-        tRElbowX = -0.44;
+        // Hold crosier staff majestically upright (gripped slightly above center)
+        tRArmX = -0.36;
+        tRArmZ = 0.20;
+        tRElbowX = -1.04;
+        tWpnX = 0.06;
         tLArmX = -0.12;
         tLArmZ = -0.12;
         tLElbowX = -0.32;
@@ -2401,26 +2878,26 @@ export function animateHeroRig(rig: HeroRig, p: HeroAnimParams): void {
         tLKneeX = 0.08;
         tRLegX = 0.06;
         tRKneeX = 0.04;
-        tWpnX = 0.18;
       } else {
         tTorsoY = -0.1 * poseEnv;
         tHeadY = 0.12 * poseEnv;
         tLArmX = -0.52;
         tLArmZ = -0.16;
         tLElbowX = -0.78;
-        tRArmX = -0.38;
+        tRArmX = -0.44;
         tRArmZ = 0.22;
-        tRElbowX = -0.54;
+        tRElbowX = -0.96;
+        tWpnX = 0.08;
       }
       if (party === 'in' && (p.switchTimer ?? 0) > 0) {
         const pulseIn = Math.sin(((p.switchTimer ?? 0) / 0.75) * Math.PI);
-        tRArmX -= 0.25 * pulseIn;
-        tRElbowX -= 0.2 * pulseIn;
+        tRArmX -= 0.22 * pulseIn;
+        tRElbowX -= 0.14 * pulseIn;
       }
     }
   } else if (p.speedRatio < 0.04 && (p.inPause || emote !== 'idle')) {
     // 6 Distinct Slow, Human-Fluid Story Idle Animations per Character (Zero jerks, zero magnet bob!)
-    dampRate = 3.8;
+    dampRate = 6.2;
     const wave = Math.sin(localT * 0.95) * 0.055 * poseEnv;
 
     if (emote === 'paladin_visor_watch') {
@@ -2507,53 +2984,81 @@ export function animateHeroRig(rig: HeroRig, p: HeroAnimParams): void {
       tRLegX = 0.16 * poseEnv;
       tRKneeX = 0.14 * poseEnv;
     } else if (emote === 'saint_prayer_clasp') {
-      tTorsoX = 0.05 * poseEnv;
-      tHeadX = 0.14 * poseEnv + breath * 0.015;
-      tLArmX = -0.44 * poseEnv;
-      tLArmZ = 0.20;
-      tLElbowX = -0.92 * poseEnv;
-      tRArmX = -0.44 * poseEnv;
-      tRArmZ = -0.20;
-      tRElbowX = -0.92 * poseEnv;
-    } else if (emote === 'saint_grimoire_study') {
-      tTorsoY = 0.18 * poseEnv;
-      tHeadY = 0.24 * poseEnv;
-      tHeadX = 0.16 * poseEnv + wave * 0.25;
-      tLArmX = -0.44 * poseEnv;
-      tLArmZ = -0.18;
-      tLElbowX = -0.68 * poseEnv;
-      tRArmX = -0.46 * poseEnv + wave * 0.3;
-      tRArmZ = -0.12;
-      tRElbowX = -0.78 * poseEnv;
+      const sp = saintPrayerSample ?? computeSaintPrayerCycle(localT);
+      const b = sp.claspBlend * poseEnv;
+      dampRate = 9.0;
+      tHipZ = 0.012 * b;
+      tTorsoX = 0.05 * b + breath * 0.014;
+      tHeadX = sp.bowPitch * poseEnv + breath * 0.012;
+      // Cleanly clasp palms together in front of chest while golden circle illuminates floor
+      tLArmX = THREE.MathUtils.lerp(-0.10, -0.96 + sp.pulseWave, b);
+      tLArmY = THREE.MathUtils.lerp(0, 0.98, b);
+      tLArmZ = THREE.MathUtils.lerp(-0.14, -0.04, b);
+      tLElbowX = THREE.MathUtils.lerp(-0.28, -1.22 - sp.pulseWave, b);
+      tRArmX = THREE.MathUtils.lerp(-0.10, -0.96 + sp.pulseWave, b);
+      tRArmY = THREE.MathUtils.lerp(0, -0.98, b);
+      tRArmZ = THREE.MathUtils.lerp(0.14, 0.04, b);
+      tRElbowX = THREE.MathUtils.lerp(-0.28, -1.22 - sp.pulseWave, b);
+    } else if (emote === 'saint_benediction_gaze') {
+      const sb = computeSaintBenedictionCycle(localT);
+      const b = sb.blessingBlend * poseEnv;
+      dampRate = 4.0;
+      tHipZ = -0.016 * b;
+      tTorsoY = -0.14 * b;
+      tTorsoX = 0.02 * b + breath * 0.012;
+      tHeadY = sb.headTiltY * poseEnv;
+      tHeadX = -0.03 + breath * 0.01;
+      tLArmX = THREE.MathUtils.lerp(-0.12, -0.26, b);
+      tLArmZ = -0.14;
+      tLElbowX = THREE.MathUtils.lerp(-0.28, -0.52, b);
+      tRArmX = THREE.MathUtils.lerp(-0.12, -0.76 + sb.breathWave, b);
+      tRArmY = THREE.MathUtils.lerp(0, -0.36, b);
+      tRArmZ = THREE.MathUtils.lerp(0.12, 0.16, b);
+      tRElbowX = THREE.MathUtils.lerp(-0.28, -0.86 - sb.breathWave, b);
     } else if (emote === 'saint_capelet_smooth') {
-      tHipZ = -0.025 * poseEnv;
-      tTorsoY = -0.14 * poseEnv;
+      const poise = Math.sin(localT * 0.82) * poseEnv;
+      tHipZ = -0.022 * poseEnv;
+      tTorsoY = -0.16 * poseEnv + poise * 0.04;
       tHeadY = 0.22 * poseEnv;
-      tHeadX = -0.04;
-      tRArmX = -0.48 * poseEnv + wave * 0.35;
-      tRArmZ = 0.16;
-      tRElbowX = -0.84 * poseEnv;
-      tLArmX = -0.14;
-      tLElbowX = -0.34;
+      tHeadX = -0.04 + breath * 0.012;
+      tRArmX = -0.58 * poseEnv + poise * 0.12;
+      tRArmY = -0.35 * poseEnv;
+      tRArmZ = 0.18;
+      tRElbowX = -0.88 * poseEnv + poise * 0.10;
+      tLArmX = -0.12;
+      tLArmZ = -0.14;
+      tLElbowX = -0.30;
     } else if (emote === 'saint_crosier_blessing') {
-      tTorsoY = -0.1 * poseEnv;
-      tHeadX = -0.1 * poseEnv + breath * 0.015;
-      tRArmX = -0.95 * poseEnv + wave * 0.28;
-      tRArmZ = 0.2;
-      tRElbowX = -0.45 * poseEnv;
-      tWpnX = 0.24;
-      tLArmX = -0.22;
-      tLElbowX = -0.45;
+      // Hold magical crosier staff upright around middle/upper grip, sweeping gently forward in benediction (NOT sword thrust!)
+      const sc = computeSaintCrosierCycle(localT);
+      const lift = sc.raiseBlend * poseEnv;
+      dampRate = 4.0;
+      tTorsoY = THREE.MathUtils.lerp(0.04, -0.12, lift);
+      tTorsoX = -0.02 * lift;
+      tHeadX = THREE.MathUtils.lerp(0, -0.07, lift) + breath * 0.015;
+      tHeadY = THREE.MathUtils.lerp(0, 0.10, lift);
+      tRArmX = THREE.MathUtils.lerp(-0.26, -0.52, lift) + sc.sweepWave * poseEnv;
+      tRArmZ = THREE.MathUtils.lerp(0.18, 0.22, lift);
+      tRElbowX = THREE.MathUtils.lerp(-1.02, -0.96, lift);
+      tWpnX = THREE.MathUtils.lerp(0.02, 0.14, lift);
+      tWpnY = 0.18 * lift + sc.sweepWave * 0.45 * poseEnv;
+      tLArmX = -0.34 * poseEnv;
+      tLArmZ = -0.16;
+      tLElbowX = -0.58 * poseEnv;
     } else if (emote === 'saint_staff_ward') {
-      tHipZ = 0.022 * poseEnv;
-      tTorsoY = 0.12 * poseEnv;
-      tHeadY = -0.12 * poseEnv;
-      tRArmX = -0.34 * poseEnv;
-      tRArmZ = 0.26;
-      tRElbowX = -0.58 * poseEnv;
-      tWpnX = 0.92;
-      tLArmX = -0.14;
-      tLElbowX = -0.32;
+      // Plant magic staff vertically beside her with hand at upper-middle grip
+      tHipZ = 0.020 * poseEnv;
+      tTorsoY = -0.12 * poseEnv;
+      tHeadY = 0.12 * poseEnv;
+      tHeadX = -0.03 + breath * 0.012;
+      tRArmX = -0.36 * poseEnv;
+      tRArmZ = 0.20;
+      tRElbowX = -1.08 * poseEnv;
+      tWpnX = -0.06;
+      tWpnY = 0.0;
+      tLArmX = -0.16;
+      tLArmZ = -0.14;
+      tLElbowX = -0.34;
     } else if (emote === 'astro_brim_adjust') {
       tTorsoY = 0.12 * poseEnv;
       tHeadY = -0.16 * poseEnv;
@@ -2564,13 +3069,20 @@ export function animateHeroRig(rig: HeroRig, p: HeroAnimParams): void {
       tLArmX = -0.16;
       tLElbowX = -0.38;
     } else if (emote === 'astro_tome_float') {
-      tTorsoY = 0.2 * poseEnv;
-      tHeadY = 0.26 * poseEnv;
-      tHeadX = 0.12 * poseEnv;
-      tLArmX = -0.54 * poseEnv;
-      tLElbowX = -0.82 * poseEnv;
-      tRArmX = -0.42 * poseEnv + wave * 0.4;
-      tRElbowX = -0.68 * poseEnv;
+      const at = computeAstroTomeCycle(localT);
+      const b = at.openBlend * poseEnv;
+      dampRate = 8.6;
+      tTorsoY = 0.22 * b;
+      tHeadY = (0.24 + at.headScan) * poseEnv;
+      tHeadX = 0.08 * b;
+      tLArmX = -0.56 * b;
+      tLArmY = 0.12 * b;
+      tLArmZ = -0.32 * b - 0.08;
+      tLElbowX = -0.78 * b;
+      tRArmX = -0.92 * b + at.traceWave * 0.7 * poseEnv;
+      tRArmY = -0.28 * b;
+      tRArmZ = 0.16 * b + 0.08;
+      tRElbowX = -0.72 * b;
     } else if (emote === 'astro_ether_trace') {
       tTorsoX = -0.04;
       tHeadX = -0.06;
@@ -2584,17 +3096,18 @@ export function animateHeroRig(rig: HeroRig, p: HeroAnimParams): void {
     } else if (emote === 'astro_orb_conjur') {
       tTorsoY = -0.14 * poseEnv;
       tHeadY = -0.18 * poseEnv;
-      tRArmX = -0.64 * poseEnv;
-      tRElbowX = -0.78 * poseEnv;
+      tRArmX = -0.48 * poseEnv;
+      tRElbowX = -0.96 * poseEnv;
+      tWpnX = 0.06;
       tWpnY = Math.sin(localT * 1.2) * 0.28 * poseEnv;
       tLArmX = -0.28;
       tLElbowX = -0.52;
     } else if (emote === 'astro_staff_channel') {
       tTorsoX = -0.06;
       tHeadX = -0.12 * poseEnv;
-      tRArmX = -1.04 * poseEnv + wave * 0.25;
-      tRElbowX = -0.38;
-      tWpnX = 0.18;
+      tRArmX = -0.78 * poseEnv + wave * 0.2;
+      tRElbowX = -0.72 * poseEnv;
+      tWpnX = 0.04;
       tLArmX = -0.48 * poseEnv;
       tLElbowX = -0.72 * poseEnv;
     } else {
@@ -2687,10 +3200,12 @@ export function animateHeroRig(rig: HeroRig, p: HeroAnimParams): void {
   rig.head.rotation.y = dampTwoStage(js, 'headY', rig.head.rotation.y, tHeadY, dampRate, dt);
 
   rig.leftArm.rotation.x = dampTwoStage(js, 'lArmX', rig.leftArm.rotation.x, tLArmX, dampRate, dt);
+  rig.leftArm.rotation.y = dampTwoStage(js, 'lArmY', rig.leftArm.rotation.y, tLArmY, dampRate, dt);
   rig.leftArm.rotation.z = dampTwoStage(js, 'lArmZ', rig.leftArm.rotation.z, tLArmZ, dampRate, dt);
   rig.leftElbow.rotation.x = dampTwoStage(js, 'lElbX', rig.leftElbow.rotation.x, tLElbowX, dampRate, dt);
 
   rig.rightArm.rotation.x = dampTwoStage(js, 'rArmX', rig.rightArm.rotation.x, tRArmX, dampRate, dt);
+  rig.rightArm.rotation.y = dampTwoStage(js, 'rArmY', rig.rightArm.rotation.y, tRArmY, dampRate, dt);
   rig.rightArm.rotation.z = dampTwoStage(js, 'rArmZ', rig.rightArm.rotation.z, tRArmZ, dampRate, dt);
   rig.rightElbow.rotation.x = dampTwoStage(js, 'rElbX', rig.rightElbow.rotation.x, tRElbowX, dampRate, dt);
 
@@ -2732,13 +3247,13 @@ export function animateHeroRig(rig: HeroRig, p: HeroAnimParams): void {
     const wave0 = Math.sin(p.time * 2.5) * (0.03 + p.speedRatio * 0.06);
     const wave1 = Math.sin(p.time * 2.5 - 0.85) * (0.04 + p.speedRatio * 0.09);
     const wave2 = Math.sin(p.time * 2.5 - 1.7) * (0.05 + p.speedRatio * 0.11);
-    rig.braidPivot.rotation.x = THREE.MathUtils.damp(rig.braidPivot.rotation.x, 0.12 + speedLift + wave0, 9, dt);
+    rig.braidPivot.rotation.x = THREE.MathUtils.damp(rig.braidPivot.rotation.x, 0.28 + speedLift + wave0, 9, dt);
     rig.braidPivot.rotation.z = THREE.MathUtils.damp(rig.braidPivot.rotation.z, -tTorsoY * 0.5 + idleSway * 0.04, 8, dt);
     if (rig.braidMid) {
-      rig.braidMid.rotation.x = THREE.MathUtils.damp(rig.braidMid.rotation.x, 0.06 + speedLift * 0.5 + wave1, 9, dt);
+      rig.braidMid.rotation.x = THREE.MathUtils.damp(rig.braidMid.rotation.x, -0.18 + speedLift * 0.4 + wave1, 9, dt);
     }
     if (rig.braidTip) {
-      rig.braidTip.rotation.x = THREE.MathUtils.damp(rig.braidTip.rotation.x, 0.05 + wave2, 9, dt);
+      rig.braidTip.rotation.x = THREE.MathUtils.damp(rig.braidTip.rotation.x, -0.05 + wave2, 9, dt);
     }
   }
 

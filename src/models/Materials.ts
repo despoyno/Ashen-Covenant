@@ -1,7 +1,11 @@
-import * as THREE from 'three/webgpu';
+import * as THREE from 'three';
 
 export interface ProceduralTexturePack {
   stoneFloor: THREE.CanvasTexture;
+  swampFloor: THREE.CanvasTexture;
+  graveyardFloor: THREE.CanvasTexture;
+  templeFloor: THREE.CanvasTexture;
+  throneFloor: THREE.CanvasTexture;
   carvedStone: THREE.CanvasTexture;
   woodGrain: THREE.CanvasTexture;
   metalBrushed: THREE.CanvasTexture;
@@ -18,6 +22,7 @@ export interface ProceduralTexturePack {
   saintFace: THREE.CanvasTexture;
   saintCloth: THREE.CanvasTexture;
   astroFace: THREE.CanvasTexture;
+  templePaintings: THREE.CanvasTexture[];
   dispose: () => void;
 }
 
@@ -27,6 +32,7 @@ function createAnimeFaceTexture(
   eyeDeepHex: string,
   browHex: string,
   blushHex: string,
+  lipHex: string,
   maxAnisotropy: number
 ): THREE.CanvasTexture {
   const c = document.createElement('canvas');
@@ -38,111 +44,311 @@ function createAnimeFaceTexture(
   ctx.fillStyle = skinHex;
   ctx.fillRect(0, 0, 512, 512);
 
-  // Soft jaw & temple ambient shading
-  const jawGrad = ctx.createRadialGradient(256, 260, 50, 256, 285, 200);
-  jawGrad.addColorStop(0, 'rgba(255,255,255,0.03)');
-  jawGrad.addColorStop(0.65, 'rgba(0,0,0,0)');
-  jawGrad.addColorStop(1, 'rgba(120,75,62,0.22)');
+  // Soft jaw, cheekbone & temple ambient contour shading
+  const jawGrad = ctx.createRadialGradient(256, 255, 42, 256, 285, 205);
+  jawGrad.addColorStop(0, 'rgba(255,248,242,0.06)');
+  jawGrad.addColorStop(0.58, 'rgba(0,0,0,0)');
+  jawGrad.addColorStop(1, 'rgba(116,70,58,0.28)');
   ctx.fillStyle = jawGrad;
   ctx.fillRect(0, 0, 512, 512);
 
-  // Subtle rosy cheeks
-  for (const cx of [204, 308]) {
-    const blush = ctx.createRadialGradient(cx, 304, 3, cx, 304, 28);
+  // Subtle nose bridge & forehead soft specular highlight
+  const bridgeGrad = ctx.createLinearGradient(256, 212, 256, 305);
+  bridgeGrad.addColorStop(0, 'rgba(255,248,242,0.0)');
+  bridgeGrad.addColorStop(0.45, 'rgba(255,248,242,0.12)');
+  bridgeGrad.addColorStop(1, 'rgba(255,248,242,0.0)');
+  ctx.fillStyle = bridgeGrad;
+  ctx.beginPath();
+  ctx.ellipse(256, 268, 7, 36, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Subtle rosy cheeks with soft highlight dot
+  for (const cx of [203, 309]) {
+    const blush = ctx.createRadialGradient(cx, 302, 2, cx, 302, 30);
     blush.addColorStop(0, blushHex);
     blush.addColorStop(1, 'rgba(255,140,140,0)');
     ctx.fillStyle = blush;
-    ctx.fillRect(cx - 30, 274, 60, 60);
+    ctx.fillRect(cx - 32, 270, 64, 64);
+
+    ctx.fillStyle = 'rgba(255, 238, 234, 0.16)';
+    ctx.beginPath();
+    ctx.ellipse(cx + (cx < 256 ? 4 : -4), 295, 5.5, 3, 0, 0, Math.PI * 2);
+    ctx.fill();
   }
 
-  // Expressive stylized anime eyes (front center x = 256, y = 264)
+  // Expressive high-detail anime eyes (front center x = 256, y = 263)
   for (const side of [-1, 1]) {
     const ex = 256 + side * 31;
-    const ey = 264;
+    const ey = 263;
 
     // Soft upper eyelid shadow
-    ctx.fillStyle = 'rgba(120, 76, 66, 0.24)';
+    ctx.fillStyle = 'rgba(115, 70, 60, 0.28)';
     ctx.beginPath();
-    ctx.ellipse(ex, ey - 4, 20, 17, 0, Math.PI, 0);
+    ctx.ellipse(ex, ey - 4.5, 21, 18, 0, Math.PI, 0);
     ctx.fill();
 
-    // Sclera
-    ctx.fillStyle = '#f5f1ee';
+    // Delicate double-eyelid crease line above eye
+    ctx.strokeStyle = 'rgba(116, 68, 56, 0.58)';
+    ctx.lineWidth = 2.0;
     ctx.beginPath();
-    ctx.ellipse(ex, ey, 17, 15.5, side * -0.05, 0, Math.PI * 2);
+    ctx.moveTo(ex - side * 16, ey - 15.5);
+    ctx.quadraticCurveTo(ex, ey - 24, ex + side * 18, ey - 14);
+    ctx.stroke();
+
+    // Sclera with subtle top shadow
+    ctx.fillStyle = '#faf6f3';
+    ctx.beginPath();
+    ctx.ellipse(ex, ey, 19, 17.5, side * -0.05, 0, Math.PI * 2);
     ctx.fill();
 
-    // Iris gradient
-    const irisGrad = ctx.createLinearGradient(ex, ey - 13, ex, ey + 13);
-    irisGrad.addColorStop(0, eyeDeepHex);
-    irisGrad.addColorStop(0.58, eyeHex);
-    irisGrad.addColorStop(1, '#cfd7e3');
+    ctx.save();
+    ctx.beginPath();
+    ctx.ellipse(ex, ey, 19, 17.5, side * -0.05, 0, Math.PI * 2);
+    ctx.clip();
+
+    // Sclera upper shadow band
+    ctx.fillStyle = 'rgba(136, 134, 158, 0.30)';
+    ctx.fillRect(ex - 22, ey - 18, 44, 9);
+
+    // Rich multi-stop iris gradient + limbal outer ring
+    const irisX = ex - side * 1.4;
+    const irisY = ey + 0.8;
+    const irisGrad = ctx.createRadialGradient(irisX, irisY + 3, 2, irisX, irisY, 15.5);
+    irisGrad.addColorStop(0, eyeHex);
+    irisGrad.addColorStop(0.55, eyeDeepHex);
+    irisGrad.addColorStop(0.86, eyeDeepHex);
+    irisGrad.addColorStop(1, '#12141e');
     ctx.fillStyle = irisGrad;
     ctx.beginPath();
-    ctx.ellipse(ex - side * 1.5, ey + 0.5, 11.5, 13.5, 0, 0, Math.PI * 2);
+    ctx.ellipse(irisX, irisY, 13.0, 15.0, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    // Pupil
-    ctx.fillStyle = '#181a22';
+    // Luminous lower iris crescent
+    ctx.fillStyle = 'rgba(235, 246, 255, 0.44)';
     ctx.beginPath();
-    ctx.ellipse(ex - side * 1.5, ey + 0.5, 5.4, 6.8, 0, 0, Math.PI * 2);
+    ctx.ellipse(irisX, irisY + 7.2, 8.4, 4.6, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    // Specular anime catchlights
+    // Fine radial iris striations
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.18)';
+    ctx.lineWidth = 1.1;
+    for (let r = 0; r < 10; r++) {
+      const a = (r * Math.PI * 2) / 10;
+      ctx.beginPath();
+      ctx.moveTo(irisX + Math.cos(a) * 4.5, irisY + Math.sin(a) * 5.2);
+      ctx.lineTo(irisX + Math.cos(a) * 11.4, irisY + Math.sin(a) * 13.0);
+      ctx.stroke();
+    }
+
+    // Crisp dark pupil
+    ctx.fillStyle = '#10121c';
+    ctx.beginPath();
+    ctx.ellipse(irisX, irisY - 0.3, 5.8, 7.2, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Primary, secondary & glint specular catchlights
     ctx.fillStyle = '#ffffff';
     ctx.beginPath();
-    ctx.arc(ex - side * 1.5 - 4.5, ey - 4.8, 3.8, 0, Math.PI * 2);
-    ctx.arc(ex - side * 1.5 + 3.5, ey + 5.2, 1.8, 0, Math.PI * 2);
+    ctx.arc(irisX - 4.8, irisY - 5.6, 4.2, 0, Math.PI * 2);
+    ctx.arc(irisX + 3.8, irisY + 5.2, 2.1, 0, Math.PI * 2);
+    ctx.arc(irisX + 5.2, irisY - 3.8, 1.3, 0, Math.PI * 2);
     ctx.fill();
+    ctx.restore();
 
-    // Crisp upper eyelash arch with subtle outer wing
-    ctx.strokeStyle = '#241d19';
-    ctx.lineWidth = 4.5;
+    // Crisp tapered upper eyelash arch with corner wing & tiny lash accents
+    ctx.strokeStyle = '#181211';
+    ctx.lineWidth = 5.4;
     ctx.lineCap = 'round';
     ctx.beginPath();
-    ctx.moveTo(ex - side * 18, ey + 2);
-    ctx.quadraticCurveTo(ex, ey - 18, ex + side * 19.5, ey - 3.5);
+    ctx.moveTo(ex - side * 20, ey + 2.5);
+    ctx.quadraticCurveTo(ex, ey - 20.5, ex + side * 22.5, ey - 4.5);
     ctx.stroke();
 
-    // Delicate lower lash hint
-    ctx.strokeStyle = 'rgba(58, 44, 40, 0.55)';
-    ctx.lineWidth = 1.8;
+    ctx.lineWidth = 2.6;
     ctx.beginPath();
-    ctx.moveTo(ex - side * 11, ey + 14.5);
-    ctx.quadraticCurveTo(ex, ey + 16.5, ex + side * 12, ey + 13);
+    ctx.moveTo(ex + side * 19, ey - 6.5);
+    ctx.lineTo(ex + side * 24.5, ey - 10.5);
     ctx.stroke();
 
-    // Eyebrow
+    // Delicate lower lash line
+    ctx.strokeStyle = 'rgba(46, 32, 30, 0.72)';
+    ctx.lineWidth = 2.0;
+    ctx.beginPath();
+    ctx.moveTo(ex - side * 12, ey + 15.8);
+    ctx.quadraticCurveTo(ex, ey + 18.2, ex + side * 13.5, ey + 14.2);
+    ctx.stroke();
+
+    // Tapered expressive eyebrow
     ctx.strokeStyle = browHex;
-    ctx.lineWidth = 3.0;
+    ctx.lineWidth = 3.8;
     ctx.beginPath();
-    ctx.moveTo(ex - side * 15, ey - 24);
-    ctx.quadraticCurveTo(ex, ey - 30, ex + side * 16, ey - 25);
+    ctx.moveTo(ex - side * 16.5, ey - 26);
+    ctx.quadraticCurveTo(ex - side * 1, ey - 32.5, ex + side * 18, ey - 27);
     ctx.stroke();
   }
 
-  // Subtle nose shadow
-  ctx.fillStyle = 'rgba(150, 96, 80, 0.52)';
+  // Soft nose contour shadow & delicate highlight dot
+  ctx.fillStyle = 'rgba(136, 78, 66, 0.56)';
   ctx.beginPath();
-  ctx.moveTo(254.5, 300);
-  ctx.lineTo(258, 308);
-  ctx.lineTo(253.5, 310);
+  ctx.moveTo(254.6, 298);
+  ctx.lineTo(259.2, 308);
+  ctx.lineTo(253.0, 310);
   ctx.closePath();
   ctx.fill();
+  ctx.fillStyle = 'rgba(255, 245, 238, 0.45)';
+  ctx.beginPath();
+  ctx.arc(255.8, 303.5, 1.8, 0, Math.PI * 2);
+  ctx.fill();
 
-  // Gentle warm smile
-  ctx.strokeStyle = '#a8635a';
-  ctx.lineWidth = 2.6;
+  // Sculpted two-tone anime lips with soft parting & highlight
+  ctx.fillStyle = lipHex;
+  ctx.beginPath();
+  ctx.ellipse(256, 336.5, 12.5, 4.4, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.strokeStyle = '#7e3b38';
+  ctx.lineWidth = 2.8;
   ctx.lineCap = 'round';
   ctx.beginPath();
-  ctx.moveTo(243, 334);
-  ctx.quadraticCurveTo(256, 340.5, 269, 334);
+  ctx.moveTo(243, 334.5);
+  ctx.quadraticCurveTo(256, 338.8, 269, 334.5);
   ctx.stroke();
+
+  ctx.fillStyle = 'rgba(255, 232, 228, 0.45)';
+  ctx.beginPath();
+  ctx.ellipse(256, 337.2, 4.2, 1.2, 0, 0, Math.PI * 2);
+  ctx.fill();
 
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = maxAnisotropy;
   return tex;
+}
+
+function createTempleFrescoTextures(maxAnisotropy: number): THREE.CanvasTexture[] {
+  const specs = [
+    { bg0: '#1c1528', bg1: '#2e223d', accent: '#e5b856', accent2: '#fff2be', motif: 'seraph' },
+    { bg0: '#181928', bg1: '#262942', accent: '#75a6f0', accent2: '#f0cc6c', motif: 'eclipse' },
+    { bg0: '#261420', bg1: '#3b1e2e', accent: '#d95462', accent2: '#e8c47a', motif: 'oath' },
+  ] as const;
+
+  return specs.map((spec) => {
+    const c = document.createElement('canvas');
+    c.width = 256;
+    c.height = 384;
+    const ctx = c.getContext('2d')!;
+
+    const bg = ctx.createLinearGradient(0, 0, 0, 384);
+    bg.addColorStop(0, spec.bg0);
+    bg.addColorStop(1, spec.bg1);
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, 256, 384);
+
+    // Subtle plaster weathering cracks & aged stone patina
+    for (let i = 0; i < 160; i++) {
+      ctx.fillStyle = i % 2 === 0 ? 'rgba(255,240,210,0.03)' : 'rgba(8,6,12,0.16)';
+      ctx.fillRect((i * 53) % 250, (i * 89) % 378, 3 + (i % 5), 2 + (i % 4));
+    }
+
+    // Ornate gilded gothic arch border
+    ctx.strokeStyle = spec.accent;
+    ctx.lineWidth = 6;
+    ctx.strokeRect(12, 12, 232, 360);
+    ctx.strokeStyle = spec.accent2;
+    ctx.lineWidth = 2;
+    ctx.strokeRect(20, 20, 216, 344);
+
+    ctx.beginPath();
+    ctx.moveTo(32, 120);
+    ctx.quadraticCurveTo(32, 36, 128, 30);
+    ctx.quadraticCurveTo(224, 36, 224, 120);
+    ctx.lineTo(224, 352);
+    ctx.lineTo(32, 352);
+    ctx.closePath();
+    ctx.strokeStyle = spec.accent;
+    ctx.lineWidth = 3;
+    ctx.stroke();
+
+    // Central fresco motif
+    ctx.save();
+    ctx.translate(128, 178);
+    if (spec.motif === 'seraph') {
+      const halo = ctx.createRadialGradient(0, -45, 4, 0, -45, 76);
+      halo.addColorStop(0, 'rgba(255,235,165,0.68)');
+      halo.addColorStop(1, 'rgba(255,235,165,0)');
+      ctx.fillStyle = halo;
+      ctx.beginPath();
+      ctx.arc(0, -45, 76, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.strokeStyle = spec.accent2;
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.arc(0, -52, 36, 0, Math.PI * 2);
+      ctx.stroke();
+
+      // Spread wings & figure silhouette
+      ctx.fillStyle = spec.accent;
+      ctx.beginPath();
+      ctx.moveTo(0, -28);
+      ctx.quadraticCurveTo(-78, -56, -86, 18);
+      ctx.quadraticCurveTo(-45, 2, -16, 16);
+      ctx.lineTo(-22, 118);
+      ctx.lineTo(22, 118);
+      ctx.lineTo(16, 16);
+      ctx.quadraticCurveTo(45, 2, 86, 18);
+      ctx.quadraticCurveTo(78, -56, 0, -28);
+      ctx.fill();
+
+      ctx.fillStyle = spec.accent2;
+      ctx.beginPath();
+      ctx.arc(0, -52, 14, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (spec.motif === 'eclipse') {
+      // Twin eclipse & cathedral spires
+      ctx.strokeStyle = spec.accent2;
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.arc(0, -68, 42, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.fillStyle = '#11121e';
+      ctx.beginPath();
+      ctx.arc(8, -68, 32, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = spec.accent;
+      for (const sx of [-42, 0, 42]) {
+        const h = sx === 0 ? 115 : 85;
+        ctx.beginPath();
+        ctx.moveTo(sx - 16, 125);
+        ctx.lineTo(sx, 125 - h);
+        ctx.lineTo(sx + 16, 125);
+        ctx.closePath();
+        ctx.fill();
+      }
+    } else {
+      // Sacred sword & crimson astral seal
+      ctx.strokeStyle = spec.accent;
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.arc(0, -10, 62, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.strokeStyle = spec.accent2;
+      ctx.lineWidth = 5;
+      ctx.beginPath();
+      ctx.moveTo(0, -110);
+      ctx.lineTo(0, 120);
+      ctx.moveTo(-40, -45);
+      ctx.lineTo(40, -45);
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = maxAnisotropy;
+    return tex;
+  });
 }
 
 export function createProceduralTextures(maxAnisotropy: number): ProceduralTexturePack {
@@ -180,6 +386,143 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
   stoneFloor.wrapT = THREE.RepeatWrapping;
   stoneFloor.repeat.set(16, 16);
   stoneFloor.anisotropy = maxAnisotropy;
+
+  // 1b. Zone 2 Swamp Mire Floor Texture (mossy peat mud + damp mire patches)
+  const swampCanvas = document.createElement('canvas');
+  swampCanvas.width = 512;
+  swampCanvas.height = 512;
+  const swctx = swampCanvas.getContext('2d')!;
+  swctx.fillStyle = '#242a1b';
+  swctx.fillRect(0, 0, 512, 512);
+  for (let i = 0; i < 42; i++) {
+    const px = ((i * 137) % 512);
+    const py = ((i * 223) % 512);
+    const r = 24 + (i % 5) * 14;
+    const g = swctx.createRadialGradient(px, py, 4, px, py, r);
+    g.addColorStop(0, i % 3 === 0 ? 'rgba(66, 98, 42, 0.42)' : 'rgba(26, 38, 19, 0.48)');
+    g.addColorStop(1, 'rgba(36, 42, 27, 0)');
+    swctx.fillStyle = g;
+    swctx.fillRect(px - r, py - r, r * 2, r * 2);
+  }
+  for (let i = 0; i < 280; i++) {
+    swctx.fillStyle = i % 2 === 0 ? 'rgba(84, 114, 48, 0.22)' : 'rgba(18, 22, 14, 0.28)';
+    swctx.fillRect((i * 73) % 510, (i * 151) % 510, 4 + (i % 6), 2 + (i % 4));
+  }
+  const swampFloor = new THREE.CanvasTexture(swampCanvas);
+  swampFloor.colorSpace = THREE.SRGBColorSpace;
+  swampFloor.wrapS = THREE.RepeatWrapping;
+  swampFloor.wrapT = THREE.RepeatWrapping;
+  swampFloor.repeat.set(14, 14);
+  swampFloor.anisotropy = maxAnisotropy;
+
+  // 1c. Zone 3 Graveyard Ash & Slate Flagstones
+  const graveCanvas = document.createElement('canvas');
+  graveCanvas.width = 512;
+  graveCanvas.height = 512;
+  const grctx = graveCanvas.getContext('2d')!;
+  grctx.fillStyle = '#26252b';
+  grctx.fillRect(0, 0, 512, 512);
+  for (let r = 0; r < 8; r++) {
+    const off = (r % 2) * 32;
+    for (let c = -1; c < 9; c++) {
+      const gx = c * 64 + off;
+      const gy = r * 64;
+      const v = 38 + ((r * 13 + c * 29) % 16);
+      grctx.fillStyle = `rgb(${v}, ${v}, ${v + 5})`;
+      grctx.fillRect(gx + 3, gy + 3, 58, 58);
+      if ((r + c) % 3 === 0) {
+        grctx.strokeStyle = 'rgba(16, 15, 20, 0.55)';
+        grctx.lineWidth = 2;
+        grctx.beginPath();
+        grctx.moveTo(gx + 8, gy + 12);
+        grctx.lineTo(gx + 34, gy + 38);
+        grctx.lineTo(gx + 52, gy + 48);
+        grctx.stroke();
+      }
+    }
+  }
+  for (let i = 0; i < 18; i++) {
+    const ax = (i * 113) % 512;
+    const ay = (i * 197) % 512;
+    const ag = grctx.createRadialGradient(ax, ay, 4, ax, ay, 56);
+    ag.addColorStop(0, 'rgba(130, 128, 142, 0.22)');
+    ag.addColorStop(1, 'rgba(38, 37, 43, 0)');
+    grctx.fillStyle = ag;
+    grctx.fillRect(ax - 56, ay - 56, 112, 112);
+  }
+  const graveyardFloor = new THREE.CanvasTexture(graveCanvas);
+  graveyardFloor.colorSpace = THREE.SRGBColorSpace;
+  graveyardFloor.wrapS = THREE.RepeatWrapping;
+  graveyardFloor.wrapT = THREE.RepeatWrapping;
+  graveyardFloor.repeat.set(16, 16);
+  graveyardFloor.anisotropy = maxAnisotropy;
+
+  // 1d. Zone 4 Ancestor Temple Engraved Marble Tiles
+  const templeCanvas = document.createElement('canvas');
+  templeCanvas.width = 512;
+  templeCanvas.height = 512;
+  const tmctx = templeCanvas.getContext('2d')!;
+  tmctx.fillStyle = '#292638';
+  tmctx.fillRect(0, 0, 512, 512);
+  for (let r = 0; r < 4; r++) {
+    for (let c = 0; c < 4; c++) {
+      const tx = c * 128;
+      const ty = r * 128;
+      const v = (r + c) % 2 === 0 ? 48 : 40;
+      tmctx.fillStyle = `rgb(${v + 4}, ${v}, ${v + 18})`;
+      tmctx.fillRect(tx + 3, ty + 3, 122, 122);
+      tmctx.strokeStyle = 'rgba(204, 162, 82, 0.34)';
+      tmctx.lineWidth = 2;
+      tmctx.strokeRect(tx + 12, ty + 12, 104, 104);
+      tmctx.beginPath();
+      tmctx.moveTo(tx + 64, ty + 20);
+      tmctx.lineTo(tx + 108, ty + 64);
+      tmctx.lineTo(tx + 64, ty + 108);
+      tmctx.lineTo(tx + 20, ty + 64);
+      tmctx.closePath();
+      tmctx.stroke();
+    }
+  }
+  const templeFloor = new THREE.CanvasTexture(templeCanvas);
+  templeFloor.colorSpace = THREE.SRGBColorSpace;
+  templeFloor.wrapS = THREE.RepeatWrapping;
+  templeFloor.wrapT = THREE.RepeatWrapping;
+  templeFloor.repeat.set(10, 10);
+  templeFloor.anisotropy = maxAnisotropy;
+
+  // 1e. Zone 5 Plague Throne Hall Obsidian & Crimson Marble
+  const throneCanvas = document.createElement('canvas');
+  throneCanvas.width = 512;
+  throneCanvas.height = 512;
+  const thctx = throneCanvas.getContext('2d')!;
+  thctx.fillStyle = '#15101d';
+  thctx.fillRect(0, 0, 512, 512);
+  for (let r = 0; r < 4; r++) {
+    for (let c = 0; c < 4; c++) {
+      const tx = c * 128;
+      const ty = r * 128;
+      thctx.fillStyle = (r + c) % 2 === 0 ? '#1d1429' : '#171021';
+      thctx.fillRect(tx + 2, ty + 2, 124, 124);
+      thctx.strokeStyle = 'rgba(176, 48, 76, 0.36)';
+      thctx.lineWidth = 2;
+      thctx.strokeRect(tx + 8, ty + 8, 112, 112);
+    }
+  }
+  thctx.strokeStyle = 'rgba(195, 58, 86, 0.22)';
+  thctx.lineWidth = 2.5;
+  for (let v = 0; v < 10; v++) {
+    const sy = v * 52;
+    thctx.beginPath();
+    thctx.moveTo(0, sy);
+    thctx.bezierCurveTo(160, sy + 28, 340, sy - 24, 512, sy + 12);
+    thctx.stroke();
+  }
+  const throneFloor = new THREE.CanvasTexture(throneCanvas);
+  throneFloor.colorSpace = THREE.SRGBColorSpace;
+  throneFloor.wrapS = THREE.RepeatWrapping;
+  throneFloor.wrapT = THREE.RepeatWrapping;
+  throneFloor.repeat.set(10, 10);
+  throneFloor.anisotropy = maxAnisotropy;
 
   // 2. Carved gothic stone for pillars & obelisks
   const stoneCanvas = document.createElement('canvas');
@@ -428,15 +771,17 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
     rc.height = 128;
     const rx = rc.getContext('2d')!;
     rx.clearRect(0, 0, 128, 128);
-    const rg = rx.createRadialGradient(64, 64, 6, 64, 64, 58);
-    rg.addColorStop(0, 'rgba(255, 240, 175, 0.52)');
-    rg.addColorStop(0.6, 'rgba(244, 198, 92, 0.16)');
-    rg.addColorStop(1, 'rgba(244, 198, 92, 0)');
+    const rg = rx.createRadialGradient(64, 64, 8, 64, 64, 60);
+    rg.addColorStop(0, 'rgba(155, 226, 255, 0.72)');
+    rg.addColorStop(0.55, 'rgba(68, 162, 255, 0.28)');
+    rg.addColorStop(1, 'rgba(32, 108, 224, 0)');
     rx.fillStyle = rg;
     rx.fillRect(0, 0, 128, 128);
 
-    rx.strokeStyle = '#fff5cf';
-    rx.lineWidth = 6;
+    rx.shadowColor = 'rgba(82, 184, 255, 0.95)';
+    rx.shadowBlur = 10;
+    rx.strokeStyle = '#e8f7ff';
+    rx.lineWidth = 7.5;
     rx.lineCap = 'round';
     rx.lineJoin = 'round';
     rx.beginPath();
@@ -684,26 +1029,33 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
   saintCloth.colorSpace = THREE.SRGBColorSpace;
   saintCloth.anisotropy = maxAnisotropy;
 
-  // 11. Stylized Anime Faces for Saint & Astrologer
+  // 11. Stylized High-Detail Anime Faces for Saint & Astrologer
   const saintFace = createAnimeFaceTexture(
     '#e8cbb9',
-    '#748494',
-    '#414c59',
+    '#7990a6',
+    '#3d4d63',
     '#8b7252',
-    'rgba(225, 125, 118, 0.38)',
+    'rgba(225, 125, 118, 0.40)',
+    'rgba(204, 120, 114, 0.48)',
     maxAnisotropy
   );
   const astroFace = createAnimeFaceTexture(
     '#e4c7c0',
-    '#5e8ef0',
-    '#2a469c',
-    '#3e3760',
-    'rgba(205, 118, 155, 0.34)',
+    '#5294f2',
+    '#23439c',
+    '#342f59',
+    'rgba(205, 118, 155, 0.36)',
+    'rgba(196, 110, 130, 0.46)',
     maxAnisotropy
   );
+  const templePaintings = createTempleFrescoTextures(maxAnisotropy);
 
   return {
     stoneFloor,
+    swampFloor,
+    graveyardFloor,
+    templeFloor,
+    throneFloor,
     carvedStone,
     woodGrain,
     metalBrushed,
@@ -720,8 +1072,13 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
     saintFace,
     saintCloth,
     astroFace,
+    templePaintings,
     dispose: () => {
       stoneFloor.dispose();
+      swampFloor.dispose();
+      graveyardFloor.dispose();
+      templeFloor.dispose();
+      throneFloor.dispose();
       carvedStone.dispose();
       woodGrain.dispose();
       metalBrushed.dispose();
@@ -738,6 +1095,7 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
       saintFace.dispose();
       saintCloth.dispose();
       astroFace.dispose();
+      templePaintings.forEach((p) => p.dispose());
     },
   };
 }

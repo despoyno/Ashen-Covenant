@@ -1,4 +1,4 @@
-import * as THREE from 'three/webgpu';
+import * as THREE from 'three';
 import type { InputDevice } from '../core/types';
 
 export interface InputState {
@@ -17,6 +17,7 @@ export interface InputState {
   clickWorldPressed: boolean;
   ultPressed: boolean;
   pausePressed: boolean;
+  quickSavePressed: boolean;
   zoomDelta: number;
   activeInput: InputDevice;
 }
@@ -31,6 +32,7 @@ export class InputManager {
   private clickWorldQueued = false;
   private ultQueued = false;
   private pauseQueued = false;
+  private quickSaveQueued = false;
   private zoomQueued = 0;
   private prevGamepadUlt = false;
   private prevGamepadDash = false;
@@ -203,12 +205,14 @@ export class InputManager {
     const clickWorldPressed = this.clickWorldQueued;
     const ultPressed = this.ultQueued;
     const pausePressed = this.pauseQueued;
+    const quickSavePressed = this.quickSaveQueued;
     const zoomDelta = this.zoomQueued;
     this.dashQueued = false;
     this.interactQueued = false;
     this.clickWorldQueued = false;
     this.ultQueued = false;
     this.pauseQueued = false;
+    this.quickSaveQueued = false;
     this.zoomQueued = 0;
 
     return {
@@ -227,6 +231,7 @@ export class InputManager {
       clickWorldPressed,
       ultPressed,
       pausePressed,
+      quickSavePressed,
       zoomDelta,
       activeInput: this.activeInput,
     };
@@ -240,6 +245,7 @@ export class InputManager {
     this.clickWorldQueued = false;
     this.ultQueued = false;
     this.pauseQueued = false;
+    this.quickSaveQueued = false;
     this.zoomQueued = 0;
   }
 

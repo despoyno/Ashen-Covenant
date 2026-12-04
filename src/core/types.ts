@@ -4,6 +4,13 @@ export type SkinMode = 'default' | 'halloween';
 export type InputDevice = 'kbm' | 'gamepad';
 export type GamePhase = 'HUB' | 'PLAYING' | 'PAUSED' | 'LEVEL_UP' | 'CHEST' | 'CUTSCENE' | 'GAMEOVER' | 'VICTORY';
 
+export type UniversalWeaponId =
+  | 'oath_halberd'
+  | 'mire_trident'
+  | 'grave_scythe'
+  | 'ancestral_sunlance'
+  | 'void_scepter';
+
 export type SecondaryWeaponId =
   | 'shurikens'
   | 'aegis'
@@ -146,6 +153,8 @@ export interface DifficultyDefinition {
   spawnRateMult: number;
   bulletHellIntensity: number;
   goldMult: number;
+  xpMult: number;
+  matMult: number;
 }
 
 export interface UpgradeChoice {
@@ -155,6 +164,7 @@ export interface UpgradeChoice {
   maxLevel: number;
   canEvolve?: boolean;
   evolved?: boolean;
+  rarity?: 'common' | 'rare' | 'epic' | 'evolved';
 }
 
 export type PauseEmoteKind =
@@ -167,7 +177,7 @@ export type PauseEmoteKind =
   | 'paladin_shield_brace'
   | 'saint_serene_vigil'
   | 'saint_prayer_clasp'
-  | 'saint_grimoire_study'
+  | 'saint_benediction_gaze'
   | 'saint_capelet_smooth'
   | 'saint_crosier_blessing'
   | 'saint_staff_ward'
@@ -178,6 +188,33 @@ export type PauseEmoteKind =
   | 'astro_orb_conjur'
   | 'astro_staff_channel';
 export type PartyAnimState = 'idle' | 'in' | 'pose' | 'out';
+
+export interface ActiveRunSnapshot {
+  savedAt: number;
+  heroId: HeroId;
+  zoneId: number;
+  difficulty: number;
+  runTime: number;
+  runLevel: number;
+  xp: number;
+  xpToNext: number;
+  hp: number;
+  kills: number;
+  runGold: number;
+  ultCharge: number;
+  flowMult: number;
+  flowProgress: number;
+  falseLivesUsed: number;
+  storyRelicClaimed: boolean;
+  playerX: number;
+  playerZ: number;
+  primaryWeaponLevel: number;
+  primaryEvolved: boolean;
+  secondaryWeapons: Partial<Record<SecondaryWeaponId, number>>;
+  secondaryEvolved: Partial<Record<SecondaryWeaponId, boolean>>;
+  passives: Partial<Record<PassiveId, number>>;
+  runMaterials: Record<'plague_bone' | 'void_shard' | 'cursed_iron' | 'astral_dust', number>;
+}
 
 export interface SaveData {
   gold: number;
@@ -191,26 +228,49 @@ export interface SaveData {
   ultCutsceneEnabled: boolean;
   halloweenOverride: 'auto' | 'on' | 'off';
   soundVolume: number;
+  musicVolume: number;
+  sfxVolume: number;
   fpsLimit: 60 | 120 | 240 | 0; // 0 = uncapped native Hz
+  lowVfx: boolean;
+  shadowsEnabled: boolean;
+  waterShadersEnabled: boolean;
+  aimMode: 'cursor' | 'movement';
+  dashToCursor: boolean;
+  hapticsEnabled: boolean;
   metaUpgrades: Record<'hp' | 'speed' | 'damage' | 'crit' | 'magnet' | 'armor', number>;
   zoneRelics: Record<number, number>; // zoneId (2..5) -> level 0..5
   heroRelics: Record<HeroId, number>; // hero relic level 0..5
   materials: Record<'plague_bone' | 'void_shard' | 'cursed_iron' | 'astral_dust', number>;
   craftedGear: string[];
   equippedGear: string[];
+  craftedUniversalWeapons: UniversalWeaponId[];
+  equippedUniversalWeapon: UniversalWeaponId | null;
+  unlockedArtifacts: string[];
+  equippedArtifacts: string[];
+  totalKills: number;
+  boss1Defeated: boolean;
+  cursesEnabled: boolean;
+  shopRotationSeed: number;
+  shopPurchasedIds: string[];
   clearedZonesBulletHell: number[];
   unlockedZones: number[];
+  visitedZones: number[];
+  defeatedBosses: EnemyType[];
   bestiary: Record<string, BestiaryProgress>;
 }
 
 export interface SaveSlotMeta {
   slotId: number;
   empty: boolean;
+  isAutosave?: boolean;
   savedAt?: number;
   heroId?: HeroId;
   zoneId?: number;
   gold?: number;
   totalUpgrades?: number;
+  runTime?: number;
+  runLevel?: number;
+  activeRun?: ActiveRunSnapshot | null;
   data?: SaveData;
 }
 
@@ -222,6 +282,7 @@ export interface PauseStatsSummary {
   cooldownMult: number;
   projectileSpeedMult: number;
   durationMult: number;
+  areaMult: number;
   critChance: number;
   critMult: number;
   pickupRadius: number;
@@ -244,8 +305,14 @@ export interface HudSnapshot {
   undeadState: boolean;
   ultCharge: number; // 0..100
   dashCooldownRatio: number; // 0 = ready, 1 = cooling down
+  spaceAbilityKey: string;
+  canQuickSave: boolean;
   arcaneSurgeTimer: number; // >0 when Obelisk buff active
   storyRelicClaimed: boolean;
+  flowMult: number; // 1.0 .. 4.0 Bloodlust/Flow multiplier
+  flowProgress: number; // 0 .. 1 fill toward decay/peak
+  cursesEnabled: boolean;
+  equippedUniversalWeapon: UniversalWeaponId | null;
   cameraZoom: number; // 0.14 (close-up) .. 1.45 (wide)
   pauseEmote: PauseEmoteKind;
   pauseStats: PauseStatsSummary;
@@ -290,7 +357,13 @@ export interface HudSnapshot {
   storyLoreKey: string | null;
   cutsceneTextKey: string | null;
   activeDebuffWarning: string | null;
+  activeDebuffType: ZoneDefinition['debuffType'];
   physicsBackend: string;
   graphicsBackend: string;
   fps: number;
+  enemyCount: number;
+  playerX: number;
+  playerZ: number;
+  debugTimeScale: number;
+  narrativeKey: string | null;
 }

@@ -1,4 +1,5 @@
 import type { HeroDefinition, HeroId, PassiveId, SaveData } from './types';
+import { ARTIFACTS, UNIVERSAL_WEAPONS } from '../systems/CraftingSystem';
 
 export const HERO_DEFINITIONS: Record<HeroId, HeroDefinition> = {
   paladin: {
@@ -59,6 +60,7 @@ export interface ComputedPlayerStats {
   cooldownMult: number;
   projectileSpeedMult: number;
   durationMult: number;
+  areaMult: number;
   critChance: number;
   critMult: number;
   pickupRadius: number;
@@ -80,6 +82,11 @@ export function computePlayerStats(
   let gearSpeed = 0;
   let gearArmor = 0;
   let gearCrit = 0;
+  let gearArea = 0;
+  let gearHp = 0;
+  let gearMagnet = 0;
+  let gearCooldown = 0;
+
   for (const g of save.equippedGear) {
     if (g === 'iron_sigil') gearArmor += 3;
     if (g === 'blood_charm') gearDmg += 0.12;
@@ -87,8 +94,31 @@ export function computePlayerStats(
     if (g === 'void_lens') gearCrit += 0.07;
   }
 
+  // Universal Weapon Stat Contributions
+  if (save.equippedUniversalWeapon) {
+    const uWpn = UNIVERSAL_WEAPONS.find((w) => w.id === save.equippedUniversalWeapon);
+    if (uWpn) {
+      gearDmg += uWpn.damageBonus;
+      gearArea += uWpn.areaBonus;
+      gearCrit += uWpn.critBonus;
+      gearCooldown += uWpn.cooldownBonus;
+    }
+  }
+
+  // Unlocked & Equipped Artifacts
+  for (const artId of save.equippedArtifacts ?? []) {
+    if (!(save.unlockedArtifacts ?? []).includes(artId)) continue;
+    const art = ARTIFACTS.find((a) => a.id === artId);
+    if (!art) continue;
+    gearDmg += art.damageBonus ?? 0;
+    gearArea += art.areaBonus ?? 0;
+    gearSpeed += art.speedBonus ?? 0;
+    gearHp += art.hpBonus ?? 0;
+    gearMagnet += art.magnetBonus ?? 0;
+  }
+
   const maxHp = Math.round(
-    (base.maxHp + meta.hp * 20 + relicLvl * 15) * (1 + (passives.max_hp ?? 0) * 0.15)
+    (base.maxHp + meta.hp * 20 + relicLvl * 15 + gearHp) * (1 + (passives.max_hp ?? 0) * 0.15)
   );
   const moveSpeed =
     base.moveSpeed *
@@ -97,14 +127,15 @@ export function computePlayerStats(
   const damageMult =
     base.damageMult *
     (1 + meta.damage * 0.08 + gearDmg + relicLvl * 0.06 + (passives.damage ?? 0) * 0.12);
-  const cooldownMult = Math.max(0.4, 1 - (passives.cooldown ?? 0) * 0.08);
+  const cooldownMult = Math.max(0.35, 1 - (passives.cooldown ?? 0) * 0.08 - gearCooldown);
   const projectileSpeedMult = 1 + (passives.projectile_speed ?? 0) * 0.12;
   const durationMult = 1 + (passives.duration ?? 0) * 0.15;
+  const areaMult = 1 + gearArea + (passives.duration ?? 0) * 0.07;
   const critChance = Math.min(
     1.75,
     base.critChance + meta.crit * 0.03 + gearCrit + (passives.crit_chance ?? 0) * 0.07
   );
-  const pickupRadius = base.pickupRadius + meta.magnet * 0.65 + (passives.magnet ?? 0) * 0.9;
+  const pickupRadius = base.pickupRadius + meta.magnet * 0.65 + gearMagnet + (passives.magnet ?? 0) * 0.9;
   const regenPerSec = (passives.regen ?? 0) * 1.4;
   const extraCount = Math.min(3, passives.extra_count ?? 0);
   const falseLives = Math.min(5, passives.false_life ?? 0);
@@ -117,6 +148,7 @@ export function computePlayerStats(
     cooldownMult,
     projectileSpeedMult,
     durationMult,
+    areaMult,
     critChance,
     critMult: base.critMult,
     pickupRadius,

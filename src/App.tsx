@@ -1,7 +1,8 @@
 import React, { Component, useCallback, useEffect, useRef, useState } from 'react';
 import type { HudSnapshot, PauseEmoteKind, SaveData, UpgradeChoice } from './core/types';
-import { createNewGameSave, loadSave, persistSave } from './core/SaveManager';
+import { createNewGameSave, loadAutosave, loadSave, loadSlotEntry, persistSave, saveToSlot } from './core/SaveManager';
 import { GameEngine, type HubScreenMode } from './game/GameEngine';
+import type { MenuTrackId } from './systems/AudioSystem';
 import { getDefaultPauseIdle } from './models/HeroAnimConfig';
 import type { ShowcaseItemKey, ShowcaseWeaponKey } from './models/WeaponShowcaseModels';
 import { HubView } from './ui/HubView';
@@ -23,13 +24,13 @@ class AppErrorBoundary extends Component<{ children: React.ReactNode }, Boundary
     if (this.state.error) {
       return (
         <div className="flex h-screen w-screen flex-col items-center justify-center bg-[#0b0b0f] p-6 text-center text-[#e7e2da]">
-          <h1 className="font-display text-2xl font-bold text-[#f3c978]">Project: Void Breach</h1>
+          <h1 className="font-display text-2xl font-bold text-[#d8bb83]">Пепел Завета</h1>
           <p className="mt-3 max-w-lg text-sm text-[#b5ada0]">
             Ошибка инициализации интерфейса: {this.state.error.message}
           </p>
           <button
             onClick={() => window.location.reload()}
-            className="mt-5 rounded-lg bg-[#c9953b] px-5 py-2 text-sm font-semibold text-[#0b0b0f]"
+            className="co-btn-gold mt-5 px-5 py-2 text-sm font-semibold uppercase tracking-wider"
           >
             Перезагрузить
           </button>
@@ -98,6 +99,21 @@ function GameShell() {
     handleUpdateSave((prev) => ({ ...prev, invulnerable: !prev.invulnerable }));
   }, [handleUpdateSave]);
 
+  const handleToggleDebugMode = useCallback(() => {
+    handleUpdateSave((prev) => ({ ...prev, showDebugControls: !prev.showDebugControls }));
+  }, [handleUpdateSave]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'F9') {
+        e.preventDefault();
+        handleToggleDebugMode();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [handleToggleDebugMode]);
+
   const handleSelectDraft = useCallback((choice: UpgradeChoice) => {
     engineRef.current?.selectDraftChoice(choice);
   }, []);
@@ -122,8 +138,8 @@ function GameShell() {
     engineRef.current?.rotateHubPreview(deltaRad);
   }, []);
 
-  const handleZoomPreview = useCallback((delta: number) => {
-    engineRef.current?.zoomHubPreview(delta);
+  const handleMenuTrackChange = useCallback((track: MenuTrackId) => {
+    engineRef.current?.setMenuMusicTrack(track);
   }, []);
 
   const handleUiClick = useCallback(() => {
@@ -146,7 +162,7 @@ function GameShell() {
       {/* Fallback message if WebGPU/WebGL is disabled in browser */}
       {webglError && (
         <div className="pointer-events-none absolute inset-0 z-[2] flex items-center justify-center p-6">
-          <div className="max-w-md rounded-xl border border-[#c9953b]/40 bg-[#12131c]/95 p-5 text-center">
+          <div className="co-panel max-w-md p-5 text-center">
             <div className="font-display text-lg font-bold text-[#f3c978]">WebGPU / WebGL недоступен</div>
             <p className="mt-2 text-xs text-[#b5ada0]">{webglError}</p>
           </div>
@@ -155,6 +171,9 @@ function GameShell() {
 
       {/* 2D Floating Damage Numbers projection layer */}
       <div ref={damageOverlayRef} className="pointer-events-none absolute inset-0 overflow-hidden z-[5]" />
+
+      {/* Subtle Dark Fantasy Surface Grain */}
+      <div className="df-grain fixed inset-0 z-[40]" aria-hidden="true" />
 
       {/* UI Overlays */}
       {(!snap || snap.phase === 'HUB') && (
@@ -167,7 +186,6 @@ function GameShell() {
           onSetConstellationMode={handleSetConstellationMode}
           onSetInspectWeapon={handleSetInspectWeapon}
           onRotatePreview={handleRotatePreview}
-          onZoomPreview={handleZoomPreview}
           onUiClick={handleUiClick}
           onUiHover={handleUiHover}
           onForgeSound={handleForgeSound}
@@ -175,6 +193,23 @@ function GameShell() {
           onCyclePauseEmote={(dir) => engineRef.current?.triggerNextPauseEmote(dir)}
           onSelectPauseEmote={(poseId) => engineRef.current?.setPauseEmote(poseId)}
           onSetShopAudio={(active) => engineRef.current?.setShopForgeAudio(active)}
+          onMenuTrackChange={handleMenuTrackChange}
+          onLoadActiveRunSlot={(slotId) => {
+            const entry = loadSlotEntry(slotId);
+            if (!entry) return;
+            setSave(entry.save);
+            if (entry.activeRun) {
+              engineRef.current?.loadActiveRun(entry.save, entry.activeRun);
+            } else {
+              engineRef.current?.syncSave(entry.save);
+            }
+          }}
+          onLoadAutosave={() => {
+            const loaded = loadAutosave();
+            if (!loaded) return;
+            setSave(loaded);
+            engineRef.current?.syncSave(loaded);
+          }}
         />
       )}
 
@@ -187,6 +222,14 @@ function GameShell() {
             onToggleInvuln={handleToggleInvuln}
             onJumpWave={(sec) => engineRef.current?.jumpToWaveTime(sec)}
             onAdjustZoom={(delta) => engineRef.current?.adjustCameraZoom(delta)}
+            onDebugLevelUp={(levels) => engineRef.current?.debugLevelUp(levels)}
+            onDebugFillUlt={() => engineRef.current?.debugFillUlt()}
+            onDebugHealFull={() => engineRef.current?.debugHealFull()}
+            onDebugKillAllMobs={() => engineRef.current?.debugKillAllMobs()}
+            onDebugSpawn={(kind) => engineRef.current?.debugSpawnEntity(kind)}
+            onDebugAddCurrency={(gold, mats) => engineRef.current?.debugAddCurrency(gold, mats)}
+            onDebugUnlockAll={() => engineRef.current?.debugUnlockAll()}
+            onDebugSetTimeScale={(scale) => engineRef.current?.debugSetTimeScale(scale)}
           />
           <Modals
             snap={snap}
@@ -200,10 +243,15 @@ function GameShell() {
             onAbandon={() => engineRef.current?.returnToHub()}
             onRestart={handleStartRun}
             onJumpWave={(sec) => engineRef.current?.jumpToWaveTime(sec)}
+            onDebugLevelUp={(levels) => engineRef.current?.debugLevelUp(levels)}
+            onDebugFillUlt={() => engineRef.current?.debugFillUlt()}
+            onDebugAddCurrency={(gold, mats) => engineRef.current?.debugAddCurrency(gold, mats)}
+            onDebugUnlockAll={() => engineRef.current?.debugUnlockAll()}
             onRotatePauseCamera={(deltaRad) => engineRef.current?.rotatePauseCamera(deltaRad)}
             onCyclePauseEmote={(dir: -1 | 1) => engineRef.current?.triggerNextPauseEmote(dir)}
             onSelectPauseEmote={(poseId: PauseEmoteKind) => engineRef.current?.setPauseEmote(poseId)}
             onSetPauseInspectItem={handleSetPauseInspectItem}
+            onSavePostRunSlot={(slotId) => saveToSlot(slotId, save, null)}
             onUiClick={handleUiClick}
           />
         </>

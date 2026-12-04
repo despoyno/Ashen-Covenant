@@ -79,12 +79,101 @@ export const ZONES: ZoneDefinition[] = [
 ];
 
 export const DIFFICULTIES: DifficultyDefinition[] = [
-  { level: 1, key: 'diff_1', enemyHpMult: 1.0, enemyDmgMult: 1.0, enemySpeedMult: 1.0, spawnRateMult: 1.0, bulletHellIntensity: 1.0, goldMult: 1.0 },
-  { level: 2, key: 'diff_2', enemyHpMult: 1.45, enemyDmgMult: 1.35, enemySpeedMult: 1.08, spawnRateMult: 1.2, bulletHellIntensity: 1.25, goldMult: 1.3 },
-  { level: 3, key: 'diff_3', enemyHpMult: 2.0, enemyDmgMult: 1.75, enemySpeedMult: 1.15, spawnRateMult: 1.4, bulletHellIntensity: 1.5, goldMult: 1.7 },
-  { level: 4, key: 'diff_4', enemyHpMult: 2.8, enemyDmgMult: 2.25, enemySpeedMult: 1.22, spawnRateMult: 1.65, bulletHellIntensity: 1.85, goldMult: 2.2 },
-  { level: 5, key: 'diff_5', enemyHpMult: 3.6, enemyDmgMult: 3.2, enemySpeedMult: 1.3, spawnRateMult: 1.9, bulletHellIntensity: 2.3, goldMult: 3.0 },
+  { level: 1, key: 'diff_1', enemyHpMult: 1.0, enemyDmgMult: 1.0, enemySpeedMult: 1.0, spawnRateMult: 1.0, bulletHellIntensity: 1.0, goldMult: 1.0, xpMult: 1.0, matMult: 1.0 },
+  { level: 2, key: 'diff_2', enemyHpMult: 1.55, enemyDmgMult: 1.45, enemySpeedMult: 1.1, spawnRateMult: 1.25, bulletHellIntensity: 1.35, goldMult: 1.45, xpMult: 1.3, matMult: 1.35 },
+  { level: 3, key: 'diff_3', enemyHpMult: 2.3, enemyDmgMult: 2.0, enemySpeedMult: 1.18, spawnRateMult: 1.5, bulletHellIntensity: 1.7, goldMult: 2.0, xpMult: 1.7, matMult: 1.75 },
+  { level: 4, key: 'diff_4', enemyHpMult: 3.4, enemyDmgMult: 2.85, enemySpeedMult: 1.28, spawnRateMult: 1.8, bulletHellIntensity: 2.25, goldMult: 2.9, xpMult: 2.25, matMult: 2.4 },
+  { level: 5, key: 'diff_5', enemyHpMult: 4.8, enemyDmgMult: 4.0, enemySpeedMult: 1.38, spawnRateMult: 2.15, bulletHellIntensity: 2.9, goldMult: 4.0, xpMult: 3.0, matMult: 3.5 },
 ];
+
+export interface ShopProgressionSummary {
+  metaCount: number;
+  wardTotal: number;
+  heroRelicTotal: number;
+  gearCount: number;
+  shopPurchases: number;
+  powerScore: number;
+}
+
+export interface DifficultyRequirement {
+  level: number;
+  requiredScore: number;
+  minMeta: number;
+  minWard: number;
+  minGearOrWard: number;
+  unlocked: boolean;
+  summary: ShopProgressionSummary;
+}
+
+export function getShopProgressionSummary(save: SaveData): ShopProgressionSummary {
+  const metaCount = Object.values(save.metaUpgrades).reduce((acc, v) => acc + Math.max(0, v), 0);
+  const wardTotal = Object.values(save.zoneRelics).reduce((acc, v) => acc + Math.max(0, v), 0);
+  const heroRelicTotal = Object.values(save.heroRelics).reduce((acc, v) => acc + Math.max(0, v), 0);
+  const gearCount =
+    save.craftedGear.length + save.craftedUniversalWeapons.length + save.unlockedArtifacts.length;
+  const shopPurchases = save.shopPurchasedIds.length;
+  const powerScore =
+    metaCount * 2 + wardTotal * 3 + heroRelicTotal * 3 + gearCount * 4 + shopPurchases * 2;
+  return { metaCount, wardTotal, heroRelicTotal, gearCount, shopPurchases, powerScore };
+}
+
+export function getDifficultyRequirement(save: SaveData, level: number): DifficultyRequirement {
+  const summary = getShopProgressionSummary(save);
+  if (level <= 3) {
+    return {
+      level,
+      requiredScore: 0,
+      minMeta: 0,
+      minWard: 0,
+      minGearOrWard: 0,
+      unlocked: true,
+      summary,
+    };
+  }
+  if (level === 4) {
+    const unlocked =
+      summary.powerScore >= 12 &&
+      summary.metaCount >= 4 &&
+      summary.gearCount + summary.wardTotal >= 1;
+    return {
+      level,
+      requiredScore: 12,
+      minMeta: 4,
+      minWard: 0,
+      minGearOrWard: 1,
+      unlocked,
+      summary,
+    };
+  }
+  const unlocked =
+    summary.powerScore >= 28 &&
+    summary.metaCount >= 8 &&
+    summary.wardTotal >= 2 &&
+    summary.gearCount >= 2;
+  return {
+    level,
+    requiredScore: 28,
+    minMeta: 8,
+    minWard: 2,
+    minGearOrWard: 2,
+    unlocked,
+    summary,
+  };
+}
+
+export function isDifficultyUnlocked(save: SaveData, level: number): boolean {
+  return getDifficultyRequirement(save, level).unlocked;
+}
+
+export function getZoneCurseTier(save: SaveData, zoneId: number): 0 | 1 | 2 | 3 {
+  const zone = getZoneDefinition(zoneId);
+  if (zone.debuffType === 'none') return 0;
+  const lvl = save.zoneRelics[zoneId] ?? 0;
+  if (lvl < 1) return 0;
+  if (lvl === 1) return 1;
+  if (lvl <= 3) return 2;
+  return 3;
+}
 
 export function isHalloweenActive(override: SaveData['halloweenOverride']): boolean {
   if (override === 'on') return true;
@@ -108,3 +197,4 @@ export function getZoneDebuffFactor(zoneId: number, save: SaveData): number {
   const relicLvl = save.zoneRelics[zoneId] ?? 0;
   return Math.max(0, 1 - relicLvl * 0.2); // Lv 5 = 100% immune to zone debuff
 }
+

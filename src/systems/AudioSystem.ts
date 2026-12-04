@@ -1,17 +1,30 @@
 import type { HeroId } from '../core/types';
 
 export type MusicMood = 'menu' | 'combat' | 'paused';
+export type MenuTrackId = 'main_menu' | 'prep_hub' | 'party_setup' | 'shop_forge' | 'archive_map';
 
 export class AudioSystem {
   private ctx: AudioContext | null = null;
+  private masterFilter: BiquadFilterNode | null = null;
   private masterGain: GainNode | null = null;
+  private sfxGain: GainNode | null = null;
   private musicGain: GainNode | null = null;
   private reverbNode: ConvolverNode | null = null;
   private reverbSend: GainNode | null = null;
   private noiseBuffer: AudioBuffer | null = null;
 
   private volume = 0.55;
+  private musicVolume = 0.7;
+  private sfxVolume = 0.85;
   private lastSoundTime = new Map<string, number>();
+
+  // Pickup pitch escalation (1.0 -> 2.2, resets after 0.35s idle)
+  private pickupStreakPitch = 1.0;
+  private lastPickupMs = 0;
+
+  // Global SFX polyphony guard (max 6 SFX voices per 50ms window)
+  private sfxWindowStartMs = 0;
+  private sfxWindowCount = 0;
 
   private musicMood: MusicMood = 'menu';
   private musicStarted = false;
@@ -19,6 +32,76 @@ export class AudioSystem {
   private stepIdx = 0;
   private forgeActive = false;
   private forgeTimer = 0;
+  private bulletTimeActive = false;
+
+  private activeMenuTrack: MenuTrackId | null = null;
+  private menuTracks = new Map<MenuTrackId, HTMLAudioElement>();
+  private menuAudioFadeTimer = 0;
+
+  private getMenuAudioTargetVolume(): number {
+    return Math.max(0, Math.min(1, this.volume * this.musicVolume * 0.42));
+  }
+
+  private getOrCreateMenuTrack(track: MenuTrackId): HTMLAudioElement | null {
+    if (typeof Audio === 'undefined') return null;
+    let el = this.menuTracks.get(track);
+    if (!el) {
+      el = new Audio(`/music/${track}.wav`);
+      el.loop = true;
+      el.preload = 'auto';
+      el.volume = 0;
+      this.menuTracks.set(track, el);
+    }
+    return el;
+  }
+
+  private syncMenuAudioVolumes(): void {
+    const target = this.getMenuAudioTargetVolume();
+    for (const [id, el] of this.menuTracks.entries()) {
+      if (id === this.activeMenuTrack) {
+        el.volume = target;
+      } else {
+        el.volume = 0;
+        if (!el.paused) el.pause();
+      }
+    }
+  }
+
+  setMenuTrack(track: MenuTrackId | null): void {
+    if (this.activeMenuTrack === track) return;
+    this.activeMenuTrack = track;
+    if (track) {
+      const el = this.getOrCreateMenuTrack(track);
+      if (el && el.paused && this.volume > 0.01 && this.musicVolume > 0.01) {
+        void el.play().catch(() => {});
+      }
+    }
+    clearInterval(this.menuAudioFadeTimer);
+    let ticks = 0;
+    this.menuAudioFadeTimer = window.setInterval(() => {
+      ticks++;
+      const target = this.getMenuAudioTargetVolume();
+      let done = true;
+      for (const [id, el] of this.menuTracks.entries()) {
+        const goal = id === this.activeMenuTrack ? target : 0;
+        const next = el.volume + (goal - el.volume) * 0.28;
+        el.volume = Math.max(0, Math.min(1, Math.abs(next - goal) < 0.005 ? goal : next));
+        if (Math.abs(el.volume - goal) > 0.006) done = false;
+        if (id !== this.activeMenuTrack && el.volume <= 0.005 && !el.paused) {
+          el.pause();
+        }
+      }
+      if (done || ticks >= 18) {
+        clearInterval(this.menuAudioFadeTimer);
+        this.syncMenuAudioVolumes();
+      }
+    }, 45);
+  }
+
+  private getTargetMusicGain(): number {
+    const base = this.musicMood === 'paused' ? 0.14 : this.musicMood === 'combat' ? 0.3 : 0.22;
+    return base * this.musicVolume;
+  }
 
   setVolume(v: number): void {
     this.volume = Math.max(0, Math.min(1, v));
@@ -26,20 +109,51 @@ export class AudioSystem {
       this.masterGain.gain.setTargetAtTime(this.volume, this.ctx.currentTime, 0.06);
     }
     if (this.musicGain && this.ctx) {
-      const target = this.musicMood === 'paused' ? 0.14 : this.musicMood === 'combat' ? 0.28 : 0.22;
-      this.musicGain.gain.setTargetAtTime(target, this.ctx.currentTime, 0.25);
+      this.musicGain.gain.setTargetAtTime(this.getTargetMusicGain(), this.ctx.currentTime, 0.25);
+    }
+    this.syncMenuAudioVolumes();
+  }
+
+  setMusicVolume(v: number): void {
+    this.musicVolume = Math.max(0, Math.min(1, v));
+    if (this.musicGain && this.ctx) {
+      this.musicGain.gain.setTargetAtTime(this.getTargetMusicGain(), this.ctx.currentTime, 0.08);
+    }
+    this.syncMenuAudioVolumes();
+  }
+
+  setSfxVolume(v: number): void {
+    this.sfxVolume = Math.max(0, Math.min(1, v));
+    if (this.sfxGain && this.ctx) {
+      this.sfxGain.gain.setTargetAtTime(this.sfxVolume, this.ctx.currentTime, 0.06);
     }
   }
 
   setMusicMood(mood: MusicMood): void {
     this.musicMood = mood;
     if (this.musicGain && this.ctx) {
-      const target = mood === 'paused' ? 0.12 : mood === 'combat' ? 0.3 : 0.22;
-      this.musicGain.gain.setTargetAtTime(target, this.ctx.currentTime, 0.4);
+      this.musicGain.gain.setTargetAtTime(this.getTargetMusicGain(), this.ctx.currentTime, 0.4);
     }
   }
 
+  setBulletTime(active: boolean): void {
+    if (this.bulletTimeActive === active) return;
+    this.bulletTimeActive = active;
+    if (!this.ctx || !this.masterFilter) return;
+    const now = this.ctx.currentTime;
+    const targetFreq = active ? 420 : 20000;
+    this.masterFilter.frequency.cancelScheduledValues(now);
+    this.masterFilter.frequency.setTargetAtTime(targetFreq, now, active ? 0.045 : 0.08);
+  }
+
   unlockAndStartAmbient(): void {
+    if (this.activeMenuTrack) {
+      const el = this.getOrCreateMenuTrack(this.activeMenuTrack);
+      if (el && el.paused && this.volume > 0.01 && this.musicVolume > 0.01) {
+        el.volume = this.getMenuAudioTargetVolume();
+        void el.play().catch(() => {});
+      }
+    }
     const ctx = this.ensureContext();
     if (!ctx || this.musicStarted) return;
     this.musicStarted = true;
@@ -55,8 +169,15 @@ export class AudioSystem {
       if (!AudioCtx) return null;
       this.ctx = new AudioCtx();
 
+      this.masterFilter = this.ctx.createBiquadFilter();
+      this.masterFilter.type = 'lowpass';
+      this.masterFilter.frequency.value = this.bulletTimeActive ? 420 : 20000;
+      this.masterFilter.Q.value = 0.7;
+
       this.masterGain = this.ctx.createGain();
       this.masterGain.gain.value = this.volume;
+
+      this.masterFilter.connect(this.masterGain);
       this.masterGain.connect(this.ctx.destination);
 
       // Cathedral impulse reverb for orchestral / serious acoustic depth
@@ -77,11 +198,15 @@ export class AudioSystem {
       this.reverbSend = this.ctx.createGain();
       this.reverbSend.gain.value = 0.42;
       this.reverbSend.connect(this.reverbNode);
-      this.reverbNode.connect(this.masterGain);
+      this.reverbNode.connect(this.masterFilter);
+
+      this.sfxGain = this.ctx.createGain();
+      this.sfxGain.gain.value = this.sfxVolume;
+      this.sfxGain.connect(this.masterFilter);
 
       this.musicGain = this.ctx.createGain();
-      this.musicGain.gain.value = 0.22;
-      this.musicGain.connect(this.masterGain);
+      this.musicGain.gain.value = this.getTargetMusicGain();
+      this.musicGain.connect(this.masterFilter);
       this.musicGain.connect(this.reverbSend);
 
       // Reusable 1-second noise buffer for foley impacts & steel whooshes
@@ -177,7 +302,8 @@ export class AudioSystem {
     if (!this.musicStarted) return;
     const ctx = this.ctx;
     const bus = this.musicGain;
-    if (ctx && bus && this.volume > 0.01 && ctx.state === 'running') {
+    // Do not overlap WebAudio drones with dedicated menu .wav tracks
+    if (ctx && bus && this.volume > 0.01 && ctx.state === 'running' && !(this.musicMood === 'menu' && this.activeMenuTrack)) {
       // Solemn dark orchestral progression (D minor -> C -> Bb -> A)
       const chords: Array<[number, number, number]> = [
         [73.42, 110.0, 174.61],
@@ -196,7 +322,6 @@ export class AudioSystem {
         }
       }
 
-      // Distant solemn cathedral bell / bowed harmonic every 4 steps in menu & combat
       if (this.musicMood !== 'paused' && this.stepIdx % 4 === 2) {
         const now = ctx.currentTime;
         const bell = ctx.createOscillator();
@@ -218,7 +343,6 @@ export class AudioSystem {
         bellSub.stop(now + 2.5);
       }
 
-      // Deep cinematic war-drum heartbeat in combat
       if (this.musicMood === 'combat' && this.stepIdx % 2 === 0) {
         const now = ctx.currentTime;
         const drum = ctx.createOscillator();
@@ -240,28 +364,35 @@ export class AudioSystem {
     this.musicTimer = window.setTimeout(this.scheduleMusicStep, interval);
   };
 
-  private canPlay(key: string, minIntervalMs: number): boolean {
+  private canPlay(key: string, minIntervalMs: number, checkPolyphony = true): boolean {
     const now = performance.now();
     const prev = this.lastSoundTime.get(key) ?? 0;
     if (now - prev < minIntervalMs) return false;
+    if (checkPolyphony) {
+      if (now - this.sfxWindowStartMs > 50) {
+        this.sfxWindowStartMs = now;
+        this.sfxWindowCount = 0;
+      }
+      if (this.sfxWindowCount >= 6) return false;
+      this.sfxWindowCount++;
+    }
     this.lastSoundTime.set(key, now);
     return true;
   }
 
   private outNode(ctx: AudioContext): AudioNode {
-    return this.masterGain ?? ctx.destination;
+    return this.sfxGain ?? this.masterFilter ?? this.masterGain ?? ctx.destination;
   }
 
   playMenuOpen(): void {
     const ctx = this.ensureContext();
     if (!ctx) return;
-    // Soft stone seal open + low warm resonance
     this.playFilteredNoise(ctx, 0.14, 'bandpass', 500, 220, 0.04, 0.35, 1.8);
     this.playWarmVoice(ctx, 146.83, 0.55, 0.06, 360, 0.05, 0);
   }
 
   playHeroSwitch(heroId: HeroId): void {
-    if (!this.canPlay('hero_switch', 90)) return;
+    if (!this.canPlay('hero_switch', 90, false)) return;
     const ctx = this.ensureContext();
     if (!ctx) return;
     if (heroId === 'paladin') {
@@ -275,7 +406,6 @@ export class AudioSystem {
 
   private playSwordSalute(ctx: AudioContext): void {
     const now = ctx.currentTime;
-    // Heavy metallic blade draw + armor lock
     this.playFilteredNoise(ctx, 0.24, 'bandpass', 2600, 1100, 0.08, 0.4, 3.0);
     this.playWarmVoice(ctx, 146.83, 0.85, 0.075, 420, 0.04, 0);
     const ring = ctx.createOscillator();
@@ -293,7 +423,6 @@ export class AudioSystem {
 
   private playSaintChime(ctx: AudioContext): void {
     const now = ctx.currentTime;
-    // Sacred cathedral chime + warm choir harmonic
     this.playWarmVoice(ctx, 174.61, 1.0, 0.07, 520, 0.06, 0);
     [523.25, 783.99, 1046.5].forEach((freq, i) => {
       const osc = ctx.createOscillator();
@@ -310,7 +439,6 @@ export class AudioSystem {
   }
 
   private playGrimoireOpen(ctx: AudioContext): void {
-    // Fluttering parchment pages + arcane star shimmer
     this.playFilteredNoise(ctx, 0.16, 'bandpass', 2400, 1200, 0.055, 0.35, 2.2);
     this.playWarmVoice(ctx, 164.81, 0.9, 0.065, 580, 0.05, 0.04);
     this.playWarmVoice(ctx, 246.94, 0.9, 0.045, 720, 0.08, 0.08);
@@ -320,7 +448,6 @@ export class AudioSystem {
     const ctx = this.ensureContext();
     if (!ctx) return;
     const now = ctx.currentTime;
-    // Crisp leather cover slap + heavy tome thump + short cathedral tail
     this.playFilteredNoise(ctx, 0.065, 'bandpass', 1450, 340, 0.18, 0.42, 1.3);
     this.playFilteredNoise(ctx, 0.04, 'highpass', 2200, 900, 0.1, 0.25, 0.9);
     const thump = ctx.createOscillator();
@@ -340,7 +467,6 @@ export class AudioSystem {
     const ctx = this.ensureContext();
     if (!ctx) return;
     const now = ctx.currentTime;
-    // Metallic anvil ring + hammer thud
     this.playFilteredNoise(ctx, 0.08, 'lowpass', 1800, 320, 0.12, 0.4, 1.0);
     [618, 946, 1522].forEach((freq, idx) => {
       const osc = ctx.createOscillator();
@@ -357,11 +483,10 @@ export class AudioSystem {
   }
 
   playShieldKnock(): void {
-    if (!this.canPlay('shield_knock', 140)) return;
+    if (!this.canPlay('shield_knock', 140, false)) return;
     const ctx = this.ensureContext();
     if (!ctx) return;
     const now = ctx.currentTime;
-    // Tactile gauntleted knock against heavy steel-trimmed oak tower shield
     this.playFilteredNoise(ctx, 0.055, 'bandpass', 620, 220, 0.09, 0.34, 1.5);
     const body = ctx.createOscillator();
     const bg = ctx.createGain();
@@ -394,7 +519,6 @@ export class AudioSystem {
     if (ctx && this.volume > 0.01 && ctx.state === 'running') {
       const now = ctx.currentTime;
       const pitchShift = 0.94 + Math.random() * 0.12;
-      // Distant blacksmith hammer-on-anvil ring + soft hearth coal hiss
       this.playFilteredNoise(ctx, 0.14, 'bandpass', 1200, 380, 0.045, 0.38, 1.3);
       [560 * pitchShift, 875 * pitchShift, 1390 * pitchShift].forEach((freq, idx) => {
         const osc = ctx.createOscillator();
@@ -445,7 +569,6 @@ export class AudioSystem {
     if (!this.canPlay('slash', 95)) return;
     const ctx = this.ensureContext();
     if (!ctx) return;
-    // Steel air slice + faint metallic ring
     this.playFilteredNoise(ctx, 0.13, 'bandpass', 1900, 480, 0.085, 0.2, 2.2);
     const now = ctx.currentTime;
     const osc = ctx.createOscillator();
@@ -464,7 +587,6 @@ export class AudioSystem {
     if (!this.canPlay('shoot', 65)) return;
     const ctx = this.ensureContext();
     if (!ctx) return;
-    // Muted arcane whoosh / bow snap rather than laser chirp
     this.playFilteredNoise(ctx, 0.09, 'bandpass', pitch * 1.9, pitch * 0.8, 0.045, 0.25, 2.5);
     const now = ctx.currentTime;
     const osc = ctx.createOscillator();
@@ -507,21 +629,30 @@ export class AudioSystem {
   }
 
   playPickup(): void {
-    if (!this.canPlay('pickup', 45)) return;
+    if (!this.canPlay('pickup', 38)) return;
     const ctx = this.ensureContext();
     if (!ctx) return;
+    const nowMs = performance.now();
+    if (nowMs - this.lastPickupMs > 350) {
+      this.pickupStreakPitch = 1.0;
+    } else {
+      this.pickupStreakPitch = Math.min(2.2, this.pickupStreakPitch + 0.065);
+    }
+    this.lastPickupMs = nowMs;
+
     const now = ctx.currentTime;
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
     osc.type = 'sine';
-    osc.frequency.setValueAtTime(520 + Math.random() * 140, now);
-    osc.frequency.exponentialRampToValueAtTime(780, now + 0.07);
-    gain.gain.setValueAtTime(0.03, now);
+    const baseFreq = 490 * this.pickupStreakPitch;
+    osc.frequency.setValueAtTime(baseFreq, now);
+    osc.frequency.exponentialRampToValueAtTime(baseFreq * 1.48, now + 0.065);
+    gain.gain.setValueAtTime(0.032, now);
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
     osc.connect(gain).connect(this.outNode(ctx));
     if (this.reverbSend) gain.connect(this.reverbSend);
     osc.start(now);
-    osc.stop(now + 0.1);
+    osc.stop(now + 0.095);
   }
 
   playLevelUp(): void {
@@ -533,7 +664,7 @@ export class AudioSystem {
   }
 
   playHeavyImpact(): void {
-    if (!this.canPlay('impact', 120)) return;
+    if (!this.canPlay('impact', 120, false)) return;
     const ctx = this.ensureContext();
     if (!ctx) return;
     this.playFilteredNoise(ctx, 0.24, 'lowpass', 620, 120, 0.16, 0.45, 0.9);
@@ -570,18 +701,17 @@ export class AudioSystem {
   }
 
   playHover(): void {
-    if (!this.canPlay('hover', 55)) return;
+    if (!this.canPlay('hover', 65, false)) return;
     const ctx = this.ensureContext();
     if (!ctx) return;
-    // Ultra-subtle parchment / velvet tick — zero chiptune beep
-    this.playFilteredNoise(ctx, 0.028, 'bandpass', 950, 720, 0.018, 0.08, 2.6);
+    // Soft muffled lowpass velvet transient
+    this.playFilteredNoise(ctx, 0.024, 'lowpass', 440, 210, 0.011, 0, 0.65);
   }
 
   playClick(): void {
-    if (!this.canPlay('click', 55)) return;
+    if (!this.canPlay('click', 55, false)) return;
     const ctx = this.ensureContext();
     if (!ctx) return;
-    // Deep tactile stone/wood seal click
     this.playFilteredNoise(ctx, 0.045, 'bandpass', 680, 260, 0.042, 0.22, 1.8);
     const now = ctx.currentTime;
     const osc = ctx.createOscillator();
@@ -597,7 +727,7 @@ export class AudioSystem {
   }
 
   playDash(): void {
-    if (!this.canPlay('dash', 150)) return;
+    if (!this.canPlay('dash', 150, false)) return;
     const ctx = this.ensureContext();
     if (!ctx) return;
     this.playFilteredNoise(ctx, 0.16, 'bandpass', 950, 320, 0.08, 0.25, 1.5);
@@ -613,8 +743,15 @@ export class AudioSystem {
   dispose(): void {
     this.musicStarted = false;
     this.forgeActive = false;
+    this.activeMenuTrack = null;
     clearTimeout(this.musicTimer);
     clearTimeout(this.forgeTimer);
+    clearInterval(this.menuAudioFadeTimer);
+    for (const el of this.menuTracks.values()) {
+      el.pause();
+      el.src = '';
+    }
+    this.menuTracks.clear();
     if (this.ctx) {
       void this.ctx.close().catch(() => {});
       this.ctx = null;

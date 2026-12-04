@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   checkProjectileWallHit,
   clampPointInsideZone,
+  computeZoneSteerDir,
   getZoneBoundsConfig,
   getZoneHalfWidthAt,
   getZoneWallRects,
@@ -40,11 +41,29 @@ test('Zone 5 Throne Hall alternates wide halls (14.5m) and narrow corridors (5.0
   assert.equal(hitNarrow, true);
   assert.ok(narrowPlayer.x <= 5.0 - 0.68 + 1e-6, `Expected narrow corridor push-out, got ${narrowPlayer.x}`);
 
+  // Player walking against |localZ|=13 shoulder wall at x=10 slides along Z=13 instead of snapping X inward
+  const shoulderPlayer = { x: 10.0, z: 12.8, radius: 0.68 };
+  const hitShoulder = resolveActorWallCollisions(shoulderPlayer, walls);
+  assert.equal(hitShoulder, true);
+  assert.equal(shoulderPlayer.x, 10.0);
+  assert.ok(shoulderPlayer.z <= 13.0 - 0.68 + 1e-6, `Expected Z stop at shoulder wall, got z=${shoulderPlayer.z}`);
+
   const projHit = checkProjectileWallHit(5.2, 17, 0.25, walls);
   assert.ok(projHit !== null, 'Expected projectile to hit narrow corridor wall');
 
   const wideProjHit = checkProjectileWallHit(10.0, 0, 0.25, walls);
   assert.equal(wideProjHit, null, 'Wide hall interior should not block projectiles at x=10, z=0');
+});
+
+test('computeZoneSteerDir funnels Zone 5 enemies toward doorway x=0 when crossing corridor throats', () => {
+  // Enemy behind wide-hall shoulder (x=10, z=4) chasing player in narrow corridor (x=0, z=17)
+  const steer = computeZoneSteerDir(5, 10, 4, 0, 17);
+  assert.ok(steer.dirX < -0.5, `Expected strong inward steer toward x=0 doorway, got dirX=${steer.dirX}`);
+  assert.ok(steer.dirZ > 0.3, `Expected forward steer toward throat, got dirZ=${steer.dirZ}`);
+
+  // Same wide hall: direct pursuit
+  const direct = computeZoneSteerDir(5, 10, 0, -4, 0);
+  assert.ok(Math.abs(direct.dirX + 1) < 1e-6 && Math.abs(direct.dirZ) < 1e-6);
 });
 
 test('clampPointInsideZone keeps spawns inside bounded Zone 4/5 corridors', () => {

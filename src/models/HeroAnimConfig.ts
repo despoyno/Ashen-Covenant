@@ -69,11 +69,11 @@ const SAINT_IDLES: HeroIdleDef[] = [
     labelEn: '2. Silent Prayer',
   },
   {
-    id: 'saint_grimoire_study',
+    id: 'saint_benediction_gaze',
     index: 3,
     usesWeapon: false,
-    labelRu: '3. Чтение гримуара',
-    labelEn: '3. Grimoire Study',
+    labelRu: '3. Безмолвное благословение',
+    labelEn: '3. Silent Benediction',
   },
   {
     id: 'saint_capelet_smooth',
@@ -177,7 +177,7 @@ export type PaladinUltPhase = 'none' | 'charge' | 'shield_bash';
 
 export function computePaladinUltPhase(ultTimer: number): PaladinUltPhase {
   if (ultTimer <= 0) return 'none';
-  if (ultTimer > 1.05) return 'charge';
+  if (ultTimer > 1.25) return 'charge';
   return 'shield_bash';
 }
 
@@ -441,3 +441,136 @@ export function computePirouetteCycle(poseElapsed: number): PirouettePoseSample 
   };
 }
 
+export interface SaintPrayerSample {
+  claspBlend: number; // 0..1 smooth raise -> clasp -> hold -> lower
+  bowPitch: number; // head & chest bow during prayer peak
+  pulseWave: number; // subtle breathing pulse while palms are clasped
+  haloBlend: number; // 0..1 gentle sacred ring shimmer at peak prayer
+}
+
+/**
+ * Calm 8.2s mini-story for Saint Pose 2:
+ * poised start -> raise arms wide of capelets -> clasp hands clearly in front of chest ->
+ * serene prayer bow & gentle breathing pulse -> lower hands gracefully.
+ */
+export function computeSaintPrayerCycle(poseElapsed: number): SaintPrayerSample {
+  const period = 7.6;
+  const t = Math.max(0, poseElapsed) % period;
+
+  let claspBlend = 0;
+  let bowPitch = 0;
+  let pulseWave = 0;
+  let haloBlend = 0;
+
+  if (t < 0.45) {
+    const u = smoothstep01(t / 0.45);
+    claspBlend = u;
+    bowPitch = u * 0.18;
+    haloBlend = smoothstep01((t - 0.12) / 0.33) * 0.75;
+  } else if (t < 5.6) {
+    const u = (t - 0.45) / 5.15;
+    claspBlend = 1;
+    pulseWave = Math.sin(u * Math.PI * 2) * 0.035;
+    bowPitch = 0.18 + Math.sin(u * Math.PI) * 0.06;
+    haloBlend = 0.70 + Math.sin(u * Math.PI) * 0.30;
+  } else if (t < 7.0) {
+    const u = smoothstep01((t - 5.6) / 1.4);
+    const inv = 1 - u;
+    claspBlend = inv;
+    bowPitch = 0.18 * inv;
+    haloBlend = 0.70 * inv;
+  }
+
+  return { claspBlend, bowPitch, pulseWave, haloBlend };
+}
+
+export interface SaintBenedictionSample {
+  blessingBlend: number; // 0..1 gentle open-palm benediction lift
+  headTiltY: number; // calm serene glance left/right
+  breathWave: number; // subtle breathing poise
+}
+
+/**
+ * Calm 8.2s mini-story for Saint Pose 3 (unarmed, zero grimoire, zero runes):
+ * serene posture -> lift right hand softly in open-palm benediction -> slow tranquil gaze -> lower.
+ */
+export function computeSaintBenedictionCycle(poseElapsed: number): SaintBenedictionSample {
+  const period = 8.2;
+  const t = Math.max(0, poseElapsed) % period;
+
+  let blessingBlend = 0;
+  let headTiltY = 0;
+  let breathWave = 0;
+
+  if (t < 0.50) {
+    blessingBlend = smoothstep01(t / 0.50);
+  } else if (t < 6.4) {
+    blessingBlend = 1;
+    const u = (t - 0.50) / 5.90;
+    headTiltY = Math.sin(u * Math.PI * 2) * 0.16;
+    breathWave = Math.sin(u * Math.PI * 2) * 0.04;
+  } else {
+    blessingBlend = 1 - smoothstep01((t - 6.4) / 1.8);
+  }
+
+  return { blessingBlend, headTiltY, breathWave };
+}
+
+export interface AstroTomeSample {
+  openBlend: number; // 0..1 summon astral tome & blue runes
+  traceWave: number; // right-hand constellation trace wave
+  headScan: number; // gaze scanning floating runes
+}
+
+/**
+ * Smooth 8.4s story for Astrologer Pose 3 (the ONLY pause pose where blue runes rise from her grimoire).
+ */
+export function computeAstroTomeCycle(poseElapsed: number): AstroTomeSample {
+  const period = 8.4;
+  const t = Math.max(0, poseElapsed) % period;
+
+  let openBlend = 0;
+  let traceWave = 0;
+  let headScan = 0;
+
+  if (t < 0.45) {
+    openBlend = smoothstep01(t / 0.45);
+  } else if (t < 6.8) {
+    openBlend = 1;
+    const u = (t - 0.45) / 6.35;
+    traceWave = Math.sin(u * Math.PI * 2) * 0.22;
+    headScan = Math.sin(u * Math.PI * 2) * 0.12;
+  } else {
+    openBlend = 1 - smoothstep01((t - 6.8) / 1.6);
+  }
+
+  return { openBlend, traceWave, headScan };
+}
+
+export interface SaintCrosierSample {
+  raiseBlend: number; // 0..1 lift crosier cleanly into benediction arc
+  sweepWave: number; // gentle blessing arc sway
+}
+
+/**
+ * Calm 8.0s mini-story for Saint Pose 5:
+ * materialize crosier -> lift staff smoothly forward in radiant blessing -> serene hold -> lower.
+ */
+export function computeSaintCrosierCycle(poseElapsed: number): SaintCrosierSample {
+  const period = 8.0;
+  const t = Math.max(0, poseElapsed) % period;
+
+  let raiseBlend = 0;
+  let sweepWave = 0;
+
+  if (t < 1.15) {
+    raiseBlend = smoothstep01(t / 1.15);
+  } else if (t < 6.0) {
+    raiseBlend = 1;
+    sweepWave = Math.sin(((t - 1.15) / 4.85) * Math.PI * 2) * 0.14;
+  } else if (t < 7.4) {
+    raiseBlend = 1 - smoothstep01((t - 6.0) / 1.4);
+  }
+
+  return { raiseBlend, sweepWave };
+}

@@ -188,6 +188,52 @@ export function clampPointInsideZone(
 }
 
 /**
+ * Computes normalized enemy pursuit direction with corridor funneling in Zone 5
+ * so enemies and bosses smoothly route through narrow 10m doorways instead of catching on |localZ|=13 walls.
+ */
+export function computeZoneSteerDir(
+  zoneId: number,
+  ex: number,
+  ez: number,
+  px: number,
+  pz: number
+): { dirX: number; dirZ: number } {
+  const dx = px - ex;
+  const dz = pz - ez;
+  const dist = Math.hypot(dx, dz) || 0.001;
+  if (zoneId !== 5) {
+    return { dirX: dx / dist, dirZ: dz / dist };
+  }
+
+  const cfg = getZoneBoundsConfig(5);
+  const bay = cfg.bayLength;
+  const eBay = Math.round(ez / bay);
+  const pBay = Math.round(pz / bay);
+  const eLocalZ = ez - eBay * bay;
+  const pLocalZ = pz - pBay * bay;
+  const throatThreshold = cfg.hallSpan - 0.6;
+  const crossingThroat =
+    eBay !== pBay ||
+    (Math.abs(dz) > 1.5 && (Math.abs(eLocalZ) >= throatThreshold || Math.abs(pLocalZ) >= throatThreshold));
+
+  if (crossingThroat && Math.abs(ex) > cfg.corridorHalfWidth - 1.4) {
+    // Steer diagonally toward center doorway x=0 before crossing |localZ| = 13 threshold
+    const throatZ =
+      eBay !== pBay
+        ? eBay * bay + Math.sign(dz) * cfg.hallSpan
+        : Math.abs(eLocalZ) < throatThreshold
+        ? eBay * bay + Math.sign(dz) * cfg.hallSpan
+        : pz;
+    const tx = -ex;
+    const tz = throatZ - ez;
+    const td = Math.hypot(tx, tz) || 0.001;
+    return { dirX: tx / td, dirZ: tz / td };
+  }
+
+  return { dirX: dx / dist, dirZ: dz / dist };
+}
+
+/**
  * Resolves solid circle-vs-obstacle collisions and arena perimeter boundary.
  * Ensures player, enemies, and bosses cannot walk through pillars, obelisks, braziers, crates, or pumpkins.
  */

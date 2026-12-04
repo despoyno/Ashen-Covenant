@@ -1,6 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { generateChunkObstacles } from './PropModels';
+import * as THREE from 'three';
+import type { ObstacleKind } from '../core/types';
+import type { ProceduralTexturePack } from './Materials';
+import {
+  buildChestModel,
+  buildObstacleMesh,
+  buildStoryAltarModel,
+  generateChunkObstacles,
+} from './PropModels';
+
+const MOCK_TEXTURES = {} as unknown as ProceduralTexturePack;
 
 test('generateChunkObstacles keeps spawn radius >= 6.5m and road corridors clear', () => {
   const originObs = generateChunkObstacles(0, 0, 32, false, 1);
@@ -35,3 +45,51 @@ test('generateChunkObstacles guarantees >= 2.8m walkable edge-to-edge clearance 
   assert.ok(kinds.has('cart'));
   assert.ok(kinds.has('barrel'));
 });
+
+test('buildObstacleMesh, buildChestModel, and buildStoryAltarModel produce finite multi-part meshes', () => {
+  const allKinds: ObstacleKind[] = [
+    'pillar',
+    'archway',
+    'dead_tree',
+    'gravestone',
+    'iron_fence',
+    'cart',
+    'barrel',
+    'obelisk',
+    'brazier',
+    'pumpkin',
+    'swamp_pool',
+    'crypt',
+    'temple_column',
+    'throne_dais',
+    'crate',
+  ];
+
+  for (const kind of allKinds) {
+    const zoneId = kind === 'throne_dais' ? 5 : kind === 'temple_column' ? 4 : kind === 'swamp_pool' ? 2 : 1;
+    const { group } = buildObstacleMesh(
+      { id: 1, kind, x: 0, z: 0, radius: 0.9, destructible: kind === 'crate' || kind === 'pumpkin' },
+      MOCK_TEXTURES,
+      0xd4b67d,
+      zoneId
+    );
+    let meshCount = 0;
+    group.traverse((obj) => {
+      if ((obj as THREE.Mesh).isMesh) {
+        meshCount++;
+        (obj as THREE.Mesh).geometry.computeBoundingBox();
+        assert.ok((obj as THREE.Mesh).geometry.boundingBox, `${kind} mesh missing boundingBox`);
+      }
+    });
+    assert.ok(meshCount >= 2, `${kind} expected multi-part meshes, got ${meshCount}`);
+  }
+
+  const chest = buildChestModel(MOCK_TEXTURES);
+  assert.ok(chest.lidPivot instanceof THREE.Group, 'chest missing lidPivot');
+  assert.ok(chest.glowRing instanceof THREE.Mesh, 'chest missing glowRing');
+
+  const altar = buildStoryAltarModel();
+  assert.ok(altar.crystal instanceof THREE.Mesh, 'altar missing crystal');
+  assert.ok(altar.ring instanceof THREE.Mesh, 'altar missing ring');
+});
+

@@ -1,11 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  computeAstroTomeCycle,
   computePaladinBladeInspectCycle,
   computePaladinShieldKnockCycle,
   computePaladinUltPhase,
   computePirouetteCycle,
   computePoseEnvelope,
+  computeSaintBenedictionCycle,
+  computeSaintCrosierCycle,
+  computeSaintPrayerCycle,
   computeSaintUltStage,
   getDefaultPauseIdle,
   getHeroIdleCatalog,
@@ -62,9 +66,9 @@ test('NieR weapon dissolve smoothly transitions and peaks ring at midpoint', () 
 });
 
 test('Paladin ultimate transitions cleanly from sword charge to shield bash', () => {
-  assert.equal(computePaladinUltPhase(2.2), 'charge');
-  assert.equal(computePaladinUltPhase(1.2), 'charge');
-  assert.equal(computePaladinUltPhase(0.9), 'shield_bash');
+  assert.equal(computePaladinUltPhase(3.8), 'charge');
+  assert.equal(computePaladinUltPhase(1.5), 'charge');
+  assert.equal(computePaladinUltPhase(1.1), 'shield_bash');
   assert.equal(computePaladinUltPhase(0.05), 'shield_bash');
   assert.equal(computePaladinUltPhase(0), 'none');
 });
@@ -129,3 +133,25 @@ test('computePirouetteCycle performs smooth 360 turn and returns to calm salute'
   assert.ok(Math.abs(settleStart.bodySpinY - Math.PI * 2) < 0.001);
 });
 
+test('Saint & Astrologer pause cycles animate smoothly over 5-10s stories', () => {
+  const p0 = computeSaintPrayerCycle(0);
+  assert.equal(p0.claspBlend, 0);
+  const pPeak = computeSaintPrayerCycle(4.1);
+  assert.equal(pPeak.claspBlend, 1);
+  assert.ok(pPeak.haloBlend > 0.8);
+
+  const b0 = computeSaintBenedictionCycle(0);
+  assert.equal(b0.blessingBlend, 0);
+  const bPeak = computeSaintBenedictionCycle(3.6);
+  assert.equal(bPeak.blessingBlend, 1);
+
+  const a0 = computeAstroTomeCycle(0);
+  assert.equal(a0.openBlend, 0);
+  const aPeak = computeAstroTomeCycle(3.8);
+  assert.equal(aPeak.openBlend, 1);
+
+  const c0 = computeSaintCrosierCycle(0);
+  assert.equal(c0.raiseBlend, 0);
+  const cMid = computeSaintCrosierCycle(3.8);
+  assert.equal(cMid.raiseBlend, 1);
+});

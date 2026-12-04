@@ -1,5 +1,5 @@
-import * as THREE from 'three/webgpu';
-import type { PassiveId } from '../core/types';
+import * as THREE from 'three';
+import type { PassiveId, UniversalWeaponId } from '../core/types';
 import type { ProceduralTexturePack } from './Materials';
 
 export type ShowcaseWeaponKey =
@@ -13,7 +13,8 @@ export type ShowcaseWeaponKey =
   | 'storm_orb'
   | 'toxic_needles'
   | 'caltrops'
-  | 'orbital_tome';
+  | 'orbital_tome'
+  | UniversalWeaponId;
 
 export type ShowcaseItemKey = ShowcaseWeaponKey | PassiveId;
 
@@ -391,6 +392,78 @@ export function buildWeaponShowcaseModel(
     const hPin = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.03, 0.03), crimsonClothMat);
     const vPin = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.92, 0.03), crimsonClothMat);
     innerSpin.add(outer, brass, iris, hPin, vPin);
+  } else if (itemKey === 'oath_halberd') {
+    const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.042, 2.35, 10), darkMetalMat);
+    const spearTip = new THREE.Mesh(new THREE.ConeGeometry(0.085, 0.56, 4), steelMat);
+    spearTip.position.y = 1.28;
+    const axeArc = new THREE.Mesh(new THREE.TorusGeometry(0.32, 0.055, 8, 18, Math.PI * 0.9), steelMat);
+    axeArc.position.set(0.22, 0.72, 0);
+    axeArc.rotation.z = -Math.PI * 0.45;
+    const rearFluke = new THREE.Mesh(new THREE.ConeGeometry(0.055, 0.34, 4), goldMat);
+    rearFluke.position.set(-0.18, 0.78, 0);
+    rearFluke.rotation.z = Math.PI * 0.52;
+    const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.065, 0.22, 10), goldMat);
+    collar.position.y = 0.72;
+    const tassel = new THREE.Mesh(new THREE.ConeGeometry(0.09, 0.28, 8), crimsonClothMat);
+    tassel.position.y = 0.44;
+    innerSpin.add(shaft, spearTip, axeArc, rearFluke, collar, tassel);
+    innerSpin.rotation.z = -0.22;
+  } else if (itemKey === 'mire_trident') {
+    const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.044, 2.15, 10), darkMetalMat);
+    const cross = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.075, 0.075), goldMat);
+    cross.position.y = 0.68;
+    const midProng = new THREE.Mesh(new THREE.ConeGeometry(0.068, 0.68, 6), makeGlow(0x52c46a, 0.85));
+    midProng.position.y = 1.05;
+    [-1, 1].forEach((s) => {
+      const sideProng = new THREE.Mesh(new THREE.ConeGeometry(0.052, 0.52, 6), steelMat);
+      sideProng.position.set(s * 0.24, 0.94, 0);
+      sideProng.rotation.z = s * -0.14;
+      innerSpin.add(sideProng);
+    });
+    const orb = new THREE.Mesh(new THREE.OctahedronGeometry(0.11, 0), makeGlow(0x76e872, 0.95));
+    orb.position.y = 0.66;
+    innerSpin.add(shaft, cross, midProng, orb);
+    innerSpin.rotation.z = -0.18;
+  } else if (itemKey === 'grave_scythe') {
+    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.038, 0.045, 2.28, 10), darkMetalMat);
+    const crescent = new THREE.Mesh(new THREE.TorusGeometry(0.72, 0.065, 8, 22, Math.PI * 0.92), steelMat);
+    crescent.position.set(0.38, 0.62, 0);
+    crescent.rotation.z = 0.35;
+    const runeEdge = new THREE.Mesh(new THREE.TorusGeometry(0.72, 0.025, 6, 22, Math.PI * 0.88), makeGlow(0x88e6d4, 0.9));
+    runeEdge.position.set(0.38, 0.62, 0.03);
+    runeEdge.rotation.z = 0.35;
+    const skull = new THREE.Mesh(new THREE.OctahedronGeometry(0.14, 0), goldMat);
+    skull.position.y = 0.94;
+    innerSpin.add(pole, crescent, runeEdge, skull);
+    innerSpin.rotation.z = 0.22;
+  } else if (itemKey === 'ancestral_sunlance') {
+    const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.044, 2.3, 12), goldMat);
+    const lance = new THREE.Mesh(new THREE.ConeGeometry(0.105, 0.85, 6), makeGlow(0xffe180, 0.9));
+    lance.position.y = 1.05;
+    const ring1 = new THREE.Mesh(new THREE.TorusGeometry(0.32, 0.024, 8, 24), goldMat);
+    ring1.position.y = 0.56;
+    ring1.rotation.x = 0.5;
+    const ring2 = new THREE.Mesh(new THREE.TorusGeometry(0.22, 0.02, 8, 20), makeGlow(0xfff2ba, 0.95));
+    ring2.position.y = 0.56;
+    ring2.rotation.y = 0.8;
+    innerSpin.add(shaft, lance, ring1, ring2);
+    innerSpin.rotation.z = -0.2;
+  } else if (itemKey === 'void_scepter') {
+    const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.038, 0.042, 2.05, 10), darkMetalMat);
+    const crown = new THREE.Mesh(new THREE.TorusGeometry(0.26, 0.028, 8, 18), goldMat);
+    crown.position.y = 0.72;
+    const voidCore = new THREE.Mesh(new THREE.OctahedronGeometry(0.18, 0), makeGlow(0xe6355e, 1.05));
+    voidCore.position.y = 0.72;
+    for (let i = 0; i < 4; i++) {
+      const barb = new THREE.Mesh(new THREE.ConeGeometry(0.055, 0.34, 4), darkMetalMat);
+      const a = (i * Math.PI) / 2;
+      barb.position.set(Math.cos(a) * 0.24, 0.82, Math.sin(a) * 0.24);
+      barb.rotation.z = Math.cos(a) * -0.4;
+      barb.rotation.x = Math.sin(a) * 0.4;
+      innerSpin.add(barb);
+    }
+    innerSpin.add(shaft, crown, voidCore);
+    innerSpin.rotation.z = 0.16;
   } else {
     // magnet — Soul Magnet: forged gothic iron horseshoe lodestone with cold steel-blue poles
     const arc = new THREE.Mesh(new THREE.TorusGeometry(0.42, 0.085, 10, 24, Math.PI), darkMetalMat);

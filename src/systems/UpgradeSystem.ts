@@ -47,11 +47,13 @@ export function generateDraftChoices(
   const pool: UpgradeChoice[] = [];
 
   if (primaryLevel < primaryMaxLevel) {
+    const nextLvl = primaryLevel + 1;
     pool.push({
       kind: 'primary',
       id: `hero_${heroId}`,
-      nextLevel: primaryLevel + 1,
+      nextLevel: nextLvl,
       maxLevel: primaryMaxLevel,
+      rarity: nextLvl >= 8 ? 'epic' : nextLvl >= 5 ? 'rare' : 'common',
     });
   }
 
@@ -60,11 +62,20 @@ export function generateDraftChoices(
     const cur = secondaryLevels[w.id] ?? 0;
     if (cur === 0 && ownedSecondaryCount >= 5) continue;
     if (cur < w.maxLevel) {
+      const nextLvl = cur + 1;
+      const hasPairedPassive = (passiveLevels[w.pairedPassive] ?? 0) >= 1;
       pool.push({
         kind: 'secondary',
         id: w.id,
-        nextLevel: cur + 1,
+        nextLevel: nextLvl,
         maxLevel: w.maxLevel,
+        canEvolve: nextLvl >= w.maxLevel && hasPairedPassive,
+        rarity:
+          nextLvl >= w.maxLevel && hasPairedPassive
+            ? 'evolved'
+            : hasPairedPassive || nextLvl >= 5
+            ? 'rare'
+            : 'common',
       });
     }
   }
@@ -74,11 +85,13 @@ export function generateDraftChoices(
     const cur = passiveLevels[p.id] ?? 0;
     if (cur === 0 && ownedPassiveCount >= 6) continue;
     if (cur < p.maxLevel) {
+      const nextLvl = cur + 1;
       pool.push({
         kind: 'passive',
         id: p.id,
-        nextLevel: cur + 1,
+        nextLevel: nextLvl,
         maxLevel: p.maxLevel,
+        rarity: p.id === 'extra_count' || p.id === 'false_life' ? 'epic' : nextLvl >= 4 ? 'rare' : 'common',
       });
     }
   }
