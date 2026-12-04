@@ -332,14 +332,33 @@ class TauriBridge {
     return typeof win.__TAURI_INTERNALS__?.invoke === 'function';
   }
 
-  getActiveGamepad(): Gamepad | null {
-    if (typeof navigator === 'undefined' || !navigator.getGamepads) return null;
+  private getConnectedGamepadsWithActuators(): Gamepad[] {
+    if (typeof navigator === 'undefined' || !navigator.getGamepads) return [];
     const gps = navigator.getGamepads();
+    const withActuator: Gamepad[] = [];
+    const others: Gamepad[] = [];
     for (let i = 0; i < gps.length; i++) {
       const g = gps[i];
-      if (g && g.connected) return g;
+      if (!g || !g.connected) continue;
+      const ext = g as Gamepad & {
+        vibrationActuator?: { playEffect?: unknown };
+        hapticActuators?: Array<{ pulse?: unknown }>;
+      };
+      if (
+        typeof ext.vibrationActuator?.playEffect === 'function' ||
+        (ext.hapticActuators && ext.hapticActuators.length > 0)
+      ) {
+        withActuator.push(g);
+      } else {
+        others.push(g);
+      }
     }
-    return null;
+    return withActuator.length > 0 ? withActuator : others;
+  }
+
+  getActiveGamepad(): Gamepad | null {
+    const gps = this.getConnectedGamepadsWithActuators();
+    return gps[0] ?? null;
   }
 
   setDualSenseContext(next: Partial<DualSenseContextState>): void {
@@ -438,21 +457,43 @@ class TauriBridge {
   }
 
   private dispatchStep(step: HapticPulseStep): void {
-    const gp = this.getActiveGamepad() as (Gamepad & {
-      vibrationActuator?: {
-        playEffect?: (type: string, params: Record<string, number>) => Promise<void>;
-      };
-    }) | null;
+    const gamepads = this.getConnectedGamepadsWithActuators();
+    const duration = Math.max(36, step.durationMs);
+    const weakMag = step.weak > 0 ? Math.max(0.18, Math.min(1, step.weak / 255)) : 0;
+    const strongMag = step.strong > 0 ? Math.max(0.18, Math.min(1, step.strong / 255)) : 0;
 
-    if (gp?.vibrationActuator?.playEffect) {
-      gp.vibrationActuator
-        .playEffect('dual-rumble', {
-          startDelay: 0,
-          duration: step.durationMs,
-          weakMagnitude: step.weak / 255,
-          strongMagnitude: step.strong / 255,
-        })
-        .catch(() => {});
+    for (let i = 0; i < gamepads.length; i++) {
+      const gp = gamepads[i] as Gamepad & {
+        vibrationActuator?: {
+          type?: string;
+          effects?: string[];
+          playEffect?: (type: string, params: Record<string, number>) => Promise<unknown>;
+        };
+        hapticActuators?: Array<{
+          pulse?: (value: number, duration: number) => Promise<boolean>;
+        }>;
+      };
+
+      if (typeof gp.vibrationActuator?.playEffect === 'function') {
+        const effects = gp.vibrationActuator.effects;
+        const effectType =
+          !effects || effects.includes('dual-rumble')
+            ? 'dual-rumble'
+            : effects[0] || gp.vibrationActuator.type || 'dual-rumble';
+        gp.vibrationActuator
+          .playEffect(effectType, {
+            startDelay: 0,
+            duration,
+            weakMagnitude: weakMag,
+            strongMagnitude: strongMag,
+          })
+          .catch(() => {});
+      } else if (gp.hapticActuators && gp.hapticActuators.length > 0) {
+        const power = Math.max(weakMag, strongMag);
+        for (let a = 0; a < gp.hapticActuators.length; a++) {
+          gp.hapticActuators[a]?.pulse?.(power, duration)?.catch(() => {});
+        }
+      }
     }
 
     this.hid.setMotors(step.strong, step.weak);
@@ -530,7 +571,10 @@ class TauriBridge {
 
   getDualSenseSummary(lang: Language): string {
     const ru = lang === 'ru';
-    const gp = this.getActiveGamepad();
+    const gp = this.getActiveGamepad() as (Gamepad & {
+      vibrationActuator?: { playEffect?: unknown };
+      hapticActuators?: unknown[];
+    }) | null;
     const hidState = this.hid.getState();
     const tauri = this.isTauriDesktop();
     const gpPart = gp
@@ -540,21 +584,37 @@ class TauriBridge {
       : 'No gamepad active (press any button)';
     const hidPart = hidState.connected
       ? `HID ${hidState.transport.toUpperCase()}`
+      : hidState.error === 'iframe_policy'
+      ? ru
+        ? 'HID заблокирован превью-iframe (откройте в новой вкладке)'
+        : 'HID blocked by iframe (open in new tab)'
       : tauri
       ? 'Tauri HID'
       : ru
       ? 'HID не привязан'
       : 'HID not paired';
-    const audioPart = this.audioHaptics.isReady ? 'Audio Ch3/4 ON' : 'Dual-Rumble';
-    return `${gpPart} · ${hidPart} · ${audioPart}`;
+    const hasGamepadRumble = Boolean(
+      typeof gp?.vibrationActuator?.playEffect === 'function' ||
+        (gp?.hapticActuators && gp.hapticActuators.length > 0)
+    );
+    const rumblePart = this.audioHaptics.isReady
+      ? 'Audio Ch3/4 ON'
+      : hasGamepadRumble
+      ? 'Dual-Rumble OK'
+      : gp
+      ? ru
+        ? 'Браузер не видит мотор геймпада (подкл. по USB / откройте в отдельной вкладке)'
+        : 'Browser sees no rumble motor (use USB / open in new tab)'
+      : 'Dual-Rumble';
+    return `${gpPart} · ${hidPart} · ${rumblePart}`;
   }
 
   async testHapticsDiagnostic(): Promise<string> {
-    await this.audioHaptics.init();
+    this.lastTriggerTimes.clear();
     this.triggerHaptic('hit_crit');
-    const t1 = window.setTimeout(() => this.triggerHaptic('shield_block'), 260);
-    const t2 = window.setTimeout(() => this.triggerHaptic('ult'), 560);
-    this.activeTimers.push(t1, t2);
+    window.setTimeout(() => this.triggerHaptic('shield_block'), 260);
+    window.setTimeout(() => this.triggerHaptic('ult'), 560);
+    await this.audioHaptics.init();
     return this.getDualSenseSummary('ru');
   }
 

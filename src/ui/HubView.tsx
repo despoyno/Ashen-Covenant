@@ -214,6 +214,7 @@ export const HubView: React.FC<HubViewProps> = ({
   const [exitNotice, setExitNotice] = useState<string | null>(null);
   const [selectedConstellationNode, setSelectedConstellationNode] = useState(0);
   const [merchantImgErr, setMerchantImgErr] = useState(false);
+  const [merchantCustomFailed, setMerchantCustomFailed] = useState(false);
   const [zoneImgErr, setZoneImgErr] = useState(false);
 
   const dragRef = useRef<{ active: boolean; lastX: number }>({ active: false, lastX: 0 });
@@ -257,19 +258,7 @@ export const HubView: React.FC<HubViewProps> = ({
 
   useEffect(() => {
     if (!onMenuTrackChange) return;
-    const trackMap: Record<HubScreen, MenuTrackId> = {
-      main_menu: 'main_menu',
-      prep_hub: 'prep_hub',
-      character_inspect: 'prep_hub',
-      weapon_viewer: 'prep_hub',
-      party_setup: 'party_setup',
-      shop: 'shop_forge',
-      zone_select: 'archive_map',
-      bestiary: 'archive_map',
-      load_menu: 'archive_map',
-      settings: 'archive_map',
-    };
-    onMenuTrackChange(trackMap[screen]);
+    onMenuTrackChange(screen === 'shop' ? 'shop' : 'main_menu');
   }, [screen, onMenuTrackChange]);
 
   // Escape key returns cleanly to the exact previous screen
@@ -1658,6 +1647,16 @@ export const HubView: React.FC<HubViewProps> = ({
           <div className="co-panel relative lg:col-span-7 flex flex-col justify-between overflow-hidden min-h-[360px] p-4">
             {/* Subtle Radial Cartographic Canvas (Desktop interactive map) */}
             <div className="relative hidden md:block flex-1 min-h-[390px] overflow-hidden border border-[#c7ab76]/22 bg-[#080708]">
+              {ASSET_SLOTS.images.campaignMapBackdrop && (
+                <>
+                  <img
+                    src={ASSET_SLOTS.images.campaignMapBackdrop}
+                    alt={t(lang, 'campaignMapTitle')}
+                    className="pointer-events-none absolute inset-0 h-full w-full object-cover object-center opacity-75"
+                  />
+                  <div className="pointer-events-none absolute inset-0 bg-gradient-to-b from-[#060506]/45 via-[#060506]/20 to-[#060506]/65" />
+                </>
+              )}
               <div
                 className="pointer-events-none absolute inset-0 opacity-75"
                 style={{
@@ -2122,6 +2121,10 @@ export const HubView: React.FC<HubViewProps> = ({
     const seed = save.shopRotationSeed || 1;
     const dwarfLine = getDwarfDialogue(save.selectedHero, lang, save.boss1Defeated);
     const equippedArtifactCount = (save.equippedArtifacts ?? []).length;
+    const activeMerchantImg =
+      !merchantCustomFailed && ASSET_SLOTS.images.shopCustomPortrait
+        ? ASSET_SLOTS.images.shopCustomPortrait
+        : ASSET_SLOTS.images.shopMerchantPortrait;
 
     const shopTabs: Array<{ id: typeof shopTab; label: string }> = [
       { id: 'gear', label: t(lang, 'shopGearTab') },
@@ -2133,6 +2136,14 @@ export const HubView: React.FC<HubViewProps> = ({
 
     return (
       <div className="fixed inset-0 z-10 flex flex-col justify-between overflow-hidden bg-[#060506] p-5 md:p-8 text-[#ebe0cb]">
+        {!merchantImgErr && (
+          <img
+            src={activeMerchantImg}
+            alt=""
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 h-full w-full object-cover object-center opacity-15 blur-[3px]"
+          />
+        )}
         <ClairObscurAtmosphere subtle />
 
         <header className="relative z-10 mx-auto w-full max-w-[1200px]">
@@ -2174,9 +2185,15 @@ export const HubView: React.FC<HubViewProps> = ({
           <div className="co-panel lg:col-span-4 relative flex flex-col justify-between overflow-hidden min-h-[260px]">
             {!merchantImgErr ? (
               <img
-                src={ASSET_SLOTS.images.shopMerchantPortrait}
+                src={activeMerchantImg}
                 alt={t(lang, 'shopMerchantTitle')}
-                onError={() => setMerchantImgErr(true)}
+                onError={() => {
+                  if (!merchantCustomFailed && ASSET_SLOTS.images.shopCustomPortrait) {
+                    setMerchantCustomFailed(true);
+                  } else {
+                    setMerchantImgErr(true);
+                  }
+                }}
                 className="absolute inset-0 h-full w-full object-cover object-top"
               />
             ) : (

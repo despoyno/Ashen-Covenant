@@ -146,7 +146,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
               {hapticStatus && (
                 <span className="font-mono-num text-[11px] text-[#e3bf76]">{hapticStatus}</span>
               )}
-              {tauriBridge.hid.isSupported() && (
+              {tauriBridge.hid.isSupported() && !tauriBridge.hid.isBlockedByPolicy() && (
                 <button
                   type="button"
                   onMouseEnter={onUiHover}

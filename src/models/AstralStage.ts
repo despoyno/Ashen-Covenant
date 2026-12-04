@@ -503,7 +503,7 @@ const ZONE_VISTA_FRAGMENT_SHADER = /* glsl */ `
     float h = max(0.0, dir.y);
 
     if (uIsPartyVista > 0.5) {
-      vec2 sampleUv = vec2(1.0 - vUv.x, mix(0.435, 0.985, vUv.y));
+      vec2 sampleUv = vec2(1.0 - vUv.x, mix(0.22, 0.96, vUv.y));
       vec3 texCol = texture2D(uTex, sampleUv).rgb;
 
       float mistDrift1 = noise(vec2(sampleUv.x * 5.2 + uTime * 0.025, vUv.y * 4.0 - uTime * 0.01));
@@ -511,15 +511,15 @@ const ZONE_VISTA_FRAGMENT_SHADER = /* glsl */ `
       float mistPattern = mistDrift1 * 0.62 + mistDrift2 * 0.38;
 
       // Match the exact analytic sky height fog so distant silhouettes emerge organically from deep mist
-      float skyFog = dir.y <= 0.0 ? 1.0 : exp(-pow(h * 5.2, 1.22));
-      float aerialHaze = mix(0.56, 0.86, 1.0 - vUv.y) + mistPattern * 0.12;
-      float totalFog = clamp(max(aerialHaze, skyFog), 0.0, 0.98);
+      float skyFog = dir.y <= 0.0 ? 1.0 : exp(-pow(h * 5.6, 1.25));
+      float aerialHaze = mix(0.16, 0.38, 1.0 - vUv.y) + mistPattern * 0.06;
+      float totalFog = clamp(max(aerialHaze, skyFog), 0.0, 0.92);
       vec3 col = mix(texCol, uFogColor, totalFog);
 
       // Zero visibility below eye horizon so vista never creates an edge on water/reflection
-      float sideMask = smoothstep(0.0, 0.18, vUv.x) * smoothstep(1.0, 0.82, vUv.x);
-      float topMask = smoothstep(1.0, 0.70, vUv.y);
-      float bottomMask = smoothstep(0.08, 0.38, vUv.y) * smoothstep(0.005, 0.055, dir.y);
+      float sideMask = smoothstep(0.0, 0.12, vUv.x) * smoothstep(1.0, 0.88, vUv.x);
+      float topMask = smoothstep(1.0, 0.72, vUv.y);
+      float bottomMask = smoothstep(0.06, 0.34, vUv.y) * smoothstep(0.005, 0.055, dir.y);
       float alpha = sideMask * topMask * bottomMask;
       gl_FragColor = vec4(col, alpha);
       #include <tonemapping_fragment>
@@ -777,9 +777,9 @@ export function buildAstralStage(textures: ProceduralTexturePack, isSoftwareGl =
     depthWrite: false,
     side: THREE.DoubleSide,
   });
-  const zoneVistaGeo = new THREE.CylinderGeometry(35, 35, 16.5, 64, 1, true, Math.PI * 0.72, Math.PI * 0.56);
+  const zoneVistaGeo = new THREE.CylinderGeometry(35, 35, 24.0, 64, 1, true, Math.PI * 0.68, Math.PI * 0.64);
   const zoneVistaMesh = new THREE.Mesh(zoneVistaGeo, zoneVistaMat);
-  zoneVistaMesh.position.set(0, 7.85, 0);
+  zoneVistaMesh.position.set(0, 10.6, 0);
   zoneVistaMesh.visible = false;
   zoneVistaMesh.renderOrder = -5;
   root.add(zoneVistaMesh);

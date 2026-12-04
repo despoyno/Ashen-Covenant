@@ -2,7 +2,7 @@ import type { HeroId } from '../core/types';
 import { ASSET_SLOTS, type SfxSlotKey } from '../config/AssetSlots';
 
 export type MusicMood = 'menu' | 'combat' | 'paused';
-export type MenuTrackId = 'main_menu' | 'prep_hub' | 'party_setup' | 'shop_forge' | 'archive_map';
+export type MenuTrackId = 'main_menu' | 'shop';
 
 export class AudioSystem {
   private ctx: AudioContext | null = null;
@@ -41,6 +41,7 @@ export class AudioSystem {
 
   private activeMoodTrackKey: string | null = null;
   private moodTracks = new Map<string, HTMLAudioElement>();
+  private failedMoodTracks = new Set<string>();
   private sfxPool = new Map<string, HTMLAudioElement[]>();
 
   private getMenuAudioTargetVolume(): number {
@@ -49,7 +50,9 @@ export class AudioSystem {
 
   private getOrCreateMenuTrack(track: MenuTrackId): HTMLAudioElement | null {
     if (typeof Audio === 'undefined') return null;
-    const src = ASSET_SLOTS.music.menu[track];
+    const primarySrc = ASSET_SLOTS.music.menu[track];
+    const fallbackSrc = ASSET_SLOTS.music.menuFallback?.[track] ?? null;
+    const src = primarySrc ?? fallbackSrc;
     if (!src) return null;
     let el = this.menuTracks.get(track);
     if (!el) {
@@ -57,19 +60,36 @@ export class AudioSystem {
       el.loop = true;
       el.preload = 'auto';
       el.volume = 0;
+      let usedFallback = !primarySrc;
+      el.addEventListener('error', () => {
+        if (!usedFallback && fallbackSrc && el) {
+          usedFallback = true;
+          el.src = fallbackSrc;
+          if (this.activeMenuTrack === track && this.volume > 0.01 && this.musicVolume > 0.01) {
+            void el.play().catch(() => {});
+          }
+        }
+      });
       this.menuTracks.set(track, el);
     }
     return el;
   }
 
   private getOrCreateMoodTrack(key: string, src: string): HTMLAudioElement | null {
-    if (typeof Audio === 'undefined') return null;
+    if (typeof Audio === 'undefined' || this.failedMoodTracks.has(key)) return null;
     let el = this.moodTracks.get(key);
     if (!el) {
       el = new Audio(src);
       el.loop = true;
       el.preload = 'auto';
       el.volume = 0;
+      el.addEventListener('error', () => {
+        this.failedMoodTracks.add(key);
+        if (this.activeMoodTrackKey === key) {
+          this.activeMoodTrackKey = null;
+        }
+        el?.pause();
+      });
       this.moodTracks.set(key, el);
     }
     return el;
@@ -85,9 +105,9 @@ export class AudioSystem {
         if (!el.paused) el.pause();
       }
     }
-    const moodTarget = this.musicMood === 'paused' ? target * 0.55 : target;
+    const moodTarget = this.musicMood === 'paused' ? target * 0.38 : target;
     for (const [k, el] of this.moodTracks.entries()) {
-      if (k === this.activeMoodTrackKey && this.musicMood !== 'menu') {
+      if (k === this.activeMoodTrackKey && this.musicMood !== 'menu' && !this.failedMoodTracks.has(k)) {
         el.volume = moodTarget;
       } else {
         el.volume = 0;
@@ -182,13 +202,13 @@ export class AudioSystem {
     }
   }
 
-  setMusicMood(mood: MusicMood, zoneId = 1): void {
+  setMusicMood(mood: MusicMood, _zoneId = 1): void {
     this.musicMood = mood;
     let nextMoodKey: string | null = null;
     if (mood === 'combat') {
-      const src = ASSET_SLOTS.music.combatByZone[zoneId];
-      if (src) {
-        nextMoodKey = `combat_${zoneId}`;
+      const src = ASSET_SLOTS.music.combat;
+      if (src && !this.failedMoodTracks.has('combat')) {
+        nextMoodKey = 'combat';
         const el = this.getOrCreateMoodTrack(nextMoodKey, src);
         if (el && el.paused && this.volume > 0.01 && this.musicVolume > 0.01) {
           el.volume = this.getMenuAudioTargetVolume();
@@ -196,14 +216,17 @@ export class AudioSystem {
         }
       }
     } else if (mood === 'paused') {
-      const src = ASSET_SLOTS.music.paused;
-      if (src) {
+      const pausedSrc = ASSET_SLOTS.music.paused;
+      const combatSrc = ASSET_SLOTS.music.combat;
+      if (pausedSrc && !this.failedMoodTracks.has('paused')) {
         nextMoodKey = 'paused';
-        const el = this.getOrCreateMoodTrack(nextMoodKey, src);
+        const el = this.getOrCreateMoodTrack(nextMoodKey, pausedSrc);
         if (el && el.paused && this.volume > 0.01 && this.musicVolume > 0.01) {
           el.volume = this.getMenuAudioTargetVolume() * 0.55;
           void el.play().catch(() => {});
         }
+      } else if (combatSrc && !this.failedMoodTracks.has('combat')) {
+        nextMoodKey = 'combat';
       }
     }
     this.activeMoodTrackKey = nextMoodKey;

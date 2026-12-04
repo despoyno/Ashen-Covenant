@@ -57,9 +57,15 @@ export const ASSET_SLOTS = {
     // Пример: mainMenuBackdrop: '/assets/custom/images/main_menu_bg.jpg',
 
     /** Далёкая ночная панорама в меню выбора отряда на вылазку (отражается в воде) */
-    partySetupVista: '/assets/aistudio/Gemini_Generated_Image_g416pig416pig416_73df9106.jpg',
+    partySetupVista: '/assets/aistudio/party_choose_6597c69f.png',
 
-    /** Портрет кузнеца/торговца в кузнице Брогга */
+    /** Фоновая карта экспедиции на экране выбора локации (zone_select) */
+    campaignMapBackdrop: '/assets/aistudio/location_choose_1a5057a7.png' as string | null,
+
+    /** Пользовательский файл магазина (если положен в /public/assets/custom/images/shop.png — подхватится автоматически) */
+    shopCustomPortrait: '/assets/custom/images/shop.png' as string | null,
+
+    /** Портрет кузнеца/торговца в кузнице Брогга (резерв, если shop.png не задан) */
     shopMerchantPortrait: dwarfBlacksmithImg as string,
 
     /** Превью локаций (зоны 1–5) на карте экспедиции и в архиве */
@@ -80,25 +86,22 @@ export const ASSET_SLOTS = {
   },
 
   music: {
-    /** Музыкальные темы экранов меню и хаба */
+    /** Всего 3 композиции: меню/хаб, магазин (кузница), и бой */
     menu: {
-      main_menu: '/music/main_menu.wav',
-      prep_hub: '/music/prep_hub.wav',
-      party_setup: '/music/party_setup.wav',
-      shop_forge: '/music/shop_forge.wav',
-      archive_map: '/music/archive_map.wav',
+      main_menu: '/assets/custom/music/main_menu.wav',
+      shop: '/assets/custom/music/shop.wav',
     } as Record<MenuTrackId, string | null>,
 
-    /** Музыка боя по зонам 1–5 (если null — звучит встроенный оркестровый синт) */
-    combatByZone: {
-      1: null,
-      2: null,
-      3: null,
-      4: null,
-      5: null,
-    } as Record<number, string | null>,
+    /** Встроенный резерв из public/music/, пока свои файлы ещё не закинуты в custom/music */
+    menuFallback: {
+      main_menu: '/music/main_menu.wav',
+      shop: '/music/shop_forge.wav',
+    } as Record<MenuTrackId, string | null>,
 
-    /** Музыка паузы во время вылазки (если null — тихий эмбиент паузы) */
+    /** Единый трек в бою (без переключений между зонами) */
+    combat: '/assets/custom/music/in_game.wav' as string | null,
+
+    /** Музыка паузы во время вылазки (если null — боевой трек просто приглушается) */
     paused: null as string | null,
   },
 

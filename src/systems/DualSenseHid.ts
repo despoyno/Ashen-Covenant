@@ -19,6 +19,7 @@ export interface DualSenseHidState {
   connected: boolean;
   transport: 'usb' | 'bluetooth' | 'none';
   productName: string;
+  error?: 'iframe_policy' | 'cancelled' | 'busy' | 'unsupported' | null;
 }
 
 const SONY_VENDOR_ID = 0x054c;
@@ -154,25 +155,48 @@ export class DualSenseHidDriver {
   private r2Cfg: TriggerEffectConfig = { kind: 'off' };
   private sending = false;
   private dirty = false;
+  private lastError: DualSenseHidState['error'] = null;
 
   public isSupported(): boolean {
     if (typeof navigator === 'undefined') return false;
     return Boolean((navigator as HidNavigator).hid);
   }
 
+  public isBlockedByPolicy(): boolean {
+    try {
+      const doc = document as unknown as {
+        featurePolicy?: { allowsFeature?: (f: string) => boolean };
+        permissionsPolicy?: { allowsFeature?: (f: string) => boolean };
+      };
+      const policy = doc.permissionsPolicy ?? doc.featurePolicy;
+      if (policy && typeof policy.allowsFeature === 'function') {
+        return !policy.allowsFeature('hid');
+      }
+    } catch {
+      // Ignore featurePolicy probe error
+    }
+    return false;
+  }
+
   public getState(): DualSenseHidState {
     if (!this.device || !this.device.opened) {
-      return { connected: false, transport: 'none', productName: 'Not connected' };
+      return {
+        connected: false,
+        transport: 'none',
+        productName: 'Not connected',
+        error: this.lastError ?? (this.isBlockedByPolicy() ? 'iframe_policy' : null),
+      };
     }
     return {
       connected: true,
       transport: this.isBluetooth ? 'bluetooth' : 'usb',
       productName: this.device.productName || 'Sony DualSense',
+      error: null,
     };
   }
 
   public async tryAutoReconnect(): Promise<boolean> {
-    if (!this.isSupported()) return false;
+    if (!this.isSupported() || this.isBlockedByPolicy()) return false;
     try {
       const hid = (navigator as HidNavigator).hid!;
       const devices = await hid.getDevices();
@@ -188,18 +212,33 @@ export class DualSenseHidDriver {
 
   public async requestConnect(): Promise<DualSenseHidState> {
     if (!this.isSupported()) {
-      return { connected: false, transport: 'none', productName: 'WebHID unavailable' };
+      this.lastError = 'unsupported';
+      return { connected: false, transport: 'none', productName: 'WebHID unavailable', error: 'unsupported' };
+    }
+    if (this.isBlockedByPolicy()) {
+      this.lastError = 'iframe_policy';
+      return { connected: false, transport: 'none', productName: 'Blocked by iframe policy', error: 'iframe_policy' };
     }
     try {
+      this.lastError = null;
       const hid = (navigator as HidNavigator).hid!;
       const devices = await hid.requestDevice({
         filters: DUALSENSE_PIDS.map((productId) => ({ vendorId: SONY_VENDOR_ID, productId })),
       });
       if (devices.length > 0) {
-        await this.attachDevice(devices[0]);
+        const ok = await this.attachDevice(devices[0]);
+        if (!ok) this.lastError = 'busy';
+      } else {
+        this.lastError = 'cancelled';
       }
-    } catch {
-      // User cancelled picker or device busy
+    } catch (err) {
+      const name = err instanceof Error ? err.name : '';
+      const msg = err instanceof Error ? err.message.toLowerCase() : '';
+      if (name === 'SecurityError' || msg.includes('policy') || msg.includes('disallowed')) {
+        this.lastError = 'iframe_policy';
+      } else {
+        this.lastError = 'cancelled';
+      }
     }
     return this.getState();
   }

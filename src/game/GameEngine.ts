@@ -2380,18 +2380,26 @@ export class GameEngine {
         });
       }
 
-      // Strong centering onto active selected hero while keeping switch animations & companion silhouettes intact
+      // Pan and subtly turn camera toward the selected hero so lineup and background panorama glide smoothly together
       const targetDist = 4.65;
-      const polar = stepPolarOrbit(this.smoothedHubAngle, this.hubOrbitOffset, this.smoothedHubDist, targetDist, 9, dt);
+      const baseYaw = Math.atan2(-targetX * 0.62, targetDist);
+      const polar = stepPolarOrbit(
+        this.smoothedHubAngle,
+        baseYaw + this.hubOrbitOffset,
+        this.smoothedHubDist,
+        targetDist,
+        9,
+        dt
+      );
       this.smoothedHubAngle = polar.angle;
       this.smoothedHubDist = polar.dist;
-      const camPos = computePolarCameraPosition(targetX * 0.96, 0, polar.angle, polar.dist);
+      this.camTarget.x = THREE.MathUtils.damp(this.camTarget.x, targetX, 8, dt);
+      this.camTarget.y = THREE.MathUtils.damp(this.camTarget.y, 1.02, 8, dt);
+      this.camTarget.z = THREE.MathUtils.damp(this.camTarget.z, 0, 8, dt);
+      const camPos = computePolarCameraPosition(this.camTarget.x, 0, polar.angle, polar.dist);
       this.camera.position.x = camPos.x;
       this.camera.position.y = THREE.MathUtils.damp(this.camera.position.y, 1.38, 7, dt);
       this.camera.position.z = camPos.z;
-      this.camTarget.x = THREE.MathUtils.damp(this.camTarget.x, targetX * 0.96, 8, dt);
-      this.camTarget.y = THREE.MathUtils.damp(this.camTarget.y, 1.02, 8, dt);
-      this.camTarget.z = THREE.MathUtils.damp(this.camTarget.z, 0, 8, dt);
       this.camera.lookAt(this.camTarget);
       this.updateOrbitStudioLights(targetX, 1, 0, polar.angle);
       return;
